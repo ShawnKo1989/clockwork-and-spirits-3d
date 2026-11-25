@@ -8,6 +8,8 @@ extends Node3D
 signal died(enemy: Enemy)
 
 const TILE: float = 2.0
+# Korean boss-name label font (see tower.gd: Label3D null font = tofu).
+const FONT_KR: Font = preload("res://fonts/NotoSansKR-Regular.otf")
 
 var def: Dictionary = {}
 var max_hp: float = 10.0
@@ -144,6 +146,7 @@ func _build_model() -> void:
 	# Name label (bosses only, to keep the field clean).
 	if bool(def.get("isBoss", false)):
 		var label: Label3D = Label3D.new()
+		label.font = FONT_KR
 		label.text = str(def.get("name", ""))
 		label.font_size = 72
 		label.pixel_size = 0.014

@@ -8,6 +8,12 @@ extends Node3D
 
 const TILE: float = 2.0
 const PREP_SECONDS: float = 20.0
+# Korean UI font. The project setting gui/theme/default_font alone is NOT
+# enough: at runtime every Label/Button was still resolving to the built-in
+# fallback font (Latin-only, no Hangul -> tofu boxes on iPad Safari).
+# So the font is assigned explicitly here (preload + ThemeDB fallback +
+# per-control override) instead of relying on the project setting.
+const FONT_KR: Font = preload("res://fonts/NotoSansKR-Regular.otf")
 
 var data: DataLoader = null
 var sound: SoundManager = null
@@ -74,6 +80,8 @@ var _overlay_text: Label = null
 
 
 func _ready() -> void:
+	# Apply the Korean font before any HUD control is created.
+	ThemeDB.fallback_font = FONT_KR
 	_rng.randomize()
 	data = DataLoader.new()
 	if not data.load_all():
@@ -319,9 +327,16 @@ func _clamp_camera() -> void:
 
 func _make_button(text: String) -> Button:
 	var b: Button = Button.new()
+	b.add_theme_font_override("font", FONT_KR)
 	b.text = text
 	b.focus_mode = Control.FOCUS_NONE
 	return b
+
+
+func _make_label() -> Label:
+	var l: Label = Label.new()
+	l.add_theme_font_override("font", FONT_KR)
+	return l
 
 
 func _build_hud() -> void:
@@ -336,10 +351,10 @@ func _build_hud() -> void:
 	var top_box: HBoxContainer = HBoxContainer.new()
 	top_box.add_theme_constant_override("separation", 18)
 	top.add_child(top_box)
-	_mana_label = Label.new()
-	_ether_label = Label.new()
-	_wave_label = Label.new()
-	_lives_label = Label.new()
+	_mana_label = _make_label()
+	_ether_label = _make_label()
+	_wave_label = _make_label()
+	_lives_label = _make_label()
 	top_box.add_child(_mana_label)
 	top_box.add_child(_ether_label)
 	top_box.add_child(_wave_label)
@@ -355,7 +370,7 @@ func _build_hud() -> void:
 	top_box.add_child(_mute_button)
 
 	# Message label.
-	_message_label = Label.new()
+	_message_label = _make_label()
 	_message_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	_message_label.position = Vector2(-300, 54)
 	_message_label.size = Vector2(600, 30)
@@ -366,7 +381,7 @@ func _build_hud() -> void:
 	layer.add_child(_message_label)
 
 	# Perf overlay (M1 pass criteria: draw calls < 200, FPS 30+ on low-end Android).
-	_perf_label = Label.new()
+	_perf_label = _make_label()
 	_perf_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	_perf_label.position = Vector2(-260, 54)
 	_perf_label.size = Vector2(250, 30)
@@ -390,7 +405,7 @@ func _build_hud() -> void:
 	_start_button = _make_button("웨이브 시작")
 	_start_button.pressed.connect(_on_start_wave_pressed)
 	bottom_box.add_child(_start_button)
-	_prep_label = Label.new()
+	_prep_label = _make_label()
 	bottom_box.add_child(_prep_label)
 	_bench_box = HBoxContainer.new()
 	_bench_box.add_theme_constant_override("separation", 6)
@@ -408,10 +423,10 @@ func _build_hud() -> void:
 	var sel_box: VBoxContainer = VBoxContainer.new()
 	sel_box.add_theme_constant_override("separation", 8)
 	_select_panel.add_child(sel_box)
-	_select_name = Label.new()
+	_select_name = _make_label()
 	_select_name.add_theme_font_size_override("font_size", 18)
 	sel_box.add_child(_select_name)
-	_select_stats = Label.new()
+	_select_stats = _make_label()
 	sel_box.add_child(_select_stats)
 	_fusion_box = VBoxContainer.new()
 	_fusion_box.add_theme_constant_override("separation", 6)
@@ -433,11 +448,11 @@ func _build_hud() -> void:
 	var over_box: VBoxContainer = VBoxContainer.new()
 	over_box.add_theme_constant_override("separation", 12)
 	over_panel.add_child(over_box)
-	_overlay_title = Label.new()
+	_overlay_title = _make_label()
 	_overlay_title.add_theme_font_size_override("font_size", 28)
 	_overlay_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	over_box.add_child(_overlay_title)
-	_overlay_text = Label.new()
+	_overlay_text = _make_label()
 	_overlay_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	over_box.add_child(_overlay_text)
 	var restart_btn: Button = _make_button("다시 시작")
@@ -475,7 +490,7 @@ func _refresh_bench() -> void:
 		b.pressed.connect(func() -> void: _on_bench_pressed(idx))
 		_bench_box.add_child(b)
 	if bench.is_empty():
-		var hint: Label = Label.new()
+		var hint: Label = _make_label()
 		hint.text = "대기석 비어 있음 — 소환하세요"
 		_bench_box.add_child(hint)
 
@@ -914,7 +929,7 @@ func _refresh_selection() -> void:
 		b.pressed.connect(func() -> void: _fuse_selected(rec))
 		_fusion_box.add_child(b)
 	if not any_recipe:
-		var none_label: Label = Label.new()
+		var none_label: Label = _make_label()
 		none_label.text = "이 타워로는 융합할 수 없습니다"
 		_fusion_box.add_child(none_label)
 

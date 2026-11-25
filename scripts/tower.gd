@@ -5,6 +5,10 @@ extends Node3D
 ## `def` (tower JSON), `slot` (grid cell), `head` rotates to aim,
 ## `flash()` shows the muzzle flash, `set_selected()` shows the ring.
 
+# Korean name-label font (Label3D with null font falls back to the
+# built-in Latin-only font -> tofu boxes; assign Noto Sans KR explicitly).
+const FONT_KR: Font = preload("res://fonts/NotoSansKR-Regular.otf")
+
 var def: Dictionary = {}
 var slot: Vector2i = Vector2i(-1, -1)
 var cooldown: float = 0.0
@@ -146,6 +150,7 @@ func _build_model() -> void:
 
 	# Name label above the tower (small, subtle — no tier text badges).
 	var label: Label3D = Label3D.new()
+	label.font = FONT_KR
 	label.text = str(def.get("name", ""))
 	label.font_size = 64
 	label.pixel_size = 0.012
