@@ -58,6 +58,7 @@ var _wave_label: Label = null
 var _lives_label: Label = null
 var _prep_label: Label = null
 var _message_label: Label = null
+var _perf_label: Label = null
 var _summon_button: Button = null
 var _start_button: Button = null
 var _speed_button: Button = null
@@ -364,6 +365,17 @@ func _build_hud() -> void:
 	_message_label.add_theme_constant_override("shadow_offset_y", 1)
 	layer.add_child(_message_label)
 
+	# Perf overlay (M1 pass criteria: draw calls < 200, FPS 30+ on low-end Android).
+	_perf_label = Label.new()
+	_perf_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_perf_label.position = Vector2(-260, 54)
+	_perf_label.size = Vector2(250, 30)
+	_perf_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_perf_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	_perf_label.add_theme_constant_override("shadow_offset_x", 1)
+	_perf_label.add_theme_constant_override("shadow_offset_y", 1)
+	layer.add_child(_perf_label)
+
 	# Bottom bar: summon / start wave / prep / bench.
 	var bottom: PanelContainer = PanelContainer.new()
 	bottom.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
@@ -478,6 +490,10 @@ func _show_message(text: String) -> void:
 # ---------------------------------------------------------------- game flow
 
 func _process(delta: float) -> void:
+	if _perf_label != null:
+		var calls: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+		var fps: int = int(Performance.get_monitor(Performance.TIME_FPS))
+		_perf_label.text = "FPS %d | 드로우콜 %d" % [fps, calls]
 	if phase == "won" or phase == "lost":
 		_tick_effects(delta)
 		return
