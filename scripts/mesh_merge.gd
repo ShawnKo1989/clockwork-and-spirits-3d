@@ -48,8 +48,12 @@ static func _relative_xform(node: Node3D, ancestor: Node3D) -> Transform3D:
 
 
 ## Collects mergeable parts under `ancestor` (not descending into
-## `skip_subtrees`). Returns Array of Dictionaries:
-## {mesh, xform, color, emission_energy, emission_color, transparent, node}
+## `skip_subtrees`). One part per (MeshInstance3D, surface): imported
+## meshes (Blender OBJ hero models) carry one material per surface,
+## while primitives carry one material per node — per-surface parts
+## handle both. Returns Array of Dictionaries:
+## {mesh, surface, xform, color, emission_energy, emission_color,
+## transparent, node}
 static func _collect(ancestor: Node3D, exclude: Array, skip_subtrees: Array) -> Array:
 	var parts: Array = []
 	var stack: Array = []
@@ -61,31 +65,41 @@ static func _collect(ancestor: Node3D, exclude: Array, skip_subtrees: Array) -> 
 			continue
 		if n is MeshInstance3D and not exclude.has(n):
 			var mi := n as MeshInstance3D
-			# Transparent parts stay as their own node (alpha needs its
-			# own draw); just make sure they never cast shadows.
-			var mat: StandardMaterial3D = mi.material_override as StandardMaterial3D
-			var col: Color = Color.WHITE
-			var emission_energy: float = 0.0
-			var emission_col: Color = Color.WHITE
-			var transparent: bool = false
-			if mat != null:
-				col = mat.albedo_color
-				if mat.emission_enabled:
-					emission_energy = mat.emission_energy_multiplier
-					emission_col = mat.emission
-				if mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or col.a < 1.0:
-					transparent = true
-			if transparent:
-				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var mesh: Mesh = mi.mesh
+			if mesh == null:
 				continue
-			parts.append({
-				"mesh": mi.mesh,
-				"xform": _relative_xform(mi, ancestor),
-				"color": col,
-				"emission_energy": emission_energy,
-				"emission_color": emission_col,
-				"node": mi,
-			})
+			for si in range(mesh.get_surface_count()):
+				# Node-level override wins; otherwise the surface's own
+				# material (imported OBJ/MTL materials live here).
+				var mat: StandardMaterial3D = mi.material_override as StandardMaterial3D
+				if mat == null:
+					mat = mesh.surface_get_material(si) as StandardMaterial3D
+				var col: Color = Color.WHITE
+				var emission_energy: float = 0.0
+				var emission_col: Color = Color.WHITE
+				var transparent: bool = false
+				if mat != null:
+					col = mat.albedo_color
+					if mat.emission_enabled:
+						emission_energy = mat.emission_energy_multiplier
+						emission_col = mat.emission
+					if mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or col.a < 1.0:
+						transparent = true
+				if transparent:
+					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					continue
+				parts.append({
+					"mesh": mesh,
+					"surface": si,
+					"xform": _relative_xform(mi, ancestor),
+					"color": col,
+					"emission_energy": emission_energy,
+					"emission_color": emission_col,
+					# Instance id, not the Node: one node owns several
+					# surfaces, and a freed Node reference errors on
+					# any access — the id stays a plain int.
+					"node_id": mi.get_instance_id(),
+				})
 		for c in n.get_children():
 			stack.append(c)
 	return parts
@@ -94,42 +108,49 @@ static func _collect(ancestor: Node3D, exclude: Array, skip_subtrees: Array) -> 
 ## MeshDataTool only accepts ArrayMesh, but our parts are primitives
 ## (CylinderMesh/BoxMesh/SphereMesh) — so read the triangles straight
 ## from the mesh with surface_get_arrays(), which works on any Mesh.
-static func _append_mesh(st: SurfaceTool, mesh: Mesh, xform: Transform3D, color: Color) -> void:
+## Only the part's own surface is read (imported meshes have many).
+static func _append_mesh(st: SurfaceTool, mesh: Mesh, surface: int, xform: Transform3D, color: Color) -> void:
 	var nbasis: Basis = xform.basis.orthonormalized()
-	for si in range(mesh.get_surface_count()):
-		var arrays: Array = mesh.surface_get_arrays(si)
-		if arrays.is_empty():
-			continue
-		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
-		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-		if verts.is_empty():
-			continue
-		if indices.is_empty():
-			# Non-indexed: vertices are already a triangle soup.
-			for vi in range(verts.size()):
-				var nrm: Vector3 = Vector3.UP
-				if vi < normals.size():
-					nrm = (nbasis * normals[vi]).normalized()
-				st.set_normal(nrm)
-				st.set_color(color)
-				st.add_vertex(xform * verts[vi])
-		else:
-			for ii in range(indices.size()):
-				var vi: int = indices[ii]
-				var nrm2: Vector3 = Vector3.UP
-				if vi < normals.size():
-					nrm2 = (nbasis * normals[vi]).normalized()
-				st.set_normal(nrm2)
-				st.set_color(color)
-				st.add_vertex(xform * verts[vi])
+	var arrays: Array = mesh.surface_get_arrays(surface)
+	if arrays.is_empty():
+		return
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	if verts.is_empty():
+		return
+	if indices.is_empty():
+		# Non-indexed: vertices are already a triangle soup.
+		for vi in range(verts.size()):
+			var nrm: Vector3 = Vector3.UP
+			if vi < normals.size():
+				nrm = (nbasis * normals[vi]).normalized()
+			st.set_normal(nrm)
+			st.set_color(color)
+			st.add_vertex(xform * verts[vi])
+	else:
+		for ii in range(indices.size()):
+			var vi: int = indices[ii]
+			var nrm2: Vector3 = Vector3.UP
+			if vi < normals.size():
+				nrm2 = (nbasis * normals[vi]).normalized()
+			st.set_normal(nrm2)
+			st.set_color(color)
+			st.add_vertex(xform * verts[vi])
 
 
 static func _merge_group(parts: Array) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for p in parts:
-		_append_mesh(st, p["mesh"] as Mesh, p["xform"] as Transform3D, p["color"] as Color)
+	for i in range(parts.size()):
+		var p: Dictionary = parts[i]
+		# Subtle per-part brightness variation (±3.5%, deterministic
+		# by part index): flat uniform colors are a big part of the
+		# "Lego block" look; this breaks it up for free.
+		var c: Color = p["color"] as Color
+		var jitter: float = 1.0 + 0.035 * sin(float(i) * 2.39 + 0.7)
+		c = Color(c.r * jitter, c.g * jitter, c.b * jitter, c.a)
+		_append_mesh(st, p["mesh"] as Mesh, int(p["surface"]), p["xform"] as Transform3D, c)
 	var m: ArrayMesh = st.commit()
 	if m == null or m.get_surface_count() == 0:
 		return null
@@ -155,6 +176,9 @@ static func merge_groups(ancestor: Node3D, exclude: Array, skip_subtrees: Array,
 		else:
 			matte.append(p)
 	var out: Dictionary = {"matte": null, "glow": null}
+	# Instance ids of nodes already freed (one node can own several
+	# surfaces, so it appears in several parts).
+	var freed: Dictionary = {}
 	if not matte.is_empty():
 		var merged: ArrayMesh = _merge_group(matte)
 		if merged != null:
@@ -165,7 +189,7 @@ static func merge_groups(ancestor: Node3D, exclude: Array, skip_subtrees: Array,
 			ancestor.add_child(mi)
 			out["matte"] = mi
 			for p in matte:
-				(p["node"] as Node).free()
+				_free_part_node(p, freed)
 		# Merge failed: keep the original parts (never assign a null mesh).
 	if not glow.is_empty():
 		var merged2: ArrayMesh = _merge_group(glow)
@@ -177,5 +201,17 @@ static func merge_groups(ancestor: Node3D, exclude: Array, skip_subtrees: Array,
 			ancestor.add_child(gi)
 			out["glow"] = gi
 			for p in glow:
-				(p["node"] as Node).free()
+				_free_part_node(p, freed)
 	return out
+
+
+## Frees a merged part's original node exactly once. instance_from_id
+## is safe to call even if the node was already freed (returns null).
+static func _free_part_node(p: Dictionary, freed: Dictionary) -> void:
+	var nid: int = int(p["node_id"])
+	if freed.has(nid):
+		return
+	freed[nid] = true
+	var node: Object = instance_from_id(nid)
+	if node != null and node is Node:
+		(node as Node).free()

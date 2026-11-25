@@ -35,7 +35,7 @@ var _jolt: Vector3 = Vector3.ZERO # visual-only hit knockback (no gameplay effec
 var _jolt_time: float = 0.0
 var _body: MeshInstance3D = null
 var _body_mat: StandardMaterial3D = null
-var _body_base_y: float = 1.0 # basic slime is pre-squashed (0.75)
+var _body_base_scale: Vector3 = Vector3.ONE # per-archetype rest shape; squash multiplies it
 var _wing_l: MeshInstance3D = null
 var _wing_r: MeshInstance3D = null
 var _hp_fg: Sprite3D = null
@@ -128,17 +128,24 @@ func _build_model() -> void:
 			_body.mesh = sphere
 			_body.position = Vector3(0, 0.55 * s, 0)
 			for side in [-1.0, 1.0]:
+				# Ears: stretched spheres, not boxes — rounded tips.
 				var ear := MeshInstance3D.new()
-				var ear_mesh := BoxMesh.new()
-				ear_mesh.size = Vector3(0.12 * s, 0.55 * s, 0.12 * s)
+				var ear_mesh := SphereMesh.new()
+				ear_mesh.radius = 0.13 * s
+				ear_mesh.height = 0.26 * s
 				ear.mesh = ear_mesh
+				ear.scale = Vector3(0.9, 2.1, 0.9)
 				ear.material_override = _body_mat
 				ear.position = Vector3(0.2 * side * s, 1.25 * s, 0)
 				ear.rotation_degrees = Vector3(0, 0, -8.0 * side)
 				add_child(ear)
+				# Legs: short rounded cylinders.
 				var leg := MeshInstance3D.new()
-				var leg_mesh := BoxMesh.new()
-				leg_mesh.size = Vector3(0.16 * s, 0.25 * s, 0.3 * s)
+				var leg_mesh := CylinderMesh.new()
+				leg_mesh.top_radius = 0.09 * s
+				leg_mesh.bottom_radius = 0.11 * s
+				leg_mesh.height = 0.25 * s
+				leg_mesh.radial_segments = 12
 				leg.mesh = leg_mesh
 				leg.material_override = _body_mat
 				leg.position = Vector3(0.25 * side * s, 0.12 * s, 0.15 * s)
@@ -152,31 +159,44 @@ func _build_model() -> void:
 			tail.position = Vector3(0, 0.6 * s, -0.5 * s)
 			add_child(tail)
 		"tank":
-			# Boar: heavy box body + snout + tusks + legs + back spikes.
-			var box := BoxMesh.new()
-			box.size = Vector3(1.1, 0.8, 1.4) * s
-			_body.mesh = box
+			# Boar: heavy rounded body (squashed sphere, not a box) +
+			# snout + tusks + legs + back spikes.
+			var sphere_t := SphereMesh.new()
+			sphere_t.radius = 0.62 * s
+			sphere_t.height = 1.24 * s
+			_body.mesh = sphere_t
+			_body_base_scale = Vector3(0.95, 0.68, 1.15)
 			_body.position = Vector3(0, 0.55 * s, 0)
 			var snout := MeshInstance3D.new()
-			var snout_mesh := BoxMesh.new()
-			snout_mesh.size = Vector3(0.42, 0.3, 0.32) * s
+			var snout_mesh := CylinderMesh.new()
+			snout_mesh.top_radius = 0.19 * s
+			snout_mesh.bottom_radius = 0.22 * s
+			snout_mesh.height = 0.32 * s
+			snout_mesh.radial_segments = 16
 			snout.mesh = snout_mesh
 			snout.material_override = Tower.make_material(Color(0.25, 0.22, 0.19), 0.0, 0.85)
+			snout.rotation_degrees = Vector3(90, 0, 0)
 			snout.position = Vector3(0, 0.5 * s, 0.8 * s)
 			add_child(snout)
 			for side in [-1.0, 1.0]:
 				var tusk := MeshInstance3D.new()
-				var tusk_mesh := BoxMesh.new()
-				tusk_mesh.size = Vector3(0.08 * s, 0.08 * s, 0.3 * s)
+				var tusk_mesh := CylinderMesh.new()
+				tusk_mesh.top_radius = 0.0
+				tusk_mesh.bottom_radius = 0.05 * s
+				tusk_mesh.height = 0.3 * s
+				tusk_mesh.radial_segments = 8
 				tusk.mesh = tusk_mesh
 				tusk.material_override = Tower.make_material(Color(0.9, 0.88, 0.8), 0.0, 0.6)
+				tusk.rotation_degrees = Vector3(90, 0, -12.0 * side)
 				tusk.position = Vector3(0.2 * side * s, 0.38 * s, 0.95 * s)
-				tusk.rotation_degrees = Vector3(0, -12.0 * side, 0)
 				add_child(tusk)
 				for fz in [-0.45, 0.45]:
 					var leg := MeshInstance3D.new()
-					var leg_mesh := BoxMesh.new()
-					leg_mesh.size = Vector3(0.22 * s, 0.3 * s, 0.22 * s)
+					var leg_mesh := CylinderMesh.new()
+					leg_mesh.top_radius = 0.1 * s
+					leg_mesh.bottom_radius = 0.12 * s
+					leg_mesh.height = 0.3 * s
+					leg_mesh.radial_segments = 12
 					leg.mesh = leg_mesh
 					leg.material_override = dark
 					leg.position = Vector3(0.38 * side * s, 0.15 * s, fz * s)
@@ -187,7 +207,7 @@ func _build_model() -> void:
 				spike_mesh.top_radius = 0.0
 				spike_mesh.bottom_radius = 0.09 * s
 				spike_mesh.height = 0.3 * s
-				spike_mesh.radial_segments = 4
+				spike_mesh.radial_segments = 8
 				spike.mesh = spike_mesh
 				spike.material_override = dark
 				spike.position = Vector3(0, 1.05 * s, (-0.4 + 0.4 * float(i)) * s)
@@ -237,7 +257,7 @@ func _build_model() -> void:
 				spike_mesh.top_radius = 0.0
 				spike_mesh.bottom_radius = 0.1 * s
 				spike_mesh.height = 0.45 * s
-				spike_mesh.radial_segments = 4
+				spike_mesh.radial_segments = 8
 				spike.mesh = spike_mesh
 				spike.material_override = dark
 				spike.position = Vector3(cos(a) * 0.5 * s, 1.05 * s, sin(a) * 0.5 * s)
@@ -257,8 +277,7 @@ func _build_model() -> void:
 			sphere.radius = 0.55 * s
 			sphere.height = 0.8 * s
 			_body.mesh = sphere
-			_body.scale = Vector3(1.0, 0.75, 1.0)
-			_body_base_y = 0.75
+			_body_base_scale = Vector3(1.0, 0.75, 1.0)
 			_body.position = Vector3(0, 0.45 * s, 0)
 			for side in [-1.0, 1.0]:
 				var eye := MeshInstance3D.new()
@@ -270,9 +289,11 @@ func _build_model() -> void:
 				eye.position = Vector3(0.18 * side * s, 0.6 * s, 0.48 * s)
 				add_child(eye)
 			var leaf := MeshInstance3D.new()
-			var leaf_mesh := BoxMesh.new()
-			leaf_mesh.size = Vector3(0.3 * s, 0.04 * s, 0.16 * s)
+			var leaf_mesh := SphereMesh.new()
+			leaf_mesh.radius = 0.16 * s
+			leaf_mesh.height = 0.32 * s
 			leaf.mesh = leaf_mesh
+			leaf.scale = Vector3(1.0, 0.25, 0.6)
 			leaf.material_override = Tower.make_material(Color(0.35, 0.65, 0.25), 0.0, 0.85)
 			leaf.position = Vector3(0.1 * s, 0.85 * s, 0)
 			leaf.rotation_degrees = Vector3(0, 0, 25)
@@ -311,10 +332,13 @@ func _build_model() -> void:
 
 
 func _make_wing(s: float, side: float) -> MeshInstance3D:
+	# Rounded wing: flattened sphere, not a flat box.
 	var wing := MeshInstance3D.new()
-	var wing_mesh := BoxMesh.new()
-	wing_mesh.size = Vector3(0.7 * s, 0.04 * s, 0.4 * s)
+	var wing_mesh := SphereMesh.new()
+	wing_mesh.radius = 0.35 * s
+	wing_mesh.height = 0.7 * s
 	wing.mesh = wing_mesh
+	wing.scale = Vector3(1.0, 0.08, 0.6)
 	wing.material_override = Tower.make_material(Color(0.55, 0.5, 0.75, 0.85), 0.0, 0.7)
 	wing.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	wing.position = Vector3(0.55 * side * s, 0.95 * s, 0)
@@ -401,8 +425,8 @@ func _process(delta: float) -> void:
 	if dir.length() > 0.01:
 		rotation.y = atan2(dir.x, dir.z)
 	if _body != null:
-		var squash: float = (1.0 + 0.08 * sin(_bob_phase * 2.0)) * _body_base_y
-		_body.scale = Vector3(1.0, squash, 1.0)
+		var squash: float = 1.0 + 0.08 * sin(_bob_phase * 2.0)
+		_body.scale = Vector3(_body_base_scale.x, _body_base_scale.y * squash, _body_base_scale.z)
 	# Flying mobs flap their wings.
 	if _wing_l != null and _wing_r != null:
 		var flap: float = 0.35 + 0.45 * sin(_bob_phase * 1.5)

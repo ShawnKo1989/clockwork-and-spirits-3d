@@ -5,9 +5,11 @@ extends Node3D
 ## mockup illustrations (assets t-*.webp): rust clockwork with spring +
 ## gears, wooden totem, mana crystal cluster, fire brazier, frost
 ## crystals, spark coil, and tier-2 variants of the same parts.
-## No Blender in this VM and blender.org is proxy-blocked, so the
-## models are code-built from primitives with shared materials —
-## reproducible as text, no binary assets. Final glTF art is M4.
+## 1-A uses a real Blender hero model (tools/build_hero_1a.py ->
+## models/tower_1a.obj, smooth lathed body + bevelled gear + helix
+## coil); the rest are code-built primitives with smooth shading,
+## 24-segment cylinders, dome caps and chamfered boxes. Final glTF
+## art for all towers is M4.
 ## Interface stays: `def`, `slot`, `head` rotates to aim, `flash()`,
 ## `set_selected()`, `hide_label()` (bench preview mode).
 
@@ -64,7 +66,7 @@ func _mi(mesh: Mesh, mat: Material, pos: Vector3, parent: Node3D = null) -> Mesh
 	return mi
 
 
-func _cyl(r_top: float, r_bot: float, h: float, seg: int = 12) -> CylinderMesh:
+func _cyl(r_top: float, r_bot: float, h: float, seg: int = 24) -> CylinderMesh:
 	var m := CylinderMesh.new()
 	m.top_radius = r_top
 	m.bottom_radius = r_bot
@@ -77,6 +79,16 @@ func _box(size: Vector3) -> BoxMesh:
 	var m := BoxMesh.new()
 	m.size = size
 	return m
+
+
+## Stepped box: full-width middle + slightly narrower cap boxes top
+## and bottom. Once merged it reads as a chamfered edge instead of a
+## sharp Lego brick. Same draw cost (merged), 3 parts instead of 1.
+func _box_soft(size: Vector3, mat: Material, pos: Vector3, parent: Node3D = null) -> void:
+	_mi(_box(size), mat, pos, parent)
+	var cap := Vector3(size.x * 0.86, 0.08, size.z * 0.86)
+	_mi(_box(cap), mat, pos + Vector3(0, size.y * 0.5 - 0.04, 0), parent)
+	_mi(_box(cap), mat, pos + Vector3(0, -size.y * 0.5 + 0.04, 0), parent)
 
 
 func _sph(r: float) -> SphereMesh:
@@ -93,7 +105,7 @@ func _torus(inner: float, outer: float) -> TorusMesh:
 	return m
 
 
-func _cone(r: float, h: float, seg: int = 12) -> CylinderMesh:
+func _cone(r: float, h: float, seg: int = 24) -> CylinderMesh:
 	return _cyl(0.0, r, h, seg)
 
 
@@ -107,7 +119,7 @@ func _gear(radius: float, teeth: int, thick: float, mat: Material, pos: Vector3,
 	g.position = pos
 	(parent if parent != null else self).add_child(g)
 	var hub := MeshInstance3D.new()
-	hub.mesh = _cyl(radius, radius, thick, 12)
+	hub.mesh = _cyl(radius, radius, thick, 24)
 	hub.material_override = mat
 	g.add_child(hub)
 	for i in range(teeth):
@@ -119,7 +131,7 @@ func _gear(radius: float, teeth: int, thick: float, mat: Material, pos: Vector3,
 		tooth.rotation.y = -a
 		g.add_child(tooth)
 	var pin := MeshInstance3D.new()
-	pin.mesh = _cyl(radius * 0.3, radius * 0.3, thick * 1.6, 8)
+	pin.mesh = _cyl(radius * 0.3, radius * 0.3, thick * 1.6, 16)
 	pin.material_override = mat
 	g.add_child(pin)
 	if facing_x:
@@ -267,28 +279,46 @@ func _new_head(y: float) -> Node3D:
 
 func _body_column(mat: Material, s: float, h: float = 0.85, y: float = 0.6) -> void:
 	_mi(_cyl(0.42 * s, 0.55 * s, h * s), mat, Vector3(0, y * s, 0))
+	# Soft dome cap: the flat cylinder top is the single most
+	# "Lego block" read in the old models.
+	var dome := _mi(_sph(0.42 * s), mat, Vector3(0, (y + h * 0.5) * s, 0))
+	dome.scale = Vector3(1.0, 0.45, 1.0)
 
 
 # ---- tier 1 (reference: mockup illustrations t-*.webp) ----
 
 func _build_1a(s: float, element: Color) -> void:
-	# 녹슨 태엽: rusted cylinder + rivet bands + side gear + brass
-	# spring coil + top disc + side cannon barrel (art: t-rust.webp).
+	# 녹슨 태엽: real Blender hero model (tools/build_hero_1a.py ->
+	# models/tower_1a.obj): lathed rounded body, bevelled gear, true
+	# helix spring coil. The rotating head stays procedural (aim /
+	# recoil / muzzle flash). Falls back to the old procedural body
+	# if the model is missing.
 	var rust := make_material(Color(0.42, 0.40, 0.38), 0.25, 0.85)
 	var brass := make_material(DesignTokens.BRASS, 0.8, 0.35)
-	_body_column(rust, s)
-	_mi(_cyl(0.56 * s, 0.56 * s, 0.06), make_material(DesignTokens.BRASS_DARK, 0.6, 0.5), Vector3(0, 0.32 * s, 0))
-	_mi(_cyl(0.50 * s, 0.50 * s, 0.06), make_material(DesignTokens.BRASS_DARK, 0.6, 0.5), Vector3(0, 0.88 * s, 0))
-	# Rivets around the lower band.
-	for i in range(4):
-		var a: float = TAU * float(i) / 4.0
-		_mi(_sph(0.045 * s), brass, Vector3(cos(a) * 0.55 * s, 0.32 * s, sin(a) * 0.55 * s))
-	# Side gear (art: big gear on the body flank).
-	_gear(0.26 * s, 6, 0.08, brass, Vector3(0.52 * s, 0.6 * s, 0.1 * s))
-	# Brass spring coil on top of the body.
-	_coil(4, 0.32 * s, 0.05, 1.02 * s, 0.09 * s, brass)
+	var hero: Mesh = load("res://models/tower_1a.obj") as Mesh
+	var head_y: float = 1.45 * s
+	if hero != null:
+		var mi := MeshInstance3D.new()
+		mi.mesh = hero
+		mi.scale = Vector3.ONE * s
+		add_child(mi)
+		# The Blender coil reaches y 1.43; lift the head so its disc
+		# clears the coil instead of intersecting it.
+		head_y = 1.52 * s
+	else:
+		_body_column(rust, s)
+		_mi(_cyl(0.56 * s, 0.56 * s, 0.06), make_material(DesignTokens.BRASS_DARK, 0.6, 0.5), Vector3(0, 0.32 * s, 0))
+		_mi(_cyl(0.50 * s, 0.50 * s, 0.06), make_material(DesignTokens.BRASS_DARK, 0.6, 0.5), Vector3(0, 0.88 * s, 0))
+		# Rivets around the lower band.
+		for i in range(4):
+			var a: float = TAU * float(i) / 4.0
+			_mi(_sph(0.045 * s), brass, Vector3(cos(a) * 0.55 * s, 0.32 * s, sin(a) * 0.55 * s))
+		# Side gear (art: big gear on the body flank).
+		_gear(0.26 * s, 6, 0.08, brass, Vector3(0.52 * s, 0.6 * s, 0.1 * s))
+		# Brass spring coil on top of the body.
+		_coil(4, 0.32 * s, 0.05, 1.02 * s, 0.09 * s, brass)
 	# Head: top disc + side cannon barrel.
-	var h := _new_head(1.45 * s)
+	var h := _new_head(head_y)
 	_mi(_cyl(0.45 * s, 0.45 * s, 0.06), rust, Vector3(0, -0.08 * s, 0), h)
 	_mi(_box(Vector3(0.22 * s, 0.22 * s, 0.85 * s)), rust, Vector3(0, 0.02 * s, 0.35 * s), h)
 	_mi(_sph(0.16 * s), make_material(element, 0.1, 0.3, 2.0), Vector3(0, 0.02 * s, 0.8 * s), h)
@@ -303,13 +333,13 @@ func _build_1b(s: float, _element: Color) -> void:
 	var brass := make_material(DesignTokens.BRASS, 0.8, 0.35)
 	# Big gear base (flat).
 	_gear(0.62 * s, 8, 0.1, brass, Vector3(0, 0.22 * s, 0), self, false)
-	_mi(_box(Vector3(0.42 * s, 1.0 * s, 0.42 * s)), wood, Vector3(0, 0.78 * s, 0))
+	_box_soft(Vector3(0.42 * s, 1.0 * s, 0.42 * s), wood, Vector3(0, 0.78 * s, 0))
 	_mi(_box(Vector3(0.5 * s, 0.25 * s, 0.5 * s)), wood_dark, Vector3(0, 0.35 * s, 0))
 	_mi(_cyl(0.27 * s, 0.27 * s, 0.07), brass, Vector3(0, 0.5 * s, 0))
 	_mi(_cyl(0.27 * s, 0.27 * s, 0.07), brass, Vector3(0, 1.08 * s, 0))
 	# Head: totem head block + carved face (brow, eyes, nose, mouth).
 	var h := _new_head(1.3 * s)
-	_mi(_box(Vector3(0.42 * s, 0.38 * s, 0.42 * s)), wood, Vector3(0, 0.05 * s, 0), h)
+	_box_soft(Vector3(0.42 * s, 0.38 * s, 0.42 * s), wood, Vector3(0, 0.05 * s, 0), h)
 	_mi(_box(Vector3(0.3 * s, 0.07 * s, 0.06)), wood_dark, Vector3(0, 0.2 * s, 0.22 * s), h)
 	_mi(_box(Vector3(0.07 * s, 0.1 * s, 0.04)), wood_dark, Vector3(-0.09 * s, 0.12 * s, 0.23 * s), h)
 	_mi(_box(Vector3(0.07 * s, 0.1 * s, 0.04)), wood_dark, Vector3(0.09 * s, 0.12 * s, 0.23 * s), h)
@@ -327,7 +357,7 @@ func _build_1c(s: float, element: Color) -> void:
 	_mi(_box(Vector3(1.05 * s, 0.28 * s, 1.05 * s)), stone, Vector3(0, 0.14 * s, 0))
 	for cx in [-0.42, 0.42]:
 		for cz in [-0.42, 0.42]:
-			_mi(_cyl(0.09 * s, 0.09 * s, 0.3 * s, 6), brass, Vector3(cx * s, 0.3 * s, cz * s))
+			_mi(_cyl(0.09 * s, 0.09 * s, 0.3 * s, 12), brass, Vector3(cx * s, 0.3 * s, cz * s))
 	var front_gear := _gear(0.2 * s, 7, 0.07, brass, Vector3(0, 0.32 * s, 0.55 * s), self, false)
 	front_gear.rotation_degrees = Vector3(90, 0, 0) # face forward (+z)
 	# Head: crystal cluster (5 shards, tallest in the middle).
@@ -358,7 +388,7 @@ func _build_1d(s: float, element: Color) -> void:
 	_mi(_torus(0.48 * s, 0.58 * s), make_material(DesignTokens.BRASS_DARK, 0.7, 0.4), Vector3(0, 0.68 * s, 0)).rotation_degrees = Vector3(90, 0, 0)
 	# Dragon-handle horns on both sides.
 	for side in [-1.0, 1.0]:
-		var horn := _mi(_cone(0.09 * s, 0.3 * s, 6), brass, Vector3(0.62 * side * s, 0.62 * s, 0))
+		var horn := _mi(_cone(0.09 * s, 0.3 * s, 12), brass, Vector3(0.62 * side * s, 0.62 * s, 0))
 		horn.rotation_degrees = Vector3(0, 0, -35.0 * side)
 	# Head: flame swirl (3 stacked cones + bright core).
 	var h := _new_head(0.7 * s)
@@ -457,15 +487,15 @@ func _build_2d(s: float, _element: Color) -> void:
 	# 목각 수호병: totem + round shield + spear.
 	var wood := make_material(Color(0.45, 0.32, 0.18), 0.05, 0.9)
 	var brass := make_material(DesignTokens.BRASS, 0.8, 0.35)
-	_mi(_box(Vector3(0.44 * s, 1.0 * s, 0.44 * s)), wood, Vector3(0, 0.78 * s, 0))
+	_box_soft(Vector3(0.44 * s, 1.0 * s, 0.44 * s), wood, Vector3(0, 0.78 * s, 0))
 	_mi(_cyl(0.28 * s, 0.28 * s, 0.07), brass, Vector3(0, 1.08 * s, 0))
 	var shield := _mi(_cyl(0.42 * s, 0.42 * s, 0.06), brass, Vector3(0, 0.75 * s, 0.28 * s))
 	shield.rotation_degrees = Vector3(90, 0, 0)
 	_mi(_cyl(0.12 * s, 0.12 * s, 0.06), make_material(DesignTokens.BRASS_DARK, 0.6, 0.5), Vector3(0, 0.75 * s, 0.33 * s)).rotation_degrees = Vector3(90, 0, 0)
-	_mi(_cyl(0.05 * s, 0.05 * s, 1.3 * s, 6), wood, Vector3(0.5 * s, 0.8 * s, -0.1 * s))
+	_mi(_cyl(0.05 * s, 0.05 * s, 1.3 * s, 12), wood, Vector3(0.5 * s, 0.8 * s, -0.1 * s))
 	var h := _new_head(1.3 * s)
-	_mi(_box(Vector3(0.4 * s, 0.34 * s, 0.4 * s)), wood, Vector3(0, 0.05 * s, 0), h)
-	_mi(_cone(0.08 * s, 0.25 * s, 4), brass, Vector3(0, 0.32 * s, 0), h)
+	_box_soft(Vector3(0.4 * s, 0.34 * s, 0.4 * s), wood, Vector3(0, 0.05 * s, 0), h)
+	_mi(_cone(0.08 * s, 0.25 * s, 8), brass, Vector3(0, 0.32 * s, 0), h)
 	_muzzle_offset = Vector3(0, 0.05 * s, 0.55 * s)
 
 
@@ -475,11 +505,11 @@ func _build_2e(s: float, _element: Color) -> void:
 	var bolt := make_material(Color(1.0, 0.85, 0.24), 0.1, 0.3, 2.4)
 	_body_column(iron, s)
 	var h := _new_head(1.1 * s)
-	_mi(_cyl(0.07 * s, 0.07 * s, 0.8 * s, 6), iron, Vector3(0, 0, 0.35 * s), h).rotation_degrees = Vector3(90, 0, 0)
+	_mi(_cyl(0.07 * s, 0.07 * s, 0.8 * s, 12), iron, Vector3(0, 0, 0.35 * s), h).rotation_degrees = Vector3(90, 0, 0)
 	_mi(_sph(0.24 * s), iron, Vector3(0, 0, 0.8 * s), h)
 	for i in range(6):
 		var a: float = TAU * float(i) / 6.0
-		var spike := _mi(_cone(0.06 * s, 0.22 * s, 4), iron, Vector3(cos(a) * 0.24 * s, 0, 0.8 * s + sin(a) * 0.24 * s), h)
+		var spike := _mi(_cone(0.06 * s, 0.22 * s, 8), iron, Vector3(cos(a) * 0.24 * s, 0, 0.8 * s + sin(a) * 0.24 * s), h)
 		spike.rotation_degrees = Vector3(90.0 * sin(a), 0, -90.0 * cos(a))
 	_mi(_sph(0.1 * s), bolt, Vector3(0, 0.28 * s, 0.8 * s), h)
 	_muzzle_offset = Vector3(0, 0, 0.95 * s)
@@ -489,13 +519,13 @@ func _build_2f(s: float, _element: Color) -> void:
 	# 마그마 토템: stone totem + lava pool disc + glowing cracks.
 	var stone := make_material(Color(0.3, 0.28, 0.26), 0.1, 0.9)
 	var lava := make_material(Color(1.0, 0.35, 0.1), 0.0, 0.4, 2.0)
-	_mi(_box(Vector3(0.5 * s, 1.0 * s, 0.5 * s)), stone, Vector3(0, 0.75 * s, 0))
+	_box_soft(Vector3(0.5 * s, 1.0 * s, 0.5 * s), stone, Vector3(0, 0.75 * s, 0))
 	for i in range(3):
 		var crack := _mi(_box(Vector3(0.06 * s, 0.5 * s, 0.02)), lava, Vector3(-0.15 * s + 0.15 * s * float(i), 0.75 * s, 0.26 * s))
 		crack.rotation_degrees = Vector3(0, 0, 12.0 * float(i - 1))
 	var h := _new_head(1.3 * s)
 	_mi(_cyl(0.42 * s, 0.42 * s, 0.08), lava, Vector3(0, 0.05 * s, 0), h)
-	_mi(_cone(0.2 * s, 0.4 * s, 6), stone, Vector3(0, 0.3 * s, 0), h)
+	_mi(_cone(0.2 * s, 0.4 * s, 12), stone, Vector3(0, 0.3 * s, 0), h)
 	_muzzle_offset = Vector3(0, 0.3 * s, 0)
 
 
@@ -531,7 +561,7 @@ func _build_2i(s: float, _element: Color) -> void:
 	var copper := make_material(DesignTokens.COPPER, 0.8, 0.35)
 	var bolt := make_material(Color(1.0, 0.85, 0.24), 0.1, 0.3, 2.6)
 	_coil(4, 0.45 * s, 0.06, 0.25 * s, 0.2 * s, copper)
-	_mi(_cyl(0.08 * s, 0.08 * s, 1.2 * s, 6), make_material(DesignTokens.BRASS, 0.8, 0.35), Vector3(0, 0.9 * s, 0))
+	_mi(_cyl(0.08 * s, 0.08 * s, 1.2 * s, 12), make_material(DesignTokens.BRASS, 0.8, 0.35), Vector3(0, 0.9 * s, 0))
 	var h := _new_head(1.5 * s)
 	var b1 := _mi(_box(Vector3(0.12 * s, 0.55 * s, 0.05 * s)), bolt, Vector3(0.08 * s, 0.28 * s, 0), h)
 	b1.rotation_degrees = Vector3(0, 0, 25)

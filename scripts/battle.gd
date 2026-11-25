@@ -396,10 +396,14 @@ func _build_scenery() -> void:
 	# one of pine (cone) canopies, sharing the same per-tree
 	# transform, ringing the field just outside the play area
 	# (radius 24-29, so no tree ever sits on a slot or the path).
-	# Trunks are boxes (1 surface) rather than cylinders (3 surfaces).
-	# Sizes vary (0.8-1.5x) and canopy greens vary per tree.
-	var trunk_mesh: BoxMesh = BoxMesh.new()
-	trunk_mesh.size = Vector3(0.4, 0.9, 0.4)
+	# Trunks are tapered cylinders (12 segments) rather than boxes;
+	# canopies are clusters of overlapping spheres; pines are three
+	# stacked cones — layered, not a single cone on a stick.
+	var trunk_mesh: CylinderMesh = CylinderMesh.new()
+	trunk_mesh.top_radius = 0.14
+	trunk_mesh.bottom_radius = 0.2
+	trunk_mesh.height = 0.9
+	trunk_mesh.radial_segments = 12
 	var canopy_mesh: SphereMesh = SphereMesh.new()
 	canopy_mesh.radius = 0.7
 	canopy_mesh.height = 1.4
@@ -407,6 +411,7 @@ func _build_scenery() -> void:
 	pine_mesh.top_radius = 0.0
 	pine_mesh.bottom_radius = 0.85
 	pine_mesh.height = 1.9
+	pine_mesh.radial_segments = 16
 	var trunk_transforms: Array[Transform3D] = []
 	var canopy_transforms: Array[Transform3D] = []
 	var canopy_colors: Array = []
@@ -419,14 +424,22 @@ func _build_scenery() -> void:
 		var pos := Vector3(cos(a) * r, 0.0, sin(a) * r)
 		var green: Color = DesignTokens.CANOPY.lerp(Color(0.35, 0.55, 0.2), rng.randf_range(0.0, 0.5))
 		if i % 3 == 2:
-			# Pine: taller trunk, cone canopy.
+			# Pine: taller trunk, three stacked cone layers.
 			trunk_transforms.append(Transform3D(Basis().scaled(Vector3(s, s * 1.7, s)), pos + Vector3(0, 0.45 * s * 1.7, 0)))
-			pine_transforms.append(Transform3D(Basis().scaled(Vector3.ONE * s), pos + Vector3(0, 2.1 * s, 0)))
-			pine_colors.append(green * 0.85)
+			for layer in range(3):
+				var ls: float = [1.1, 0.8, 0.55][layer] * s
+				var ly: float = [1.5, 2.1, 2.6][layer] * s
+				pine_transforms.append(Transform3D(Basis().scaled(Vector3.ONE * ls), pos + Vector3(0, ly, 0)))
+				pine_colors.append(green * (0.85 + 0.07 * float(layer)))
 		else:
 			trunk_transforms.append(Transform3D(Basis().scaled(Vector3.ONE * s), pos + Vector3(0, 0.45 * s, 0)))
+			# Round canopy: one big sphere + two smaller satellites.
 			canopy_transforms.append(Transform3D(Basis().scaled(Vector3.ONE * s), pos + Vector3(0, 1.3 * s, 0)))
 			canopy_colors.append(green)
+			canopy_transforms.append(Transform3D(Basis().scaled(Vector3.ONE * s * 0.6), pos + Vector3(0.5 * s, 1.0 * s, 0.25 * s)))
+			canopy_colors.append(green * 0.9)
+			canopy_transforms.append(Transform3D(Basis().scaled(Vector3.ONE * s * 0.55), pos + Vector3(-0.45 * s, 1.05 * s, -0.3 * s)))
+			canopy_colors.append(green * 0.95)
 	_add_multimesh(trunk_mesh, DesignTokens.mat(DesignTokens.TRUNK, 0.0, 0.9), trunk_transforms)
 	_add_multimesh(canopy_mesh, _vertex_color_material(0.0, 0.9), canopy_transforms, canopy_colors)
 	_add_multimesh(pine_mesh, _vertex_color_material(0.0, 0.9), pine_transforms, pine_colors)
@@ -494,17 +507,20 @@ func _build_field_dressing() -> void:
 	var half_z: float = float(rows) * TILE * 0.5 + 1.0 # slab half-depth
 	var skirt_top: float = -0.26
 
-	# Grass tufts: small cones, varied greens.
+	# Grass tufts: small cones, varied greens, slightly tilted so
+	# the blades bend instead of standing like spikes.
 	var tuft_mesh := CylinderMesh.new()
 	tuft_mesh.top_radius = 0.0
 	tuft_mesh.bottom_radius = 0.16
 	tuft_mesh.height = 0.55
+	tuft_mesh.radial_segments = 8
 	var tuft_t: Array[Transform3D] = []
 	var tuft_c: Array = []
 	for i in range(70):
 		var p: Vector3 = _random_meadow_spot(rng, half_x, half_z, pond_pos)
 		var s: float = rng.randf_range(0.8, 1.3)
-		tuft_t.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * s), p + Vector3(0, skirt_top + 0.27 * s, 0)))
+		var tilt := Basis(Vector3.RIGHT, rng.randf_range(-0.22, 0.22)) * Basis(Vector3.UP, rng.randf_range(0.0, TAU))
+		tuft_t.append(Transform3D(tilt.scaled(Vector3.ONE * s), p + Vector3(0, skirt_top + 0.27 * s, 0)))
 		tuft_c.append(DesignTokens.GRASS.lerp(Color(0.65, 0.7, 0.3), rng.randf_range(0.0, 0.5)))
 	_add_multimesh(tuft_mesh, _vertex_color_material(0.0, 0.9), tuft_t, tuft_c)
 
@@ -521,7 +537,8 @@ func _build_field_dressing() -> void:
 		flower_c.append(flower_cols[rng.randi_range(0, flower_cols.size() - 1)])
 	_add_multimesh(flower_mesh, _vertex_color_material(0.0, 0.6), flower_t, flower_c)
 
-	# Bushes: squashed dark-green spheres.
+	# Bushes: squashed dark-green spheres in pairs (one big + one
+	# smaller satellite), so they read as shrubs, not bowling balls.
 	var bush_mesh := SphereMesh.new()
 	bush_mesh.radius = 0.6
 	bush_mesh.height = 1.2
@@ -530,24 +547,30 @@ func _build_field_dressing() -> void:
 	for i in range(10):
 		var p3: Vector3 = _random_meadow_spot(rng, half_x, half_z, pond_pos)
 		var s3: float = rng.randf_range(0.8, 1.3)
+		var bc: Color = Color(0.2, 0.42, 0.18).lerp(Color(0.3, 0.5, 0.22), rng.randf())
 		bush_t.append(Transform3D(Basis().scaled(Vector3(s3, s3 * 0.55, s3)), p3 + Vector3(0, skirt_top + 0.33 * s3, 0)))
-		bush_c.append(Color(0.2, 0.42, 0.18).lerp(Color(0.3, 0.5, 0.22), rng.randf()))
+		bush_c.append(bc)
+		bush_t.append(Transform3D(Basis().scaled(Vector3(s3 * 0.55, s3 * 0.4, s3 * 0.55)), p3 + Vector3(0.5 * s3, skirt_top + 0.22 * s3, 0.2 * s3)))
+		bush_c.append(bc * 0.92)
 	_add_multimesh(bush_mesh, _vertex_color_material(0.0, 0.95), bush_t, bush_c)
 
-	# Rocks: gray boxes, random yaw — plus two at the pond's rim.
-	var rock_mesh := BoxMesh.new()
-	rock_mesh.size = Vector3(0.55, 0.35, 0.45)
+	# Rocks: irregular squashed spheres with random non-uniform
+	# scale and yaw — no more gray boxes. Plus two at the pond's rim.
+	var rock_mesh := SphereMesh.new()
+	rock_mesh.radius = 0.3
+	rock_mesh.height = 0.6
 	var rock_t: Array[Transform3D] = []
 	var rock_c: Array = []
 	for i in range(8):
 		var p4: Vector3 = _random_meadow_spot(rng, half_x, half_z, pond_pos)
 		var s4: float = rng.randf_range(0.8, 1.4)
-		rock_t.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * s4), p4 + Vector3(0, skirt_top + 0.17 * s4, 0)))
+		var yaw := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
+		rock_t.append(Transform3D(yaw.scaled(Vector3(s4, s4 * 0.6, s4 * rng.randf_range(0.7, 1.0))), p4 + Vector3(0, skirt_top + 0.12 * s4, 0)))
 		var g: float = rng.randf_range(0.45, 0.65)
 		rock_c.append(Color(g, g, g))
-	rock_t.append(Transform3D(Basis(Vector3.UP, 0.6).scaled(Vector3.ONE * 1.1), Vector3(-14.4, skirt_top + 0.19, -5.1)))
+	rock_t.append(Transform3D(Basis(Vector3.UP, 0.6).scaled(Vector3(1.1, 0.66, 0.9)), Vector3(-14.4, skirt_top + 0.13, -5.1)))
 	rock_c.append(Color(0.55, 0.55, 0.55))
-	rock_t.append(Transform3D(Basis(Vector3.UP, 2.1).scaled(Vector3.ONE * 0.9), Vector3(-18.4, skirt_top + 0.15, -8.9)))
+	rock_t.append(Transform3D(Basis(Vector3.UP, 2.1).scaled(Vector3(0.9, 0.54, 0.75)), Vector3(-18.4, skirt_top + 0.11, -8.9)))
 	rock_c.append(Color(0.5, 0.5, 0.5))
 	_add_multimesh(rock_mesh, _vertex_color_material(0.0, 0.95), rock_t, rock_c)
 
