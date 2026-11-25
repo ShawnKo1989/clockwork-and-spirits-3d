@@ -22,6 +22,12 @@ var head: Node3D = null
 var muzzle: Node3D = null
 var _flash_timer: float = 0.0
 var _flash_mesh: MeshInstance3D = null
+var _recoil: float = 0.0 # barrel kick after firing (0..1, decays fast)
+var _head_base_pos: Vector3 = Vector3.ZERO # head rest position (recoil returns here)
+var _pulse_ring: MeshInstance3D = null # support towers only: expanding buff ring
+var _pulse_mat: StandardMaterial3D = null
+var _pulse_timer: float = 1.2 # seconds until the next buff pulse
+var _pulse_t: float = -1.0 # >= 0 while a pulse is animating
 var _select_ring: MeshInstance3D = null
 var _bob_phase: float = 0.0
 var _muzzle_offset: Vector3 = Vector3(0, 0, 0.95)
@@ -223,6 +229,28 @@ func _build_model() -> void:
 	if base_merged["matte"] != null:
 		(base_merged["matte"] as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var _head_merged: Dictionary = MeshMerge.merge_groups(head, [_flash_mesh], [], element)
+
+	# Head rest position for the recoil animation.
+	if head != null:
+		_head_base_pos = head.position
+	# Support towers (damageType "none") emit a slow expanding buff
+	# ring so their aura reads even though they never shoot.
+	# Created AFTER the merge so it stays its own (animated) node.
+	if str(def.get("damageType", "")) == "none":
+		_pulse_mat = StandardMaterial3D.new()
+		_pulse_mat.albedo_color = Color(0.373, 0.839, 0.545, 0.0)
+		_pulse_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_pulse_mat.emission_enabled = true
+		_pulse_mat.emission = DesignTokens.ATTR_SUPPORT
+		_pulse_mat.emission_energy_multiplier = 1.2
+		_pulse_ring = MeshInstance3D.new()
+		_pulse_ring.mesh = _torus(0.42, 0.52)
+		_pulse_ring.material_override = _pulse_mat
+		_pulse_ring.rotation_degrees = Vector3(90, 0, 0)
+		_pulse_ring.position = Vector3(0, 0.09, 0)
+		_pulse_ring.visible = false
+		_pulse_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(_pulse_ring)
 
 
 func hide_label() -> void:
@@ -547,8 +575,27 @@ func aim_at(world_pos: Vector3) -> void:
 
 
 func flash() -> void:
-	_flash_timer = 0.09
+	# Muzzle flash size/duration reads per element, and the barrel kicks.
+	_recoil = 1.0
+	var flash_scale: float = 1.0
+	match str(def.get("damageType", "physical")):
+		"fire":
+			_flash_timer = 0.10
+			flash_scale = 1.6
+		"spark":
+			_flash_timer = 0.12
+			flash_scale = 1.3
+		"frost":
+			_flash_timer = 0.09
+			flash_scale = 0.9
+		"physical":
+			_flash_timer = 0.08
+			flash_scale = 1.0
+		_:
+			_flash_timer = 0.09
+			flash_scale = 1.1
 	if _flash_mesh != null:
+		_flash_mesh.scale = Vector3.ONE * flash_scale
 		_flash_mesh.visible = true
 
 
@@ -563,10 +610,46 @@ func _process(delta: float) -> void:
 		_flash_timer -= delta
 		if _flash_timer <= 0.0 and _flash_mesh != null:
 			_flash_mesh.visible = false
+	# Barrel recoil: the head kicks back along its aim direction and
+	# springs back (visual only — aim and damage are unchanged).
+	if head != null:
+		if _recoil > 0.0:
+			_recoil = maxf(0.0, _recoil - delta * 5.0)
+			var fwd := Vector3(sin(head.rotation.y), 0.0, cos(head.rotation.y))
+			head.position = _head_base_pos - fwd * 0.16 * _recoil
+		elif head.position != _head_base_pos:
+			head.position = _head_base_pos
 	# Support towers gently pulse their core.
 	if str(def.get("damageType", "")) == "none" and head != null:
 		var p: float = 1.0 + 0.06 * sin(_bob_phase * 2.0)
 		head.scale = Vector3(p, p, p)
+	if _pulse_ring != null:
+		_tick_pulse_ring(delta)
+
+
+## Support-tower buff ring: expands to the tower's buff range over
+## 0.7s while fading out, then waits 2.5s. One transient draw call.
+func _tick_pulse_ring(delta: float) -> void:
+	if _pulse_t >= 0.0:
+		_pulse_t += delta
+		var life: float = 0.7
+		var frac: float = clampf(_pulse_t / life, 0.0, 1.0)
+		var target_r: float = float(def.get("range", 2.0)) * 2.0 # tiles -> world units
+		var s: float = 0.6 + frac * (target_r / 0.52)
+		_pulse_ring.scale = Vector3(s, s, 0.5)
+		var c: Color = _pulse_mat.albedo_color
+		c.a = 0.65 * (1.0 - frac)
+		_pulse_mat.albedo_color = c
+		if frac >= 1.0:
+			_pulse_ring.visible = false
+			_pulse_t = -1.0
+			_pulse_timer = 2.5
+	else:
+		_pulse_timer -= delta
+		if _pulse_timer <= 0.0:
+			_pulse_t = 0.0
+			_pulse_ring.visible = true
+			_pulse_ring.scale = Vector3(0.6, 0.6, 0.5)
 
 
 func muzzle_world_position() -> Vector3:

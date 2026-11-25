@@ -852,7 +852,14 @@ func _tick_effects(delta: float) -> void:
 			_effects.remove_at(i)
 			continue
 		var frac: float = clampf(float(e["time_left"]) / float(e["max_time"]), 0.0, 1.0)
-		node.scale = Vector3.ONE * (float(e["from_scale"]) + (1.0 - frac) * 1.6)
+		var kind: String = str(e.get("kind", "burst"))
+		if kind == "burst":
+			var s: float = float(e["from_scale"]) + (1.0 - frac) * 1.6
+			if bool(e.get("flat", false)):
+				node.scale = Vector3(s, s * 0.45, s)
+			else:
+				node.scale = Vector3.ONE * s
+		# "bolt" keeps its length — it only fades.
 		if e.has("mat"):
 			var mat: StandardMaterial3D = e["mat"]
 			var c: Color = mat.albedo_color
@@ -1058,7 +1065,11 @@ func _fire_tower(tower: Tower, target: Enemy, damage_mult: float) -> void:
 			hits.append(others[i])
 		for h in hits:
 			_apply_hit(h, tower, damage_mult, h != target)
-		_spawn_hit_effect(target.global_position + Vector3(0, 0.8, 0), DesignTokens.ATTR_SPARK, 0.9)
+		_spawn_hit_effect(target.global_position + Vector3(0, 0.8, 0), DesignTokens.ATTR_SPARK, 0.9, "spark")
+		# Lightning arcs: one bolt from the muzzle to every chained target.
+		var muzzle_pos: Vector3 = tower.muzzle_world_position()
+		for h in hits:
+			_spawn_bolt(muzzle_pos, h.global_position + Vector3(0, 0.8, 0))
 		return
 	var proj: Projectile = Projectile.new()
 	proj.setup(tower.muzzle_world_position(), target, float(tower.def.get("damage", 0)) * damage_mult, str(tower.def.get("damageType", "physical")), tower.def, self)
@@ -1080,16 +1091,38 @@ func _on_projectile_hit(proj: Projectile, target: Enemy) -> void:
 	# Recompute with the projectile's stored damage (already includes mult).
 	target.take_damage(dmg, proj.damage_type, tower_def)
 	var color: Color = DesignTokens.element_color(proj.damage_type)
-	_spawn_hit_effect(target.global_position + Vector3(0, 0.7, 0), color, 0.55)
+	_spawn_hit_effect(target.global_position + Vector3(0, 0.7, 0), color, 0.55, proj.damage_type)
 
 
-func _spawn_hit_effect(pos: Vector3, color: Color, size: float) -> void:
+## Per-element impact burst. Fire: big + long + bright core.
+## Frost: pale burst + flat shatter ring. Spark: bright white core +
+## fast outer flash. Physical: single burst. Capped at 24 concurrent
+## effects so a busy fight cannot blow the draw budget (each burst
+## is 1 draw while alive).
+func _spawn_hit_effect(pos: Vector3, color: Color, size: float, damage_type: String = "physical") -> void:
+	if _effects.size() >= 24:
+		return
+	match damage_type:
+		"fire":
+			_spawn_burst(pos, color, size * 1.35, 0.35)
+			_spawn_burst(pos, Color(1.0, 0.85, 0.4), size * 0.6, 0.20)
+		"frost":
+			_spawn_burst(pos, Color(0.75, 0.9, 1.0), size, 0.30)
+			_spawn_burst(pos, color, size * 1.5, 0.30, true)
+		"spark":
+			_spawn_burst(pos, Color(1.0, 0.98, 0.85), size * 0.55, 0.15, false, 3.5)
+			_spawn_burst(pos, color, size, 0.22)
+		_:
+			_spawn_burst(pos, color, size, 0.25)
+
+
+func _spawn_burst(pos: Vector3, color: Color, size: float, life: float, flat: bool = false, emission: float = 2.0) -> void:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.albedo_color = Color(color.r, color.g, color.b, 0.85)
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.emission_enabled = true
 	mat.emission = color
-	mat.emission_energy_multiplier = 2.0
+	mat.emission_energy_multiplier = emission
 	var mesh: MeshInstance3D = MeshInstance3D.new()
 	var sphere: SphereMesh = SphereMesh.new()
 	sphere.radius = 0.3 * size
@@ -1099,7 +1132,34 @@ func _spawn_hit_effect(pos: Vector3, color: Color, size: float) -> void:
 	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mesh.position = pos
 	add_child(mesh)
-	_effects.append({"node": mesh, "time_left": 0.25, "max_time": 0.25, "from_scale": 1.0, "mat": mat})
+	_effects.append({"node": mesh, "time_left": life, "max_time": life, "from_scale": 1.0, "mat": mat, "kind": "burst", "flat": flat})
+
+
+## Lightning arc between two points: a thin emissive box that only
+## fades (it never scales — its length IS the distance). 1 draw.
+func _spawn_bolt(from_pos: Vector3, to_pos: Vector3) -> void:
+	if _effects.size() >= 24:
+		return
+	var dist: float = from_pos.distance_to(to_pos)
+	if dist < 0.2:
+		return
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = Color(1.0, 0.98, 0.85, 0.9)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.95, 0.6)
+	mat.emission_energy_multiplier = 3.0
+	var mesh: MeshInstance3D = MeshInstance3D.new()
+	var box: BoxMesh = BoxMesh.new()
+	box.size = Vector3(0.08, 0.08, 1.0)
+	mesh.mesh = box
+	mesh.material_override = mat
+	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mesh)
+	mesh.global_position = (from_pos + to_pos) * 0.5
+	mesh.scale = Vector3(1.0, 1.0, dist)
+	mesh.look_at(to_pos, Vector3.UP)
+	_effects.append({"node": mesh, "time_left": 0.12, "max_time": 0.12, "mat": mat, "kind": "bolt"})
 
 
 # ---------------------------------------------------------------- summon / bench / placement

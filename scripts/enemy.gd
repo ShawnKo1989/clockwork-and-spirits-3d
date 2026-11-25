@@ -31,6 +31,8 @@ var _defense_down_time: float = 0.0
 var _regen_accum: float = 0.0 # reserved for heal-aura ticks (M2)
 var _bob_phase: float = 0.0
 var _flash_time: float = 0.0
+var _jolt: Vector3 = Vector3.ZERO # visual-only hit knockback (no gameplay effect)
+var _jolt_time: float = 0.0
 var _body: MeshInstance3D = null
 var _body_mat: StandardMaterial3D = null
 var _body_base_y: float = 1.0 # basic slime is pre-squashed (0.75)
@@ -110,7 +112,11 @@ func _build_model() -> void:
 	var s: float = scale_f
 	var dark := Tower.make_material(Color(0.12, 0.12, 0.10), 0.0, 0.85)
 
-	_body_mat = Tower.make_material(color, 0.0, 0.85)
+	# The body material must be unique per enemy: the cached shared
+	# material would make a hit flash EVERY mob of the same archetype
+	# color at once. (Detail parts are vertex-colored after the merge,
+	# so this material is effectively body-only.)
+	_body_mat = Tower.make_material(color, 0.0, 0.85).duplicate() as StandardMaterial3D
 	_body = MeshInstance3D.new()
 
 	match archetype:
@@ -387,6 +393,11 @@ func _process(delta: float) -> void:
 	_bob_phase += delta * (6.0 + base_speed * 3.0)
 	var bob: float = absf(sin(_bob_phase)) * 0.12
 	global_position = Vector3(pos.x, hover + bob, pos.z)
+	# Hit jolt: a brief sideways shove that decays to zero. Visual
+	# only — `distance` (path progress) is never touched.
+	if _jolt_time > 0.0:
+		_jolt_time -= delta
+		global_position += _jolt * clampf(_jolt_time / 0.12, 0.0, 1.0)
 	if dir.length() > 0.01:
 		rotation.y = atan2(dir.x, dir.z)
 	if _body != null:
@@ -455,11 +466,18 @@ func take_damage(amount: float, damage_type: String, attacker_def: Dictionary = 
 		shield_pool -= absorbed
 		dmg -= absorbed
 	hp -= dmg
-	_flash_time = 0.08
+	_flash_time = 0.12
 	if _body_mat != null:
 		_body_mat.emission_enabled = true
 		_body_mat.emission = Color(1, 1, 1)
-		_body_mat.emission_energy_multiplier = 0.9
+		_body_mat.emission_energy_multiplier = 1.4
+	# Visual-only jolt: a brief sideways shove (perpendicular to the
+	# facing direction, random side). Path progress is untouched.
+	if hp > 0.0:
+		var perp := Vector3(cos(rotation.y), 0.0, -sin(rotation.y))
+		var side_sign: float = 1.0 if rng.randf() < 0.5 else -1.0
+		_jolt = perp * 0.22 * side_sign
+		_jolt_time = 0.12
 	# Status effects from the attacker's tower.
 	var effects: Array = attacker_def.get("statusEffects", [])
 	if "burn" in effects:
