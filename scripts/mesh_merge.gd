@@ -7,7 +7,8 @@ extends RefCounted
 ## colors (albedo goes into vertex colors). Metallic/roughness/emission
 ## are per-group compromises, not per-part:
 ##   - matte group: one material (metallic 0.35, roughness 0.6)
-##   - glow group: one material, element-colored emission (energy 1.6)
+##   - glow group: one material, element-colored emission (energy 2.2:
+##     bright sunlit meadow needs a stronger core glow to read)
 ## Transparent parts are never merged (their alpha needs its own draw)
 ## and keep their own node (with shadows off). Animated nodes
 ## (tower head, enemy body/wings, muzzle flash) are excluded by the
@@ -196,7 +197,7 @@ static func merge_groups(ancestor: Node3D, exclude: Array, skip_subtrees: Array,
 		if merged2 != null:
 			var gi := MeshInstance3D.new()
 			gi.mesh = merged2
-			gi.material_override = vertex_material(0.1, 0.4, element_color, 1.6)
+			gi.material_override = vertex_material(0.1, 0.4, element_color, 2.2)
 			gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			ancestor.add_child(gi)
 			out["glow"] = gi

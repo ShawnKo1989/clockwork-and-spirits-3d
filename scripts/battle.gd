@@ -58,6 +58,11 @@ var _dragging: bool = false
 var _message_timer: float = 0.0
 var _effects: Array = [] # {node, time_left, max_time, from_scale}
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+var _butterflies: Array = [] # {center, radius, speed, phase, height, color}
+var _bfly_wing_l: MultiMesh = null
+var _bfly_wing_r: MultiMesh = null
+var _bfly_body: MultiMesh = null
+var _bfly_time: float = 0.0
 
 # HUD refs
 var _mana_label: Label = null
@@ -162,12 +167,15 @@ func _build_ground_patches() -> void:
 			var w: Vector3 = cell_to_world(Vector2i(x, y))
 			var roll: float = rng.randf()
 			var col: Color = base
-			if roll < 0.12:
-				# Warm dry patch.
-				col = base.lerp(Color(0.62, 0.66, 0.28), 0.45)
-			elif roll < 0.24:
+			if roll < 0.14:
+				# Deep teal-blue patch — the 푸른 (blue) in 푸른 초원.
+				col = base.lerp(DesignTokens.GRASS_TEAL_DEEP, 0.55)
+			elif roll < 0.28:
+				# Warm sunlit patch — golden light falling on the grass.
+				col = base.lerp(DesignTokens.GRASS_SUNLIT, 0.45)
+			elif roll < 0.38:
 				# Darker lush patch.
-				col = base * 0.82
+				col = base * 0.80
 			else:
 				var v: float = rng.randf_range(0.94, 1.06)
 				col = Color(clampf(base.r * v, 0.0, 1.0), clampf(base.g * v, 0.0, 1.0), clampf(base.b * v, 0.0, 1.0))
@@ -199,31 +207,44 @@ func _build_ground_patches() -> void:
 func _build_lights() -> void:
 	var env: WorldEnvironment = WorldEnvironment.new()
 	var environment: Environment = Environment.new()
-	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = DesignTokens.BG_DEEP
+	# Sun-filled sky (Stage 1 concept "햇살 가득한 시작의 공간"):
+	# bright blue top fading to a warm golden horizon, so the field
+	# sits under open sunshine instead of a dark void. The sky sun
+	# follows the scene's directional light automatically.
+	var sky := Sky.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.32, 0.60, 0.92)
+	sky_mat.sky_horizon_color = Color(1.00, 0.82, 0.55)
+	sky_mat.ground_bottom_color = Color(0.20, 0.32, 0.22)
+	sky_mat.ground_horizon_color = Color(0.85, 0.78, 0.55)
+	sky_mat.sun_angle_max = 30.0
+	sky_mat.sun_curve = 0.06
+	sky.sky_material = sky_mat
+	environment.background_mode = Environment.BG_SKY
+	environment.sky = sky
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	# Cool dim ambient (the abyss) so the warm sun + ether glows read
-	# as the brightest things in the scene (guide ch. 3).
-	environment.ambient_light_color = Color(0.45, 0.52, 0.62)
-	environment.ambient_light_energy = 0.85
+	# Warm bright ambient (sunlight bounce), not the old cool dim one.
+	environment.ambient_light_color = Color(0.62, 0.58, 0.48)
+	environment.ambient_light_energy = 0.95
 	environment.tonemap_mode = Environment.TONE_MAPPER_ACES
-	# Distance fog: the far hills and the skirt's edge fade into a soft
-	# sage haze, so the field never meets a hard void. Depth mode, and
+	# Distance fog: the far hills and the skirt's edge fade into a warm
+	# golden haze, so the field never meets a hard void. Depth mode, and
 	# the begin (65) sits beyond the farthest field corner from the
 	# camera (~57), so the play field itself is never fogged.
 	environment.fog_enabled = true
 	environment.fog_mode = Environment.FOG_MODE_DEPTH
-	environment.fog_light_color = DesignTokens.FOG_SAGE
+	environment.fog_light_color = DesignTokens.FOG_WARM
 	environment.fog_depth_begin = 65.0
 	environment.fog_depth_end = 150.0
 	environment.fog_depth_curve = 1.0
 	env.environment = environment
 	add_child(env)
-	# Warm brass sun (guide ch. 3: warm metal against cold ether light).
+	# Warm golden sun (guide ch. 3: warm metal against cold ether light),
+	# brighter than before — abundant sunshine is the stage concept.
 	var sun: DirectionalLight3D = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-55, -35, 0)
-	sun.light_color = Color(1.0, 0.88, 0.70)
-	sun.light_energy = 1.15
+	sun.light_color = Color(1.0, 0.90, 0.72)
+	sun.light_energy = 1.35
 	sun.shadow_enabled = true
 	add_child(sun)
 
@@ -362,13 +383,13 @@ func _build_scenery() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261125
 
-	# Outer ground skirt: a much larger, deeper-green slab whose top
-	# sits just below the field slab, so the field reads as a raised
-	# terrace and the horizon fades into fog instead of a hard edge.
-	# 180x140 covers the view even at max zoom-out (ortho 40) + pan.
+	# Outer ground skirt: hugs the field (76x60) instead of the old
+	# 180x140 lawn — the field used to read as a small island in a big
+	# empty yard. Top sits just below the field slab, so the field
+	# reads as a raised terrace and the horizon fades into fog.
 	var skirt: MeshInstance3D = MeshInstance3D.new()
 	var skirt_mesh: BoxMesh = BoxMesh.new()
-	skirt_mesh.size = Vector3(180.0, 0.4, 140.0)
+	skirt_mesh.size = Vector3(76.0, 0.4, 60.0)
 	skirt.mesh = skirt_mesh
 	skirt.material_override = Tower.make_material(DesignTokens.GRASS_OUTER, 0.0, 0.95)
 	skirt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -384,7 +405,7 @@ func _build_scenery() -> void:
 	var hill_transforms: Array[Transform3D] = []
 	for i in range(10):
 		var a: float = TAU * float(i) / 10.0 + rng.randf_range(-0.18, 0.18)
-		var r: float = rng.randf_range(36.0, 50.0)
+		var r: float = rng.randf_range(28.0, 36.0)
 		var hr: float = rng.randf_range(6.0, 14.0)
 		var hh: float = rng.randf_range(2.0, 6.0)
 		hill_transforms.append(Transform3D(
@@ -395,7 +416,8 @@ func _build_scenery() -> void:
 	# Tree line: one MultiMesh of trunks + one of round canopies +
 	# one of pine (cone) canopies, sharing the same per-tree
 	# transform, ringing the field just outside the play area
-	# (radius 24-29, so no tree ever sits on a slot or the path).
+	# (radius 20-25, pulled in from 24-29 so the field isn't lost
+	# in a wide empty lawn). No tree ever sits on a slot or the path.
 	# Trunks are tapered cylinders (12 segments) rather than boxes;
 	# canopies are clusters of overlapping spheres; pines are three
 	# stacked cones — layered, not a single cone on a stick.
@@ -419,7 +441,7 @@ func _build_scenery() -> void:
 	var pine_colors: Array = []
 	for i in range(26):
 		var a: float = TAU * float(i) / 26.0 + rng.randf_range(-0.09, 0.09)
-		var r: float = rng.randf_range(24.0, 29.0)
+		var r: float = rng.randf_range(20.0, 25.0)
 		var s: float = rng.randf_range(0.8, 1.5)
 		var pos := Vector3(cos(a) * r, 0.0, sin(a) * r)
 		var green: Color = DesignTokens.CANOPY.lerp(Color(0.35, 0.55, 0.2), rng.randf_range(0.0, 0.5))
@@ -456,10 +478,27 @@ func _build_scenery() -> void:
 	cloud_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	var cloud_transforms: Array[Transform3D] = []
 	for i in range(6):
-		var pos := Vector3(rng.randf_range(-48.0, 0.0), rng.randf_range(26.0, 34.0), rng.randf_range(-48.0, 0.0))
+		var pos := Vector3(rng.randf_range(-32.0, 0.0), rng.randf_range(22.0, 28.0), rng.randf_range(-32.0, 0.0))
 		var sc := Vector3(rng.randf_range(5.0, 8.0), rng.randf_range(1.4, 2.0), rng.randf_range(3.0, 4.5))
 		cloud_transforms.append(Transform3D(Basis().scaled(sc), pos))
 	_add_multimesh(cloud_mesh, cloud_mat, cloud_transforms)
+
+	# Sun glow: a big soft warm disc high in the far sky (sun side),
+	# so the sunshine has a visible source. Unshaded, translucent.
+	var glow := MeshInstance3D.new()
+	var glow_mesh := SphereMesh.new()
+	glow_mesh.radius = 1.0
+	glow_mesh.height = 2.0
+	glow.mesh = glow_mesh
+	var glow_mat := StandardMaterial3D.new()
+	glow_mat.albedo_color = Color(DesignTokens.SUN_GLOW, 0.45)
+	glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glow.material_override = glow_mat
+	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	glow.position = Vector3(-34.0, 26.0, -34.0)
+	glow.scale = Vector3(9.0, 4.0, 9.0)
+	add_child(glow)
 
 	_build_field_dressing()
 
@@ -469,7 +508,7 @@ func _build_scenery() -> void:
 ## clear of the pond. Never on the field itself.
 func _random_meadow_spot(rng: RandomNumberGenerator, half_x: float, half_z: float, pond_pos: Vector3) -> Vector3:
 	for tries in range(40):
-		var p := Vector3(rng.randf_range(-23.0, 23.0), 0.0, rng.randf_range(-20.0, 20.0))
+		var p := Vector3(rng.randf_range(-20.0, 20.0), 0.0, rng.randf_range(-17.0, 17.0))
 		if absf(p.x) < half_x + 0.6 and absf(p.z) < half_z + 0.6:
 			continue # on the slab — never decorate the field itself
 		if Vector2(p.x, p.z).distance_to(Vector2(pond_pos.x, pond_pos.z)) < 3.8:
@@ -508,7 +547,8 @@ func _build_field_dressing() -> void:
 	var skirt_top: float = -0.26
 
 	# Grass tufts: small cones, varied greens, slightly tilted so
-	# the blades bend instead of standing like spikes.
+	# the blades bend instead of standing like spikes. Some grow tall
+	# (sunlit meadow grass) — heights vary 0.8x-1.8x.
 	var tuft_mesh := CylinderMesh.new()
 	tuft_mesh.top_radius = 0.0
 	tuft_mesh.bottom_radius = 0.16
@@ -516,26 +556,73 @@ func _build_field_dressing() -> void:
 	tuft_mesh.radial_segments = 8
 	var tuft_t: Array[Transform3D] = []
 	var tuft_c: Array = []
-	for i in range(70):
+	for i in range(90):
 		var p: Vector3 = _random_meadow_spot(rng, half_x, half_z, pond_pos)
-		var s: float = rng.randf_range(0.8, 1.3)
+		var s: float = rng.randf_range(0.8, 1.8) if rng.randf() < 0.25 else rng.randf_range(0.8, 1.3)
 		var tilt := Basis(Vector3.RIGHT, rng.randf_range(-0.22, 0.22)) * Basis(Vector3.UP, rng.randf_range(0.0, TAU))
 		tuft_t.append(Transform3D(tilt.scaled(Vector3.ONE * s), p + Vector3(0, skirt_top + 0.27 * s, 0)))
-		tuft_c.append(DesignTokens.GRASS.lerp(Color(0.65, 0.7, 0.3), rng.randf_range(0.0, 0.5)))
+		tuft_c.append(DesignTokens.GRASS.lerp(DesignTokens.GRASS_SUNLIT, rng.randf_range(0.0, 0.5)))
 	_add_multimesh(tuft_mesh, _vertex_color_material(0.0, 0.9), tuft_t, tuft_c)
 
-	# Small flowers: bright blossom dots in the grass.
+	# Blue wildflowers: cornflower / sky-blue / bluebell clusters are
+	# the meadow's signature — the 푸른 (blue) reads at a glance.
+	# A few white and yellow dots keep it cheerful, not monochrome.
 	var flower_mesh := SphereMesh.new()
 	flower_mesh.radius = 0.1
 	flower_mesh.height = 0.2
-	var flower_cols: Array = [Color(1.0, 1.0, 1.0), Color(1.0, 0.85, 0.3), Color(1.0, 0.6, 0.75), Color(0.7, 0.55, 1.0)]
+	var flower_cols: Array = [
+		DesignTokens.FLOWER_BLUE, DesignTokens.FLOWER_BLUE,
+		DesignTokens.FLOWER_SKY, DesignTokens.FLOWER_SKY,
+		DesignTokens.FLOWER_BLUEBELL, DesignTokens.FLOWER_BLUEBELL,
+		Color(1.0, 1.0, 1.0), Color(1.0, 0.85, 0.3),
+	]
 	var flower_t: Array[Transform3D] = []
 	var flower_c: Array = []
-	for i in range(26):
+	var flower_spots: Array = []
+	for i in range(44):
 		var p2: Vector3 = _random_meadow_spot(rng, half_x, half_z, pond_pos)
-		flower_t.append(Transform3D(Basis(), p2 + Vector3(0, skirt_top + 0.1, 0)))
+		# Bluebells grow in little clusters: some flowers share a spot.
+		var sc: float = rng.randf_range(0.9, 1.6)
+		flower_t.append(Transform3D(Basis().scaled(Vector3.ONE * sc), p2 + Vector3(0, skirt_top + 0.1 * sc, 0)))
 		flower_c.append(flower_cols[rng.randi_range(0, flower_cols.size() - 1)])
+		flower_spots.append(p2)
 	_add_multimesh(flower_mesh, _vertex_color_material(0.0, 0.6), flower_t, flower_c)
+
+	# Clover patches: flat dark-green discs pressed into the grass.
+	var clover_mesh := SphereMesh.new()
+	clover_mesh.radius = 0.5
+	clover_mesh.height = 1.0
+	var clover_t: Array[Transform3D] = []
+	var clover_c: Array = []
+	for i in range(16):
+		var p5: Vector3 = _random_meadow_spot(rng, half_x, half_z, pond_pos)
+		var s5: float = rng.randf_range(0.7, 1.4)
+		clover_t.append(Transform3D(Basis().scaled(Vector3(s5, s5 * 0.12, s5)), p5 + Vector3(0, skirt_top + 0.03, 0)))
+		clover_c.append(DesignTokens.CLOVER.lerp(Color(0.22, 0.55, 0.28), rng.randf()))
+	_add_multimesh(clover_mesh, _vertex_color_material(0.0, 0.95), clover_t, clover_c)
+
+	# Dew sparkles: tiny bright dots among the flowers, catching the
+	# sun — unshaded so they glint even in shade.
+	var dew_mesh := SphereMesh.new()
+	dew_mesh.radius = 0.05
+	dew_mesh.height = 0.1
+	var dew_mat := StandardMaterial3D.new()
+	dew_mat.albedo_color = DesignTokens.DEW
+	dew_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var dew_t: Array[Transform3D] = []
+	for i in range(24):
+		var fs: Vector3 = flower_spots[rng.randi_range(0, flower_spots.size() - 1)]
+		dew_t.append(Transform3D(Basis(), fs + Vector3(rng.randf_range(-0.4, 0.4), skirt_top + 0.08, rng.randf_range(-0.4, 0.4))))
+	_add_multimesh(dew_mesh, dew_mat, dew_t)
+
+	# Stream: a winding brook running down the skirt's left edge from
+	# the pond — one ribbon mesh (vertex colors: deeper blue at the
+	# banks, bright sparkle in the middle). It sits on the skirt,
+	# clear of the field, so it never reads as a pad or a path.
+	_build_stream()
+
+	# Butterflies drifting over the meadow (animated in _process).
+	_build_butterflies(rng)
 
 	# Bushes: squashed dark-green spheres in pairs (one big + one
 	# smaller satellite), so they read as shrubs, not bowling balls.
@@ -573,6 +660,135 @@ func _build_field_dressing() -> void:
 	rock_t.append(Transform3D(Basis(Vector3.UP, 2.1).scaled(Vector3(0.9, 0.54, 0.75)), Vector3(-18.4, skirt_top + 0.11, -8.9)))
 	rock_c.append(Color(0.5, 0.5, 0.5))
 	_add_multimesh(rock_mesh, _vertex_color_material(0.0, 0.95), rock_t, rock_c)
+
+
+## Stream: a winding brook down the skirt's left edge, flowing out of
+## the pond — one ribbon mesh, vertex colors (deep banks, bright
+## sunlit middle). On the skirt, clear of the field, never a pad/path.
+func _build_stream() -> void:
+	var pts: Array = [
+		Vector2(-16.0, -5.5), Vector2(-17.5, -2.0), Vector2(-16.0, 2.0),
+		Vector2(-18.0, 6.0), Vector2(-17.0, 10.0), Vector2(-15.0, 14.0),
+	]
+	var half_w: float = 0.65
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(pts.size() - 1):
+		var a: Vector2 = pts[i]
+		var b: Vector2 = pts[i + 1]
+		var dir: Vector2 = (b - a).normalized()
+		var perp := Vector2(-dir.y, dir.x) * half_w
+		var y: float = -0.20
+		var sparkle: float = 0.5 + 0.5 * sin(float(i) * 1.7)
+		var mid: Color = DesignTokens.STREAM.lerp(Color(0.65, 0.88, 1.0), 0.45 * sparkle)
+		var edge: Color = DesignTokens.STREAM * 0.75
+		var a_l := Vector3(a.x + perp.x, y, a.y + perp.y)
+		var a_r := Vector3(a.x - perp.x, y, a.y - perp.y)
+		var a_c := Vector3(a.x, y, a.y)
+		var b_l := Vector3(b.x + perp.x, y, b.y + perp.y)
+		var b_r := Vector3(b.x - perp.x, y, b.y - perp.y)
+		var b_c := Vector3(b.x, y, b.y)
+		for tri in [[a_l, a_c, b_c], [a_l, b_c, b_l], [a_c, a_r, b_c], [a_c, b_c, b_r]]:
+			for vtx in tri:
+				st.set_normal(Vector3.UP)
+				# Center verts sparkle, edge verts stay deep.
+				if vtx == a_c or vtx == b_c:
+					st.set_color(mid)
+				else:
+					st.set_color(edge)
+				st.add_vertex(vtx)
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.metallic = 0.1
+	mat.roughness = 0.15
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
+
+## Butterflies: 6 of them, each two flat quads (left/right wing) + a
+## tiny body, all in 3 MultiMeshes (3 draw calls total). Wing flap and
+## wandering are updated per frame in _tick_butterflies().
+func _build_butterflies(rng: RandomNumberGenerator) -> void:
+	var wing := QuadMesh.new()
+	wing.size = Vector2(0.26, 0.18)
+	var wing_mat := StandardMaterial3D.new()
+	wing_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	wing_mat.vertex_color_use_as_albedo = true
+	_bfly_wing_l = MultiMesh.new()
+	_bfly_wing_l.transform_format = MultiMesh.TRANSFORM_3D
+	_bfly_wing_l.use_colors = true
+	_bfly_wing_l.mesh = wing
+	_bfly_wing_r = MultiMesh.new()
+	_bfly_wing_r.transform_format = MultiMesh.TRANSFORM_3D
+	_bfly_wing_r.use_colors = true
+	_bfly_wing_r.mesh = wing
+	var body_mesh := SphereMesh.new()
+	body_mesh.radius = 0.05
+	body_mesh.height = 0.1
+	var body_mat := StandardMaterial3D.new()
+	body_mat.albedo_color = Color(0.15, 0.12, 0.10)
+	_bfly_body = MultiMesh.new()
+	_bfly_body.transform_format = MultiMesh.TRANSFORM_3D
+	_bfly_body.mesh = body_mesh
+	var wing_cols: Array = [
+		Color(1.0, 1.0, 1.0), Color(1.0, 0.88, 0.45), Color(0.55, 0.75, 1.0),
+		Color(0.75, 0.6, 1.0), Color(1.0, 0.65, 0.35), Color(1.0, 1.0, 1.0),
+	]
+	for i in range(6):
+		_bfly_wing_l.instance_count = i + 1
+		_bfly_wing_r.instance_count = i + 1
+		_bfly_body.instance_count = i + 1
+		_bfly_wing_l.set_instance_color(i, wing_cols[i])
+		_bfly_wing_r.set_instance_color(i, wing_cols[i])
+		_butterflies.append({
+			"center": Vector3(rng.randf_range(-20.0, 20.0), rng.randf_range(1.4, 2.4), rng.randf_range(-16.0, 16.0)),
+			"radius": rng.randf_range(1.5, 3.5),
+			"speed": rng.randf_range(0.25, 0.5),
+			"phase": rng.randf_range(0.0, TAU),
+		})
+	var wl := MultiMeshInstance3D.new()
+	wl.multimesh = _bfly_wing_l
+	wl.material_override = wing_mat
+	wl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(wl)
+	var wr := MultiMeshInstance3D.new()
+	wr.multimesh = _bfly_wing_r
+	wr.material_override = wing_mat
+	wr.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(wr)
+	var bd := MultiMeshInstance3D.new()
+	bd.multimesh = _bfly_body
+	bd.material_override = body_mat
+	bd.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(bd)
+
+
+## Per-frame butterfly motion: each one wanders a small loop over the
+## meadow while its wings flap. Cheap: 18 instance transforms.
+func _tick_butterflies(delta: float) -> void:
+	if _bfly_wing_l == null:
+		return
+	_bfly_time += delta
+	var lay := Basis(Vector3.RIGHT, -PI * 0.5) # quad XY -> flat XZ
+	for i in range(_butterflies.size()):
+		var b: Dictionary = _butterflies[i]
+		var center: Vector3 = b["center"]
+		var a: float = float(b["phase"]) + _bfly_time * float(b["speed"])
+		var r: float = float(b["radius"])
+		var pos := center + Vector3(cos(a) * r, sin(_bfly_time * 0.9 + float(b["phase"])) * 0.35, sin(a) * r * 0.7)
+		var fwd := Vector3(-sin(a) * r, 0.0, cos(a) * r * 0.7).normalized()
+		var yaw := Basis(Vector3.UP, atan2(fwd.x, fwd.z))
+		var flap: float = sin(_bfly_time * 9.0 + float(b["phase"]) * 3.0) * 0.85
+		var flap_l := Basis(Vector3.FORWARD, flap)
+		var flap_r := Basis(Vector3.FORWARD, -flap)
+		var off_l: Vector3 = yaw * flap_l * Vector3(-0.13, 0.0, 0.0)
+		var off_r: Vector3 = yaw * flap_r * Vector3(0.13, 0.0, 0.0)
+		_bfly_wing_l.set_instance_transform(i, Transform3D(yaw * flap_l * lay, pos + off_l))
+		_bfly_wing_r.set_instance_transform(i, Transform3D(yaw * flap_r * lay, pos + off_r))
+		_bfly_body.set_instance_transform(i, Transform3D(yaw.scaled(Vector3(0.7, 0.7, 2.4)), pos))
 
 
 func _build_path_ribbon() -> void:
@@ -777,8 +993,10 @@ func _update_camera() -> void:
 
 
 func _clamp_camera() -> void:
-	var half_w: float = float(cols) * TILE * 0.5 + 4.0
-	var half_h: float = float(rows) * TILE * 0.5 + 4.0
+	# Tight pan limits (field half-size + 2): the camera can look
+	# just past the field edge, not wander into empty lawn.
+	var half_w: float = float(cols) * TILE * 0.5 + 2.0
+	var half_h: float = float(rows) * TILE * 0.5 + 2.0
 	cam_target.x = clampf(cam_target.x, -half_w, half_w)
 	cam_target.z = clampf(cam_target.z, -half_h, half_h)
 
@@ -866,9 +1084,12 @@ func _build_hud() -> void:
 	_message_label.position = Vector2(-300, 54)
 	_message_label.size = Vector2(600, 30)
 	_message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_message_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
-	_message_label.add_theme_constant_override("shadow_offset_x", 1)
-	_message_label.add_theme_constant_override("shadow_offset_y", 1)
+	# NOTE: canvas font SHADOW costs ~1.5 draw calls per character in
+	# the Compatibility renderer (measured: a 50-char label = 75
+	# draws with shadow vs 1 plain). Use a cheap outline instead
+	# (4 draws total, any length) for the same readability.
+	_message_label.add_theme_constant_override("outline_size", 4)
+	_message_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
 	layer.add_child(_message_label)
 
 	# Perf overlay (M1 pass criteria: draw calls < 200, FPS 30+ on low-end Android).
@@ -878,9 +1099,8 @@ func _build_hud() -> void:
 	_perf_label.position = Vector2(-260, 54)
 	_perf_label.size = Vector2(250, 30)
 	_perf_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_perf_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
-	_perf_label.add_theme_constant_override("shadow_offset_x", 1)
-	_perf_label.add_theme_constant_override("shadow_offset_y", 1)
+	_perf_label.add_theme_constant_override("outline_size", 4)
+	_perf_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
 	layer.add_child(_perf_label)
 
 	# Bottom bar: summon / start wave / prep / bench.
@@ -906,15 +1126,18 @@ func _build_hud() -> void:
 	bottom_box.add_child(_bench_box)
 
 	# Selection panel (right side, hidden until a tower is selected).
+	# Responsive: width follows the viewport (30%, clamped 320-460)
+	# and the panel is clipped to it, so it can never spill past the
+	# right edge — the old fixed 248px panel let its long fusion
+	# buttons overflow off-screen. Re-laid out on window resize.
 	_select_panel = PanelContainer.new()
 	_select_panel.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
-	_select_panel.offset_left = -260
-	_select_panel.offset_right = -12
-	_select_panel.offset_top = -140
-	_select_panel.offset_bottom = 140
+	_select_panel.clip_contents = true
 	_select_panel.visible = false
 	_select_panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE_RAISED, DesignTokens.OUTLINE_STRONG, 1, 12))
 	layer.add_child(_select_panel)
+	_layout_select_panel()
+	get_viewport().size_changed.connect(_layout_select_panel)
 	var sel_box: VBoxContainer = VBoxContainer.new()
 	sel_box.add_theme_constant_override("separation", 8)
 	_select_panel.add_child(sel_box)
@@ -922,9 +1145,11 @@ func _build_hud() -> void:
 	_select_name.add_theme_font_override("font", FONT_KR_BOLD)
 	_select_name.add_theme_font_size_override("font_size", 18)
 	_select_name.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
+	_select_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sel_box.add_child(_select_name)
 	_select_stats = _make_label()
 	_select_stats.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
+	_select_stats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sel_box.add_child(_select_stats)
 	_fusion_box = VBoxContainer.new()
 	_fusion_box.add_theme_constant_override("separation", 6)
@@ -960,6 +1185,21 @@ func _build_hud() -> void:
 	var restart_btn: Button = _make_button("다시 시작", true)
 	restart_btn.pressed.connect(func() -> void: get_tree().reload_current_scene())
 	over_box.add_child(restart_btn)
+
+
+## Selection-panel geometry: width 30% of the viewport (clamped
+## 320-460px), height 66% (clamped 300-620px), anchored to the right
+## edge with a 12px margin — fully inside the viewport at any size.
+func _layout_select_panel() -> void:
+	if _select_panel == null:
+		return
+	var vp: Vector2 = get_viewport().get_visible_rect().size
+	var w: float = clampf(vp.x * 0.30, 320.0, 460.0)
+	var h: float = clampf(vp.y * 0.66, 300.0, 620.0)
+	_select_panel.offset_left = -w - 12.0
+	_select_panel.offset_right = -12.0
+	_select_panel.offset_top = -h * 0.5
+	_select_panel.offset_bottom = h * 0.5
 
 
 func _update_hud() -> void:
@@ -1036,6 +1276,7 @@ func _show_message(text: String) -> void:
 # ---------------------------------------------------------------- game flow
 
 func _process(delta: float) -> void:
+	_tick_butterflies(delta)
 	if _perf_label != null:
 		var calls: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
 		var fps: int = int(Performance.get_monitor(Performance.TIME_FPS))
@@ -1510,15 +1751,20 @@ func _refresh_selection() -> void:
 			if need_count > 0:
 				needs.append({"id": need_id, "count": need_count})
 		var available: bool = _can_fuse(needs)
+		# One-line label: measured in the Compatibility renderer,
+		# every extra text line on a Button costs ~3 draw calls
+		# (10 two-line buttons pushed the open panel to ~210 draws;
+		# one line reads ~180). The requirement stays in the same
+		# line in parentheses, with " · 부족" when it is missing —
+		# availability is also shown by the ether border / dim state.
 		var label_text: String = "융합 → %s" % str(result_def.get("name", "?"))
 		if not needs.is_empty():
 			var parts: Array = []
 			for n in needs:
-				parts.append("%s x%d" % [str(data.tower(n["id"]).get("name", n["id"])), int(n["count"])])
-			label_text += " (필요: %s)" % ", ".join(parts)
-		if not available:
-			label_text += " — 재료 부족"
+				parts.append("%s%s" % [str(data.tower(n["id"]).get("name", n["id"])), " x%d" % int(n["count"]) if int(n["count"]) > 1 else ""])
+			label_text += " (%s%s)" % [", ".join(parts), " · 부족" if not available else ""]
 		var b: Button = _make_button(label_text)
+		b.clip_text = true
 		b.disabled = not available
 		if available:
 			# Fusion-ready recipes read ether (guide ch. 10.3).
@@ -1529,6 +1775,7 @@ func _refresh_selection() -> void:
 		_fusion_box.add_child(b)
 	if not any_recipe:
 		var none_label: Label = _make_label()
+		none_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		none_label.text = "이 타워로는 융합할 수 없습니다"
 		_fusion_box.add_child(none_label)
 
@@ -1624,10 +1871,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
-			ortho_size = clampf(ortho_size - 2.0, 12.0, 40.0)
+			ortho_size = clampf(ortho_size - 2.0, 12.0, 30.0) # max zoom-out 30, not 40: the field must never shrink to an island in empty lawn
 			_update_camera()
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
-			ortho_size = clampf(ortho_size + 2.0, 12.0, 40.0)
+			ortho_size = clampf(ortho_size + 2.0, 12.0, 30.0)
 			_update_camera()
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
