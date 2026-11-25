@@ -32,6 +32,25 @@ command above. Drag empty ground to pan, mouse wheel to zoom, click a
 bench tower then click a pad to place it, click a placed tower for
 fusion / sell.
 
+## Web export (M1 verification on iPad Safari)
+
+No Mac, so iOS export is impossible — the web build is how the user
+plays M1 on iPad. The preset is `export_presets.cfg` ("Web", regular
+variant, **thread support OFF** — Safari needs the non-threaded build).
+
+```sh
+# Requires Godot 4.4 export templates installed.
+godot --headless --path . --export-release "Web" ../web-export/index.html
+
+# Serve over local Wi-Fi from a PC and open on iPad Safari:
+cd ../web-export && python3 -m http.server 8000
+# iPad Safari -> http://<PC-IP>:8000/ (same Wi-Fi)
+```
+
+The top-right overlay shows live `FPS | 드로우콜` — the M1 pass check
+is FPS 30+ and draw calls < 200 in busy Stage 1 combat. Web numbers
+are indicative only; final on-device iOS measurement needs a Mac/Xcode.
+
 ## Controls
 
 | Input | Action |
@@ -47,7 +66,7 @@ fusion / sell.
 ## Project layout
 
 ```
-project.godot          Godot 4.4, Mobile renderer, landscape
+project.godot          Godot 4.4, GL Compatibility renderer, landscape
 scenes/main.tscn       Battle scene (Stage 1)
 scripts/
   data_loader.gd       JSON data loading + validation
