@@ -7,15 +7,52 @@ extends SubViewportContainer
 
 var _tower: Tower = null
 var _spin: float = 0.0
+var _spin_enabled: bool = true
+var _silhouette: bool = false
+
+# Shared black unshaded material for silhouette previews (one instance
+# for every silhouette, so 30+ hidden recipes stay cheap).
+static var _silhouette_mat: StandardMaterial3D = null
 
 
+static func _get_silhouette_material() -> StandardMaterial3D:
+	if _silhouette_mat == null:
+		_silhouette_mat = StandardMaterial3D.new()
+		_silhouette_mat.albedo_color = Color.BLACK
+		_silhouette_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	return _silhouette_mat
+
+
+## Spinning live preview (bench): the original behavior, unchanged.
 func setup(tdef: Dictionary) -> void:
+	_build_preview(tdef, SubViewport.UPDATE_ALWAYS, true)
+
+
+## Static preview (recipe book, revealed result): one render, no spin.
+func setup_static(tdef: Dictionary) -> void:
+	_build_preview(tdef, SubViewport.UPDATE_ONCE, false)
+
+
+## Silhouette preview (recipe book, undiscovered result): static, and
+## every mesh renders as a flat black shape; the name label is hidden.
+func setup_silhouette(tdef: Dictionary) -> void:
+	_silhouette = true
+	_build_preview(tdef, SubViewport.UPDATE_ONCE, false)
+	if _tower != null:
+		_tower.hide_label()
+		var mat: StandardMaterial3D = _get_silhouette_material()
+		for mesh_node in _tower.find_children("*", "MeshInstance3D", true, false):
+			(mesh_node as MeshInstance3D).material_override = mat
+
+
+func _build_preview(tdef: Dictionary, update_mode: int, spin: bool) -> void:
+	_spin_enabled = spin
 	custom_minimum_size = Vector2(96, 84)
 	var vp := SubViewport.new()
 	vp.size = Vector2i(96, 84)
 	vp.own_world_3d = true
 	vp.transparent_bg = true
-	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	vp.render_target_update_mode = update_mode
 	add_child(vp)
 	# Ambient light so the model never renders pitch black on one side.
 	var env := WorldEnvironment.new()
@@ -47,6 +84,7 @@ func setup(tdef: Dictionary) -> void:
 
 func _process(delta: float) -> void:
 	# Slow turntable so the silhouette reads from every angle.
-	if _tower != null:
+	# Static / silhouette previews never spin.
+	if _spin_enabled and _tower != null:
 		_spin += delta * 0.5
 		_tower.rotation.y = _spin

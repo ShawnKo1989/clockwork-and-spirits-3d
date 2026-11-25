@@ -38,8 +38,31 @@ var field: Dictionary = {} # Vector2i -> Tower
 var enemies: Array = [] # Array[Enemy]
 var spawn_events: Array = [] # {time, enemy_id}
 var spawn_timer: float = 0.0
+var wave_time: float = 0.0 # combat time within the current wave (Flutter _waveTime; resets per wave)
 var kills: int = 0
 var discovered_recipes: Dictionary = {}
+var _next_instance_id: int = 1
+
+# --- M2: field-wide actives (6-tier / hidden, per-tower cooldowns) ---
+var _active_cooldowns: Dictionary = {} # instance_id -> wave_time when ready again
+var _atk_buff_until: float = 0.0 # 6-D: attack speed x2 while wave_time < this
+var _dummies_until: float = 0.0 # 6-A: dummy window end (wave time)
+var _dummy_cells: Array = [] # Array[Vector2i] empty slots holding Asgard dummies
+var _dummy_cooldowns: Dictionary = {} # Vector2i cell -> seconds until next dummy shot
+var _dummy_mm: MultiMesh = null # one instanced draw for ALL dummy bodies
+var _dummy_glow_mm: MultiMesh = null
+var _dummy_mesh: Mesh = null
+var _dummy_glow_mesh: Mesh = null
+var _dummy_mm_node: MultiMeshInstance3D = null
+var _dummy_glow_mm_node: MultiMeshInstance3D = null
+# --- M2: Dark Merchant / Well of Desire ---
+var merchant_threshold: int = 4
+var merchant_available: bool = false
+var merchant_purchases: int = 0
+var boss_scrolls: int = 0
+# --- M3: GameState autoload (null in bare headless runs) ---
+var _gs: Node = null
+var _bead_paid: bool = false # M3: the lobby consumed the bead for this attempt
 
 var selected_tower: Tower = null
 var placing_def: Dictionary = {}
@@ -80,11 +103,22 @@ var _summon_button: Button = null
 var _start_button: Button = null
 var _speed_button: Button = null
 var _mute_button: Button = null
+var _merchant_button: Button = null # prep only, when the merchant is here
+var _well_button: Button = null # prep only
+var _quit_button: Button = null # back to lobby (attempt discarded)
 var _bench_box: HBoxContainer = null
 var _select_panel: PanelContainer = null
 var _select_name: Label = null
 var _select_stats: Label = null
 var _fusion_box: VBoxContainer = null
+var _active_button: Button = null # 6-tier / hidden active (selection panel)
+var _active_name: String = ""
+var _merchant_panel: CenterContainer = null # Dark Merchant popup
+var _well_panel: CenterContainer = null # Well of Desire popup
+var _well_result: Label = null
+var _scrap_panel: CenterContainer = null # H-1 bench picker popup
+var _scrap_box: VBoxContainer = null
+var _scrap_cancel: Button = null # kept at the bottom of the picker list
 var _overlay: CenterContainer = null
 var _overlay_title: Label = null
 var _overlay_text: Label = null
@@ -101,9 +135,40 @@ func _ready() -> void:
 	var errors: Array = data.validate()
 	if not errors.is_empty():
 		push_warning("Battle: data validation: %s" % str(errors))
+	# M3: the lobby picks the stage (and whether the campaign
+	# checkpoint carries over). Defensive access: GameState is an
+	# autoload, but a bare headless run may not have it.
+	_gs = get_tree().root.get_node_or_null("GameState")
+	var stage_id: String = "stage-1"
+	if _gs != null:
+		stage_id = str(_gs.get("selected_stage") if _gs.get("selected_stage") != null else "stage-1")
+	# M3: the lobby consumes the bead at launch, so a battle entered
+	# from the lobby is already paid. A direct scene load (headless
+	# smoke test) pays at the first wave instead — see
+	# _on_start_wave_pressed.
+	if _gs != null:
+		_bead_paid = true
 	mana = int(data.balance.get("startManaStone", 90))
 	lives = int(data.balance.get("startLife", 20))
-	stage = data.stage("stage-1")
+	stage = data.stage(stage_id)
+	if stage.is_empty():
+		push_warning("Battle: unknown stage %s, falling back to stage-1" % stage_id)
+		stage = data.stage("stage-1")
+	# M3 campaign carryover: carried towers return to the bench
+	# (placement coordinates reset); currency and recipe unlocks carry.
+	if _gs != null and bool(_gs.get("start_with_carryover")):
+		var cp: Variant = _gs.get("checkpoint")
+		if cp is Dictionary and not (cp as Dictionary).is_empty():
+			var cpd: Dictionary = cp
+			mana = int(cpd.get("manaStone", mana))
+			ether = int(cpd.get("ether", ether))
+			for tid in cpd.get("benchTowerIds", []):
+				bench.append(data.tower(str(tid)))
+			for tid in cpd.get("fieldTowerIds", []):
+				bench.append(data.tower(str(tid)))
+			for rid in cpd.get("discoveredRecipes", []):
+				discovered_recipes[str(rid)] = true
+		_gs.set("start_with_carryover", false)
 	cols = int(stage.get("cols", 13))
 	rows = int(stage.get("rows", 10))
 	path_cells = DataLoader._stage_path_cells(stage)
@@ -121,7 +186,7 @@ func _ready() -> void:
 	_build_camera()
 	_build_hud()
 	_update_hud()
-	_show_message("스테이지 1 — 푸른 초원. 소환해서 타워를 배치하세요!")
+	_show_message("%s — 소환해서 타워를 배치하세요!" % str(stage.get("name", "스테이지 1")))
 
 
 # ---------------------------------------------------------------- terrain
@@ -1551,6 +1616,10 @@ func _build_hud() -> void:
 	_mute_button = _make_button("🔊 소리")
 	_mute_button.pressed.connect(_on_mute_pressed)
 	top_box.add_child(_mute_button)
+	# M3: quit to lobby (the attempt is discarded, no bead refund).
+	_quit_button = _make_button("나가기")
+	_quit_button.pressed.connect(_on_quit_pressed)
+	top_box.add_child(_quit_button)
 
 	# Boss HP bar (guide ch. 10.2/12: boss waves add a large HP bar
 	# under the HUD). Hidden unless a boss is alive on the field.
@@ -1609,6 +1678,14 @@ func _build_hud() -> void:
 	_start_button = _make_button("웨이브 시작", true) # primary: brass
 	_start_button.pressed.connect(_on_start_wave_pressed)
 	bottom_box.add_child(_start_button)
+	# M2: Dark Merchant (prep only, only while he is here) and Well of
+	# Desire (prep only, unlimited uses).
+	_merchant_button = _make_button("🎩 상인")
+	_merchant_button.pressed.connect(_show_merchant_panel)
+	bottom_box.add_child(_merchant_button)
+	_well_button = _make_button("🌀 우물")
+	_well_button.pressed.connect(_show_well_panel)
+	bottom_box.add_child(_well_button)
 	_prep_label = _make_label()
 	bottom_box.add_child(_prep_label)
 	_bench_box = HBoxContainer.new()
@@ -1644,6 +1721,11 @@ func _build_hud() -> void:
 	_fusion_box = VBoxContainer.new()
 	_fusion_box.add_theme_constant_override("separation", 6)
 	sel_box.add_child(_fusion_box)
+	# M2: active button — only for towers that have an active (6-tier
+	# and hidden); its label/cooldown are refreshed in _update_hud.
+	_active_button = _make_button("액티브", true)
+	_active_button.pressed.connect(_on_active_pressed)
+	sel_box.add_child(_active_button)
 	var sell_btn: Button = _make_button("판매 (+10 마력석)")
 	sell_btn.pressed.connect(_on_sell_pressed)
 	sel_box.add_child(sell_btn)
@@ -1675,6 +1757,103 @@ func _build_hud() -> void:
 	var restart_btn: Button = _make_button("다시 시작", true)
 	restart_btn.pressed.connect(func() -> void: get_tree().reload_current_scene())
 	over_box.add_child(restart_btn)
+	# M3: back to the lobby (the attempt is discarded on fail/quit;
+	# on a win the checkpoint was already saved).
+	var lobby_btn: Button = _make_button("로비로")
+	lobby_btn.pressed.connect(_on_quit_pressed)
+	over_box.add_child(lobby_btn)
+
+	# M2 popups: Dark Merchant, Well of Desire, H-1 scrap picker.
+	_build_merchant_panel(layer)
+	_build_well_panel(layer)
+	_build_scrap_panel(layer)
+
+
+## ---- M2 popups ----
+
+func _popup_panel(layer: CanvasLayer, title_text: String) -> Dictionary:
+	# Returns {root, box}: a hidden full-rect CenterContainer with a
+	# raised panel inside. Callers fill `box` with their controls.
+	var root: CenterContainer = CenterContainer.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.visible = false
+	layer.add_child(root)
+	var panel: PanelContainer = PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE_RAISED, DesignTokens.OUTLINE_STRONG, 1, 16))
+	root.add_child(panel)
+	var box: VBoxContainer = VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	panel.add_child(box)
+	var title: Label = _make_label()
+	title.add_theme_font_override("font", FONT_KR_BOLD)
+	title.add_theme_font_size_override("font_size", 20)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
+	title.text = title_text
+	box.add_child(title)
+	return {"root": root, "box": box}
+
+
+func _build_merchant_panel(layer: CanvasLayer) -> void:
+	# Dark Merchant (GDD ch.5): appears after a wave-clear d6 roll.
+	# Exchange 20 마력석 : 1 에테르 (and back), boss summon scroll for
+	# 25 ether. Purchases per stage limited to 3 (balance).
+	var built: Dictionary = _popup_panel(layer, "어둠의 상인")
+	_merchant_panel = built["root"]
+	var box: VBoxContainer = built["box"]
+	var info: Label = _make_label()
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.text = "환율: 마력석 20 ↔ 에테르 1\n이번 스테이지 구매 한도: 3회 (남은 횟수는 구매 시 차감)"
+	box.add_child(info)
+	var b1: Button = _make_button("마력석 20 → 에테르 1")
+	b1.pressed.connect(func() -> void: _on_merchant_exchange_ether(1))
+	box.add_child(b1)
+	var b2: Button = _make_button("에테르 1 → 마력석 20")
+	b2.pressed.connect(func() -> void: _on_merchant_exchange_mana(1))
+	box.add_child(b2)
+	var b3: Button = _make_button("보스 소환 스크롤 (에테르 25)")
+	b3.pressed.connect(_on_merchant_buy_scroll)
+	box.add_child(b3)
+	var close_btn: Button = _make_button("닫기")
+	close_btn.pressed.connect(func() -> void: _merchant_panel.visible = false)
+	box.add_child(close_btn)
+
+
+func _build_well_panel(layer: CanvasLayer) -> void:
+	# Well of Desire (GDD ch.12): fixed bets 10/30/50 only, unlimited
+	# uses, odds jackpot 4% (7x) / big 12% (3x) / small 18% (2x) /
+	# miss 66% (0x) — expected multiplier exactly 1.00.
+	var built: Dictionary = _popup_panel(layer, "욕망의 우물")
+	_well_panel = built["root"]
+	var box: VBoxContainer = built["box"]
+	var info: Label = _make_label()
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.text = "마력석을 던지세요. 잭팟 4% (7배) · 대박 12% (3배) · 소박 18% (2배) · 꽝 66%\n횟수 제한 없음 — 베팅은 10 / 30 / 50 중 하나만"
+	box.add_child(info)
+	for bet in [10, 30, 50]:
+		var b: Button = _make_button("베팅 %d 마력석" % bet)
+		var bet_value: int = bet
+		b.pressed.connect(func() -> void: _on_well_bet(bet_value))
+		box.add_child(b)
+	_well_result = _make_label()
+	_well_result.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_well_result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(_well_result)
+	var close_btn: Button = _make_button("닫기")
+	close_btn.pressed.connect(func() -> void: _well_panel.visible = false)
+	box.add_child(close_btn)
+
+
+func _build_scrap_panel(layer: CanvasLayer) -> void:
+	# H-1 Scrap Collector: the PLAYER chooses which bench tower to
+	# consume. Cancel costs nothing and no cooldown is spent without
+	# a choice — the buttons are filled in _show_scrap_picker().
+	var built: Dictionary = _popup_panel(layer, "소모할 대기석 타워 선택")
+	_scrap_panel = built["root"]
+	_scrap_box = built["box"]
+	_scrap_cancel = _make_button("취소 (소모 없음)")
+	_scrap_cancel.pressed.connect(func() -> void: _scrap_panel.visible = false)
+	_scrap_box.add_child(_scrap_cancel)
 
 
 ## Selection-panel geometry: width 30% of the viewport (clamped
@@ -1697,7 +1876,8 @@ func _update_hud() -> void:
 		return
 	_mana_label.text = "마력석 %d" % mana
 	_ether_label.text = "에테르 %d" % ether
-	_wave_label.text = "웨이브 %d / 10" % maxi(wave_index, 1) if wave_index > 0 else "웨이브 - / 10"
+	var total_waves: int = int(stage.get("totalWaves", 10))
+	_wave_label.text = "웨이브 %d / %d" % [maxi(wave_index, 1), total_waves] if wave_index > 0 else "웨이브 - / %d" % total_waves
 	_lives_label.text = "생명 %d" % lives
 	# Lives turn danger when low (guide ch. 5 meaning colors).
 	_lives_label.add_theme_color_override("font_color", DesignTokens.DANGER if lives <= 5 else DesignTokens.TEXT_PRIMARY)
@@ -1722,6 +1902,20 @@ func _update_hud() -> void:
 	_summon_button.disabled = mana < int(data.balance.get("summonCost", 30)) or phase == "won" or phase == "lost"
 	_start_button.disabled = phase != "prep"
 	_start_button.text = "웨이브 시작" if phase == "prep" else ("전투 중" if phase == "fighting" else "—")
+	# M2: merchant only while he is here (prep), well any time in prep.
+	if _merchant_button != null:
+		_merchant_button.disabled = not (phase == "prep" and merchant_available)
+	if _well_button != null:
+		_well_button.disabled = phase != "prep"
+	# M2: active button cooldown (selection panel, 6-tier / hidden only).
+	if _active_button != null and selected_tower != null and is_instance_valid(selected_tower):
+		var left: float = _active_remaining(selected_tower.instance_id)
+		if left > 0.0:
+			_active_button.text = "액티브: %s (%.0f초)" % [_active_name, left]
+			_active_button.disabled = true
+		else:
+			_active_button.text = "액티브: %s" % _active_name
+			_active_button.disabled = phase != "fighting"
 
 
 func _refresh_bench() -> void:
@@ -1832,8 +2026,14 @@ func _spawn_enemy(enemy_id: String) -> void:
 	if edef.is_empty():
 		return
 	var hp_scale: float = pow(float(data.balance.get("enemyHpScalePerWave", 1.31)), float(wave_index - 1))
+	# Flutter WaveService.scaledSpeed: 1 + (wave-1) * 0.045.
+	var speed_scale: float = 1.0 + float(wave_index - 1) * float(data.balance.get("enemySpeedScalePerWave", 0.045))
 	var enemy: Enemy = Enemy.new()
-	enemy.setup(edef, path_world, hp_scale)
+	enemy.setup(edef, path_world, hp_scale, speed_scale)
+	enemy.burn_dps = float(data.balance.get("burnDps", 3.0))
+	enemy.burn_seconds = float(data.balance.get("burnSeconds", 3.0))
+	enemy.slow_seconds = float(data.balance.get("slowSeconds", 2.0))
+	enemy.stun_seconds = float(data.balance.get("stunSeconds", 1.0))
 	enemy.died.connect(_on_enemy_died)
 	add_child(enemy)
 	enemy.position = path_world[0]
@@ -1858,8 +2058,11 @@ func start_wave(early_bonus: int = -1) -> void:
 	wave_index += 1
 	phase = "fighting"
 	spawn_timer = 0.0
+	wave_time = 0.0 # Flutter _waveTime resets per wave (cooldowns/buffs are wave-relative)
+	_atk_buff_until = 0.0
+	merchant_available = false # the merchant leaves when the next wave starts
 	spawn_events.clear()
-	var wdefs: Array = data.waves_for_stage("stage-1")
+	var wdefs: Array = data.waves_for_stage(str(stage.get("id", "stage-1")))
 	var wdef: Dictionary = {}
 	for w in wdefs:
 		if int(w.get("waveIndex", 0)) == wave_index:
@@ -1870,23 +2073,46 @@ func start_wave(early_bonus: int = -1) -> void:
 		var interval: float = float(group.get("interval", 1.0))
 		for i in range(int(group.get("count", 0))):
 			spawn_events.append({"time": delay + float(i) * interval, "enemyId": str(group.get("enemyId", ""))})
+	# Boss scroll (merchant): auto-used at the next boss wave — one
+	# extra boss at 12s, always through the main entrance.
+	if boss_scrolls > 0 and wave_index % 10 == 0:
+		var stage_num: int = int(str(stage.get("id", "stage-1")).trim_prefix("stage-"))
+		var boss_id: String = "e-s%d-boss-%d" % [stage_num, wave_index]
+		if not data.enemy(boss_id).is_empty():
+			spawn_events.append({"time": 12.0, "enemyId": boss_id})
+			boss_scrolls -= 1
+			_show_message("스크롤 발동: 추가 보스 등장!")
 	spawn_events.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["time"]) < float(b["time"]))
 	sound.play("wave_start")
 	_update_hud()
 
 
 func _wave_cleared() -> void:
+	# 6-A dummies never survive the wave — clean them here (and on
+	# stage clear) so they can't leak into the checkpoint.
+	_clear_dummies()
 	var bonus: int = int(data.balance.get("clearBonusBase", 14)) + int(data.balance.get("clearBonusPerWave", 2)) * wave_index
 	mana += bonus
 	sound.play("wave_clear")
-	if wave_index >= 10:
+	if wave_index >= int(stage.get("totalWaves", 10)):
 		phase = "won"
 		sound.play("stage_clear")
-		_show_overlay(true, "스테이지 클리어!", "10웨이브를 모두 막아냈습니다. 보너스 +%d 마력석" % bonus)
+		_show_overlay(true, "스테이지 클리어!", "%d웨이브를 모두 막아냈습니다. 보너스 +%d 마력석" % [int(stage.get("totalWaves", 10)), bonus])
+		# M3: save the campaign checkpoint (field + bench towers,
+		# currency, recipe unlocks) — the next stage carries over.
+		if _gs != null and _gs.has_method("set_checkpoint"):
+			var field_ids: Array = []
+			for cell in field.keys():
+				field_ids.append(str(field[cell].def.get("id", "")))
+			var bench_ids: Array = []
+			for tdef in bench:
+				bench_ids.append(str(tdef.get("id", "")))
+			_gs.call("set_checkpoint", str(stage.get("id", "stage-1")), field_ids, bench_ids, mana, ether, discovered_recipes)
 	else:
 		phase = "prep"
 		prep_time_left = PREP_SECONDS
 		_show_message("웨이브 %d 클리어! 보너스 +%d 마력석" % [wave_index, bonus])
+		_roll_merchant()
 	_update_hud()
 
 
@@ -1910,8 +2136,13 @@ func _on_enemy_died(enemy: Enemy) -> void:
 		for i in range(2):
 			var edef: Dictionary = data.enemy("e-s1-basic")
 			var hp_scale: float = pow(float(data.balance.get("enemyHpScalePerWave", 1.31)), float(wave_index - 1))
+			var speed_scale: float = 1.0 + float(wave_index - 1) * float(data.balance.get("enemySpeedScalePerWave", 0.045))
 			var child: Enemy = Enemy.new()
-			child.setup(edef, path_world, hp_scale)
+			child.setup(edef, path_world, hp_scale, speed_scale)
+			child.burn_dps = float(data.balance.get("burnDps", 3.0))
+			child.burn_seconds = float(data.balance.get("burnSeconds", 3.0))
+			child.slow_seconds = float(data.balance.get("slowSeconds", 2.0))
+			child.stun_seconds = float(data.balance.get("stunSeconds", 1.0))
 			child.distance = enemy.distance
 			child.died.connect(_on_enemy_died)
 			add_child(child)
@@ -1922,10 +2153,11 @@ func _on_enemy_died(enemy: Enemy) -> void:
 
 func _on_enemy_reached_core(enemy: Enemy) -> void:
 	enemies.erase(enemy)
-	var loss: int = 5 if bool(enemy.def.get("isBoss", false)) else 1
-	lives -= loss
+	# Flutter: every enemy that reaches the core costs exactly 1 life
+	# (the old boss=5 rule is gone with the 6-A shield rework).
+	lives -= 1
 	sound.play("life_lost")
-	_show_message("핵이 공격받았다! 생명 -%d" % loss)
+	_show_message("핵이 공격받았다! 생명 -1")
 	enemy.queue_free()
 	if lives <= 0:
 		lives = 0
@@ -1956,6 +2188,11 @@ func _support_multipliers(tower: Tower) -> Vector2:
 
 
 func _tick_combat(delta: float) -> void:
+	wave_time += delta
+	# 6-A Asgard dummies expire after their window (also cleaned on
+	# wave/stage clear); their attack cooldowns go with them.
+	if _dummies_until > 0.0 and wave_time >= _dummies_until:
+		_clear_dummies()
 	# Move enemies, check core arrival.
 	for i in range(enemies.size() - 1, -1, -1):
 		var e: Enemy = enemies[i]
@@ -1965,6 +2202,32 @@ func _tick_combat(delta: float) -> void:
 		if e.reached_core:
 			_on_enemy_reached_core(e)
 			continue
+	# Healers (GDD: 잿불 사제 / 심연 사제) heal ALL allies each tick.
+	var heal_rate: float = 0.0
+	for e in enemies:
+		if is_instance_valid(e) and e.alive:
+			heal_rate += float(e.def.get("healPerSec", 0.0))
+	if heal_rate > 0.0:
+		for e in enemies:
+			if is_instance_valid(e) and e.alive:
+				e.heal(heal_rate * delta)
+	# H-2 Dollmaker: charmed enemies attack the nearest other enemy
+	# (10% of their max HP per second, shield only, no dodge — Flutter
+	# applies shield directly).
+	for c in enemies.duplicate():
+		if not is_instance_valid(c) or not c.alive or not c.charmed:
+			continue
+		var victim: Enemy = null
+		var best_dist: float = 1e9
+		for o in enemies:
+			if o == c or not is_instance_valid(o) or not o.alive or o.charmed:
+				continue
+			var d: float = absf(o.distance - c.distance)
+			if d < best_dist:
+				best_dist = d
+				victim = o
+		if victim != null:
+			victim.take_direct_damage(c.max_hp * 0.10 * delta)
 	# Towers fire.
 	for cell in field.keys():
 		var tower: Tower = field[cell]
@@ -1979,18 +2242,50 @@ func _tick_combat(delta: float) -> void:
 			tower.aim_at(target.global_position)
 			if tower.cooldown <= 0.0:
 				var mult: Vector2 = _support_multipliers(tower)
-				tower.cooldown = 1.0 / (atk_speed * mult.x)
+				# 6-D Deus Ex Machina: attack speed x2 during the buff window.
+				var spd_mul: float = mult.x
+				if wave_time < _atk_buff_until:
+					spd_mul *= 2.0
+				tower.cooldown = 1.0 / (atk_speed * spd_mul)
 				_fire_tower(tower, target, mult.y)
+	# 6-A Asgard dummies fire with the real 6-A stats (data-driven,
+	# rendered by one MultiMesh — see _spawn_asgard_dummies).
+	if not _dummy_cells.is_empty():
+		var def6a: Dictionary = data.tower("6-A")
+		for cell in _dummy_cells.duplicate():
+			var cd: float = float(_dummy_cooldowns.get(cell, 0.0)) - delta
+			if cd > 0.0:
+				_dummy_cooldowns[cell] = cd
+				continue
+			var pos: Vector3 = cell_to_world(cell)
+			var target: Enemy = _find_target_at(pos, float(def6a.get("range", 5.0)), def6a.get("tags", []))
+			if target == null:
+				_dummy_cooldowns[cell] = 0.0
+				continue
+			_dummy_cooldowns[cell] = 1.0 / float(def6a.get("attackSpeed", 1.2))
+			_fire_at(pos + Vector3(0, 1.5, 0), target, def6a, 1.0)
 
 
+## Targeting (Flutter CombatService.targetIndex + _findTarget rules):
+## highest path progress inside range; flying enemies are skipped by
+## melee/ground towers; stealthed enemies are untargetable during the
+## first 2s of every 6s cycle (wave-time based).
 func _find_target(tower: Tower) -> Enemy:
+	return _find_target_at(tower.global_position, float(tower.def.get("range", 3.0)), tower.def.get("tags", []))
+
+
+func _find_target_at(pos: Vector3, range_tiles: float, tags: Array) -> Enemy:
 	var best: Enemy = null
 	var best_progress: float = -1.0
-	var range_tiles: float = float(tower.def.get("range", 3.0))
+	var can_hit_flying: bool = not ("melee" in tags or "ground" in tags)
 	for e in enemies:
 		if not is_instance_valid(e) or not e.alive:
 			continue
-		var dist_tiles: float = tower.global_position.distance_to(e.global_position) / TILE
+		if bool(e.def.get("flying", false)) and not can_hit_flying:
+			continue
+		if bool(e.def.get("stealth", false)) and fmod(wave_time, 6.0) < 2.0:
+			continue
+		var dist_tiles: float = pos.distance_to(e.global_position) / TILE
 		if dist_tiles > range_tiles:
 			continue
 		if e.distance > best_progress:
@@ -1999,38 +2294,59 @@ func _find_target(tower: Tower) -> Enemy:
 	return best
 
 
+## Chain-lightning extra targets: nearest others in range of the
+## tower, same flying/stealth filters as the primary target.
+func _chain_targets(muzzle_pos: Vector3, target: Enemy, range_tiles: float, tags: Array, count: int) -> Array:
+	var out: Array = []
+	var scored: Array = []
+	var can_hit_flying: bool = not ("melee" in tags or "ground" in tags)
+	for e in enemies:
+		if e == target or not is_instance_valid(e) or not e.alive:
+			continue
+		if bool(e.def.get("flying", false)) and not can_hit_flying:
+			continue
+		if bool(e.def.get("stealth", false)) and fmod(wave_time, 6.0) < 2.0:
+			continue
+		var d: float = muzzle_pos.distance_to(e.global_position)
+		if d / TILE > range_tiles:
+			continue
+		scored.append({"enemy": e, "dist": d})
+	scored.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["dist"]) < float(b["dist"]))
+	for i in range(mini(count, scored.size())):
+		out.append(scored[i]["enemy"])
+	return out
+
+
 func _fire_tower(tower: Tower, target: Enemy, damage_mult: float) -> void:
 	tower.flash()
 	sound.play_attack(str(tower.def.get("damageType", "physical")))
-	var chain: int = int(tower.def.get("chainTargets", 0))
+	_fire_at(tower.muzzle_world_position(), target, tower.def, damage_mult)
+
+
+## Shared fire path for real towers and 6-A dummies. Chain lightning
+## hits chainTargets enemies TOTAL (primary + nearest others) — the
+## old code added chainTargets extras on top of the primary.
+func _fire_at(muzzle_pos: Vector3, target: Enemy, tower_def: Dictionary, damage_mult: float) -> void:
+	var chain: int = int(tower_def.get("chainTargets", 0))
 	if chain > 0:
-		# Chain lightning: instant hits on the target + nearest others.
 		var hits: Array = [target]
-		var others: Array = []
-		for e in enemies:
-			if e != target and is_instance_valid(e) and e.alive:
-				others.append(e)
-		others.sort_custom(func(a: Enemy, b: Enemy) -> bool: return target.global_position.distance_to(a.global_position) < target.global_position.distance_to(b.global_position))
-		for i in range(mini(chain, others.size())):
-			hits.append(others[i])
+		hits.append_array(_chain_targets(muzzle_pos, target, float(tower_def.get("range", 3.0)), tower_def.get("tags", []), chain - 1))
 		for h in hits:
-			_apply_hit(h, tower, damage_mult, h != target)
+			_apply_hit(h, tower_def, damage_mult, h != target)
 		_spawn_hit_effect(target.global_position + Vector3(0, 0.8, 0), DesignTokens.ATTR_SPARK, 0.9, "spark")
-		# Lightning arcs: one bolt from the muzzle to every chained target.
-		var muzzle_pos: Vector3 = tower.muzzle_world_position()
 		for h in hits:
 			_spawn_bolt(muzzle_pos, h.global_position + Vector3(0, 0.8, 0))
 		return
 	var proj: Projectile = Projectile.new()
-	proj.setup(tower.muzzle_world_position(), target, float(tower.def.get("damage", 0)) * damage_mult, str(tower.def.get("damageType", "physical")), tower.def, self)
+	proj.setup(muzzle_pos, target, float(tower_def.get("damage", 0)) * damage_mult, str(tower_def.get("damageType", "physical")), tower_def, self)
 	add_child(proj)
 
 
-func _apply_hit(enemy: Enemy, tower: Tower, damage_mult: float, chained: bool) -> void:
-	var base: float = float(tower.def.get("damage", 0)) * damage_mult
+func _apply_hit(enemy: Enemy, tower_def: Dictionary, damage_mult: float, chained: bool) -> void:
+	var base: float = float(tower_def.get("damage", 0)) * damage_mult
 	if chained:
 		base *= 0.5
-	enemy.take_damage(base, str(tower.def.get("damageType", "physical")), tower.def)
+	enemy.take_damage(base, str(tower_def.get("damageType", "physical")), tower_def)
 
 
 func _on_projectile_hit(proj: Projectile, target: Enemy) -> void:
@@ -2042,6 +2358,409 @@ func _on_projectile_hit(proj: Projectile, target: Enemy) -> void:
 	target.take_damage(dmg, proj.damage_type, tower_def)
 	var color: Color = DesignTokens.element_color(proj.damage_type)
 	_spawn_hit_effect(target.global_position + Vector3(0, 0.7, 0), color, 0.55, proj.damage_type)
+
+
+# ---------------------------------------------------------------- M2 systems
+
+## ---- Dark Merchant (GDD ch.5) ----
+
+## Roll after a wave clears (Flutter MerchantService): d6, appears on
+## the threshold or higher; if absent the next threshold drops by 1
+## (min 2); on appearance it resets to 4.
+func _roll_merchant() -> void:
+	var m: Dictionary = data.balance.get("merchant", {})
+	var rolled: int = _rng.randi_range(1, int(m.get("dieSides", 6)))
+	if rolled >= merchant_threshold:
+		merchant_available = true
+		merchant_threshold = int(m.get("appearThreshold", 4))
+		_show_message("어둠의 상인이 나타났다! (주사위 %d)" % rolled)
+		sound.play("merchant")
+		_show_merchant_panel()
+	else:
+		merchant_available = false
+		merchant_threshold = maxi(2, merchant_threshold - int(m.get("thresholdStepDown", 1)))
+		_show_message("상인은 오지 않았다... (주사위 %d, 다음 목표 %d)" % [rolled, merchant_threshold])
+
+
+func _merchant_limit() -> int:
+	var m: Dictionary = data.balance.get("merchant", {})
+	return int(m.get("purchaseLimitPerStage", int(data.balance.get("merchantPurchaseLimitPerStage", 3))))
+
+
+func _show_merchant_panel() -> void:
+	if _merchant_panel != null and merchant_available:
+		_merchant_panel.visible = true
+
+
+func _on_merchant_exchange_ether(amount: int) -> void:
+	if not merchant_available:
+		return
+	if merchant_purchases >= _merchant_limit():
+		_show_message("이번 스테이지 구매 한도에 도달했습니다")
+		return
+	var rate: int = int(data.balance.get("exchangeRateManaToEther", 20))
+	var cost: int = amount * rate
+	if mana < cost:
+		_show_message("마력석이 부족합니다")
+		return
+	mana -= cost
+	ether += amount
+	merchant_purchases += 1
+	sound.play("click")
+	_show_message("환전 완료: 마력석 %d → 에테르 %d" % [cost, amount])
+	_update_hud()
+
+
+func _on_merchant_exchange_mana(amount: int) -> void:
+	if not merchant_available:
+		return
+	if merchant_purchases >= _merchant_limit():
+		_show_message("이번 스테이지 구매 한도에 도달했습니다")
+		return
+	if ether < amount:
+		_show_message("에테르가 부족합니다")
+		return
+	var rate: int = int(data.balance.get("exchangeRateManaToEther", 20))
+	ether -= amount
+	mana += amount * rate
+	merchant_purchases += 1
+	sound.play("click")
+	_show_message("환전 완료: 에테르 %d → 마력석 %d" % [amount, amount * rate])
+	_update_hud()
+
+
+func _on_merchant_buy_scroll() -> void:
+	if not merchant_available:
+		return
+	if merchant_purchases >= _merchant_limit():
+		_show_message("이번 스테이지 구매 한도에 도달했습니다")
+		return
+	var cost: int = int(data.balance.get("bossScrollEtherCost", 25))
+	if ether < cost:
+		_show_message("에테르가 부족합니다")
+		return
+	ether -= cost
+	boss_scrolls += 1
+	merchant_purchases += 1
+	sound.play("merchant")
+	_show_message("보스 소환 스크롤 구매! 다음 보스 웨이브에 추가 보스 등장")
+	_update_hud()
+
+
+## ---- Well of Desire (GDD ch.12) ----
+
+func _show_well_panel() -> void:
+	if _well_panel != null and phase == "prep":
+		_well_panel.visible = true
+
+
+func _on_well_bet(bet: int) -> void:
+	if phase != "prep":
+		return
+	var well: Dictionary = data.balance.get("well", {})
+	# Godot's JSON parser returns every number as a float, so the
+	# bets array is [10.0, 30.0, 50.0] — normalize to ints before
+	# the membership check (bets.has(10) is false against 10.0).
+	var bets: Array = []
+	for b in well.get("bets", [10, 30, 50]):
+		bets.append(int(b))
+	if not bets.has(bet):
+		return
+	if mana < bet:
+		_show_message("마력석이 부족합니다")
+		return
+	# Fixed odds (EV exactly 1.00): jackpot 4% (7x), big 12% (3x),
+	# small 18% (2x), miss 66% (0x).
+	var draw: float = _rng.randf()
+	var outcome: String = "miss"
+	var mult: int = 0
+	var acc: float = float(well.get("jackpot", 0.04))
+	if draw < acc:
+		outcome = "jackpot"
+		mult = 7
+	else:
+		acc += float(well.get("big", 0.12))
+		if draw < acc:
+			outcome = "big"
+			mult = 3
+		else:
+			acc += float(well.get("small", 0.18))
+			if draw < acc:
+				outcome = "small"
+				mult = 2
+	var payout: int = bet * mult
+	mana += payout - bet
+	var label: String = {"jackpot": "잭팟 7배!", "big": "대박 3배!", "small": "소박 2배", "miss": "꽝... 우물이 마력석을 삼켰다"}[outcome]
+	_show_message("욕망의 우물: %s (+%d 마력석)" % [label, payout])
+	if _well_result != null:
+		_well_result.text = "욕망의 우물: %s (+%d 마력석)" % [label, payout]
+	sound.play("stage_clear" if outcome == "jackpot" else ("wave_clear" if mult > 0 else "click"))
+	_update_hud()
+
+
+## ---- M3: quit to lobby ----
+
+func _on_quit_pressed() -> void:
+	# The attempt is discarded (no checkpoint write), beads are not
+	# refunded (GDD 9.4 / 12.2). Reset the speed scale first.
+	Engine.time_scale = 1.0
+	get_tree().change_scene_to_file("res://scenes/lobby.tscn")
+
+
+## ---- M2: field-wide actives (6-tier / hidden) ----
+
+## Remaining cooldown (seconds) for a tower instance's active; 0 = ready.
+func _active_remaining(instance_id: int) -> float:
+	var ready: float = float(_active_cooldowns.get(instance_id, 0.0))
+	return maxf(0.0, ready - wave_time)
+
+
+func _on_active_pressed() -> void:
+	if selected_tower == null or not is_instance_valid(selected_tower):
+		return
+	if phase != "fighting":
+		_show_message("전투 중에만 발동할 수 있습니다")
+		return
+	var active: Dictionary = selected_tower.def.get("active", {})
+	if active.is_empty():
+		return
+	if _active_remaining(selected_tower.instance_id) > 0.0:
+		_show_message("%s 재사용 대기 중입니다" % str(active.get("name", "")))
+		return
+	# H-1: with several bench towers the PLAYER chooses which one to
+	# consume — open the picker; no cooldown is spent without a choice.
+	if str(active.get("kind", "")) == "scrapStorm" and bench.size() > 1:
+		_show_scrap_picker()
+		return
+	_activate_selected_active(-1)
+
+
+func _show_scrap_picker() -> void:
+	if _scrap_panel == null or _scrap_box == null:
+		return
+	# Rebuild the list: keep the panel title (first child) and the
+	# cancel button; drop any tower buttons from a previous opening.
+	for child in _scrap_box.get_children():
+		if child != _scrap_cancel and child != _scrap_box.get_child(0):
+			child.queue_free()
+	for i in range(bench.size()):
+		var tdef: Dictionary = bench[i]
+		var idx: int = i
+		var b: Button = _make_button("%s (T%d)" % [str(tdef.get("name", "?")), int(tdef.get("tier", 1))])
+		b.pressed.connect(func() -> void:
+			_scrap_panel.visible = false
+			_activate_selected_active(idx))
+		_scrap_box.add_child(b)
+		_scrap_box.move_child(_scrap_cancel, -1)
+	_scrap_panel.visible = true
+
+
+## Whole-field damage that cannot be dodged (GDD: whole-field actives,
+## like ground DoT zones and applied DoTs, are never dodged).
+## Optional status riders apply after the hit, only to survivors.
+func _damage_all_enemies(amount: float, damage_type: String, burn_dps: float = 0.0, burn_seconds: float = 0.0, stun_seconds: float = 0.0, slow_seconds: float = 0.0) -> void:
+	var color: Color = DesignTokens.element_color(damage_type)
+	for e in enemies.duplicate():
+		if not is_instance_valid(e) or not e.alive:
+			continue
+		e.take_damage(amount, damage_type, {}, false)
+		if not e.alive:
+			continue
+		if burn_seconds > 0.0:
+			e.apply_burn(burn_dps, burn_seconds)
+		if stun_seconds > 0.0:
+			e.apply_stun(stun_seconds)
+		if slow_seconds > 0.0:
+			e.apply_slow(slow_seconds)
+		_spawn_hit_effect(e.global_position + Vector3(0, 0.8, 0), color, 1.2, damage_type)
+
+
+func _activate_selected_active(bench_idx: int) -> void:
+	if selected_tower == null or not is_instance_valid(selected_tower):
+		return
+	if phase != "fighting":
+		return
+	var tower_def: Dictionary = selected_tower.def
+	var active: Dictionary = tower_def.get("active", {})
+	if active.is_empty():
+		return
+	if _active_remaining(selected_tower.instance_id) > 0.0:
+		return
+	var kind: String = str(active.get("kind", ""))
+	var message: String = "%s 발동! %s" % [str(tower_def.get("name", "")), str(active.get("name", ""))]
+	match kind:
+		"asgardLegion":
+			# 6-A Asgard (reworked 2026-11-25): whole-field lightning
+			# damage + a temporary Asgard dummy in EVERY empty
+			# buildable slot for [durationSeconds]. Dummies share the
+			# real 6-A stats; the original towers are untouched.
+			_damage_all_enemies(float(active.get("damage", 1200)), "spark")
+			_spawn_asgard_dummies()
+			_dummies_until = wave_time + float(active.get("durationSeconds", 5))
+			message += " (전격 + 아스가르드 %d기 소환)" % _dummy_cells.size()
+		"fireBurst":
+			# 6-B Surtr: whole-field fire damage + 5s burn.
+			_damage_all_enemies(float(active.get("damage", 1600)), "fire", float(active.get("burnDps", 20)), float(active.get("burnSeconds", 5)))
+		"freeze":
+			# 6-C Jormungandr: freeze 3s, then slow 5s after the thaw.
+			for e in enemies.duplicate():
+				if is_instance_valid(e) and e.alive:
+					e.apply_stun(float(active.get("freezeSeconds", 3)))
+					e.apply_slow(float(active.get("freezeSeconds", 3)) + float(active.get("slowSeconds", 5)))
+					_spawn_hit_effect(e.global_position + Vector3(0, 0.8, 0), DesignTokens.ATTR_FROST, 1.0, "frost")
+		"timeWarp":
+			# 6-D Deus Ex Machina: reset all tower cooldowns + attack
+			# speed x2 for [durationSeconds].
+			for cell in field.keys():
+				var t: Tower = field[cell]
+				if is_instance_valid(t):
+					t.cooldown = 0.0
+			for cell in _dummy_cooldowns.keys():
+				_dummy_cooldowns[cell] = 0.0
+			_atk_buff_until = wave_time + float(active.get("durationSeconds", 10))
+		"scrapStorm":
+			# H-1: consume the bench tower the player chose (bench_idx).
+			# No choice + several bench towers is refused by the picker
+			# before this is reached; a single bench tower is consumed
+			# directly. Cancel costs nothing and spends no cooldown.
+			if bench.is_empty():
+				_show_message("대기석에 소모할 타워가 없습니다")
+				return
+			var consumed: Dictionary = {}
+			if bench_idx >= 0 and bench_idx < bench.size():
+				consumed = bench[bench_idx]
+				bench.remove_at(bench_idx)
+			elif bench.size() == 1:
+				consumed = bench[0]
+				bench.remove_at(0)
+			else:
+				_show_message("소모할 대기석 타워를 선택하세요")
+				return
+			var consumed_tier: int = int(data.tower(str(consumed.get("id", ""))).get("tier", 1))
+			var dmg: float = float(consumed_tier) * float(active.get("damagePerTier", 400))
+			_damage_all_enemies(dmg, "physical")
+			_refresh_bench()
+			message += " (%s 소모)" % str(consumed.get("name", "?"))
+		"charm":
+			# H-2 Dollmaker: charm the furthest-progress enemy for 5s.
+			var target: Enemy = null
+			var best: float = -1.0
+			for e in enemies:
+				if is_instance_valid(e) and e.alive and e.distance > best:
+					best = e.distance
+					target = e
+			if target == null:
+				_show_message("매혹할 적이 없습니다")
+				return
+			target.apply_charm(float(active.get("durationSeconds", 5)), target.max_hp * 0.10)
+		"chimera":
+			# H-3 Chimera: one random element per activation.
+			# fire -> burn 5s; frost -> freeze 2s + slow 3s;
+			# spark -> stun 1s (no chain target for a whole-field hit).
+			var element: String = ["fire", "frost", "spark"][_rng.randi_range(0, 2)]
+			match element:
+				"fire":
+					_damage_all_enemies(float(active.get("damage", 1400)), "fire", float(active.get("burnDps", 20)), float(active.get("burnSeconds", 5)))
+					message += " (화염)"
+				"frost":
+					_damage_all_enemies(float(active.get("damage", 1400)), "frost", 0.0, 0.0, float(active.get("freezeSeconds", 2)), float(active.get("freezeSeconds", 2)) + float(active.get("slowSeconds", 3)))
+					message += " (서리)"
+				"spark":
+					_damage_all_enemies(float(active.get("damage", 1400)), "spark", 0.0, 0.0, 1.0)
+					message += " (번개)"
+		"pushback":
+			# H-4 Dimensional Rift Ark: push every enemy back toward
+			# its entrance; bosses half the distance. Progress never
+			# drops below 0.
+			var frac: float = float(active.get("pushbackFraction", 0.25))
+			for e in enemies:
+				if not is_instance_valid(e) or not e.alive:
+					continue
+				var back: float = e.path_total * frac * (0.5 if bool(e.def.get("isBoss", false)) else 1.0)
+				e.distance = maxf(0.0, e.distance - back)
+		_:
+			return
+	_active_cooldowns[selected_tower.instance_id] = wave_time + float(active.get("cooldownSeconds", 45))
+	sound.play_active(kind)
+	_show_message(message)
+	_update_hud()
+
+
+## ---- 6-A Asgard dummies ----
+
+## One simple Asgard totem mesh (stacked boxes, vertex colors) + one
+## glow-core mesh, rendered as two MultiMeshes — 2 draw calls TOTAL
+## no matter how many dummies (a full Tower node per dummy would be
+## ~5 draws each and blow the <200 budget with 70+ empty slots).
+func _build_dummy_meshes() -> void:
+	if _dummy_mesh != null:
+		return
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_st_box(st, Vector3(0, 0.7, 0), Vector3(0.9, 1.2, 0.9), Color(0.45, 0.3, 0.75)) # violet body
+	_st_box(st, Vector3(0, 0.25, 0), Vector3(1.0, 0.12, 1.0), Color(0.8, 0.65, 0.25)) # gold base band
+	_st_box(st, Vector3(0, 1.35, 0), Vector3(0.7, 0.25, 0.7), Color(0.8, 0.65, 0.25)) # gold cap
+	_dummy_mesh = st.commit()
+	var st2 := SurfaceTool.new()
+	st2.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_st_box(st2, Vector3(0, 0.85, 0), Vector3(0.4, 0.5, 0.4), Color(0.7, 0.85, 1.0)) # bright core
+	_dummy_glow_mesh = st2.commit()
+	_dummy_mm = MultiMesh.new()
+	_dummy_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_dummy_mm.mesh = _dummy_mesh
+	_dummy_glow_mm = MultiMesh.new()
+	_dummy_glow_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_dummy_glow_mm.mesh = _dummy_glow_mesh
+	_dummy_mm_node = MultiMeshInstance3D.new()
+	_dummy_mm_node.multimesh = _dummy_mm
+	_dummy_mm_node.material_override = _vertex_color_material(0.35, 0.55)
+	_dummy_mm_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_dummy_mm_node.visible = false
+	add_child(_dummy_mm_node)
+	_dummy_glow_mm_node = MultiMeshInstance3D.new()
+	_dummy_glow_mm_node.multimesh = _dummy_glow_mm
+	var glow_mat := StandardMaterial3D.new()
+	glow_mat.albedo_color = Color(0.7, 0.85, 1.0)
+	glow_mat.emission_enabled = true
+	glow_mat.emission = Color(0.7, 0.85, 1.0)
+	glow_mat.emission_energy_multiplier = 2.0
+	_dummy_glow_mm_node.material_override = glow_mat
+	_dummy_glow_mm_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_dummy_glow_mm_node.visible = false
+	add_child(_dummy_glow_mm_node)
+
+
+func _update_dummy_multimesh() -> void:
+	if _dummy_mm == null or _dummy_mm_node == null:
+		return
+	var n: int = _dummy_cells.size()
+	_dummy_mm.instance_count = n
+	_dummy_glow_mm.instance_count = n
+	for i in range(n):
+		var t := Transform3D(Basis(), cell_to_world(_dummy_cells[i]))
+		_dummy_mm.set_instance_transform(i, t)
+		_dummy_glow_mm.set_instance_transform(i, t)
+	_dummy_mm_node.visible = n > 0
+	_dummy_glow_mm_node.visible = n > 0
+
+
+func _spawn_asgard_dummies() -> void:
+	_clear_dummies()
+	_build_dummy_meshes()
+	for y in range(rows):
+		for x in range(cols):
+			var cell: Vector2i = Vector2i(x, y)
+			if is_slot_cell(cell) and not field.has(cell):
+				_dummy_cells.append(cell)
+				_dummy_cooldowns[cell] = 0.0
+	_update_dummy_multimesh()
+
+
+func _clear_dummies() -> void:
+	_dummy_cells.clear()
+	_dummy_cooldowns.clear()
+	_dummies_until = 0.0
+	_update_dummy_multimesh()
 
 
 ## Per-element impact burst. Fire: big + long + bright core.
@@ -2226,6 +2945,14 @@ func _refresh_selection() -> void:
 		str(tdef.get("range", "-")), str(tdef.get("damageType", "-")),
 		str(tdef.get("role", "-")),
 	]
+	# M2: active button — visible only for towers with an active
+	# (6-tier and hidden). Its label/cooldown refresh in _update_hud.
+	if _active_button != null:
+		var active: Dictionary = tdef.get("active", {})
+		_active_button.visible = not active.is_empty()
+		if not active.is_empty():
+			_active_name = str(active.get("name", ""))
+			_active_button.text = "액티브: %s" % _active_name
 	for child in _fusion_box.get_children():
 		child.queue_free()
 	var anchor_id: String = str(tdef.get("id", ""))
@@ -2325,16 +3052,28 @@ func _fuse_selected(recipe: Dictionary) -> void:
 					remaining -= 1
 	# Upgrade the anchor in place.
 	var result_def: Dictionary = data.tower(str(recipe.get("resultId", "")))
+	# Proposed ([제안]) towers are never fusable (defense in depth —
+	# recipes_with_ingredient already filters them from the panel).
+	if str(result_def.get("status", "")) == "proposed":
+		_show_message("아직 확정되지 않은 조합입니다")
+		return
 	var cell: Vector2i = selected_tower.slot
 	var pos: Vector3 = selected_tower.global_position
+	var old_instance_id: int = selected_tower.instance_id
 	selected_tower.queue_free()
 	field.erase(cell)
 	var upgraded: Tower = Tower.new()
 	upgraded.setup(result_def, cell)
+	# The upgraded tower keeps the anchor's instance id, so an
+	# in-flight active cooldown follows the tower, not the slot.
+	upgraded.instance_id = old_instance_id
 	add_child(upgraded)
 	upgraded.position = pos
 	field[cell] = upgraded
 	discovered_recipes[str(recipe.get("resultId", ""))] = true
+	# M3: persist the recipe unlock (GameState, if present).
+	if _gs != null and _gs.has_method("unlock_recipe"):
+		_gs.call("unlock_recipe", str(recipe.get("resultId", "")))
 	sound.play("fusion")
 	_spawn_hit_effect(pos + Vector3(0, 1.0, 0), DesignTokens.ETHER_LIGHT, 1.4) # fusion reads ether (ch. 10.3)
 	_show_message("융합 성공! %s" % str(result_def.get("name", "?")))
@@ -2345,6 +3084,11 @@ func _fuse_selected(recipe: Dictionary) -> void:
 
 func _on_sell_pressed() -> void:
 	if selected_tower == null:
+		return
+	# 6-A Asgard dummies are never real towers (they live in the
+	# MultiMesh, not the field), so they can never be sold — but guard
+	# anyway in case a dummy ever lands in the field dict.
+	if selected_tower.is_temporary:
 		return
 	var cell: Vector2i = selected_tower.slot
 	field.erase(cell)
@@ -2383,9 +3127,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			if mm.position.distance_to(_press_pos) > 8.0:
 				_dragging = true
 			if _dragging:
-				# Pan the camera with the drag.
+				# Pan the camera with the drag (grab-the-world: the
+				# content follows the cursor). Horizontal used
+				# dx = -relative.x; vertical must use the same sign
+				# convention — dy = +relative.y — because the
+				# camera's up vector already points up-screen.
+				# (Was dy = -relative.y, which inverted up/down.)
 				var dx: float = -mm.relative.x
-				var dy: float = -mm.relative.y
+				var dy: float = mm.relative.y
 				var scale_f: float = ortho_size / 720.0
 				var right: Vector3 = camera.global_transform.basis.x
 				var up: Vector3 = camera.global_transform.basis.y
@@ -2460,6 +3209,15 @@ func _on_mute_pressed() -> void:
 func _on_start_wave_pressed() -> void:
 	if phase != "prep":
 		return
+	# M3: the FIRST wave of an attempt costs 1 Soul Bead (consumed
+	# when the lobby launched the stage — see _ready). If the bead
+	# was somehow not consumed (direct scene load), consume it now;
+	# with 0 beads the wave cannot start.
+	if not _bead_paid and _gs != null and _gs.has_method("consume_bead"):
+		if not bool(_gs.call("consume_bead")):
+			_show_message("영혼구슬이 부족합니다. 광고를 보고 충전하세요")
+			return
+		_bead_paid = true
 	var bonus: int = mini(8, 2 * int(prep_time_left / 5.0))
 	start_wave(bonus)
 

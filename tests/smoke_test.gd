@@ -148,12 +148,117 @@ func _process(_delta: float) -> void:
 				_check(_battle.wave_index == 2, "wave 2 cleared (wave=%d, lives=%d, kills=%d)" % [_battle.wave_index, _battle.lives, _battle.kills])
 				_check(_battle.lives == 20, "no lives lost through wave 2 (lives=%d)" % _battle.lives)
 				_check(_max_draw < 200, "sampled live draw calls < 200 (max %d)" % _max_draw)
-				_busy_snapshot()
-				_finish()
+				_step = 5
 			elif _frames > 60 * 180:
 				Engine.time_scale = 1.0
 				_check(false, "wave 2 did not finish (phase=%s, enemies=%d, lives=%d)" % [_battle.phase, _battle.enemies.size(), _battle.lives])
 				_finish()
+		5:
+			# --- M2: combat systems (deterministic unit checks) ---
+			var b: Battle = _battle
+			# Tower data: all 45 have combat stats; proposed excluded.
+			var all_stats: bool = true
+			for tid in b.data.towers.keys():
+				var td: Dictionary = b.data.tower(tid)
+				if not td.has("damage") or not td.has("attackSpeed") or not td.has("range"):
+					all_stats = false
+			_check(all_stats, "all 45 towers have damage/attackSpeed/range")
+			_check(str(b.data.tower("3-G").get("status", "")) == "proposed", "3-G stays proposed")
+			var has_proposed_recipe: bool = false
+			for r in b.data.recipes_with_ingredient("1-A"):
+				if str(b.data.tower(str(r.get("resultId", ""))).get("status", "")) == "proposed":
+					has_proposed_recipe = true
+			_check(not has_proposed_recipe, "no proposed result in fusion panel")
+			# Enemy traits: fast mobs dodge 15-25%, bosses don't.
+			var dodge: float = float(b.data.enemy("e-s1-fast").get("dodgeChance", 0.0))
+			_check(dodge >= 0.15 and dodge <= 0.25, "fast mob dodge %.2f in 15-25%%" % dodge)
+			_check(float(b.data.enemy("e-s1-boss-10").get("dodgeChance", 0.0)) == 0.0, "boss dodge 0")
+			# Wave variety: wave 3 is a fast rush (data).
+			var w3: Dictionary = b.data.waves_for_stage("stage-1")[2]
+			var has_fast: bool = false
+			for g in w3.get("spawns", []):
+				if str(g.get("enemyId", "")).contains("fast"):
+					has_fast = true
+			_check(has_fast, "wave 3 includes fast enemies (variety)")
+			# Well odds sum to exactly 1.00; bets fixed 10/30/50.
+			# (JSON numbers arrive as floats — normalize before comparing.)
+			var well: Dictionary = b.data.balance.get("well", {})
+			var odds: float = float(well.get("jackpot", 0)) + float(well.get("big", 0)) + float(well.get("small", 0)) + float(well.get("miss", 0))
+			_check(absf(odds - 1.0) < 0.001, "well odds sum 1.00 (got %.2f)" % odds)
+			var bets_int: Array = []
+			for bet_v in well.get("bets", []):
+				bets_int.append(int(bet_v))
+			_check(bets_int == [10, 30, 50], "well bets fixed 10/30/50 (got %s)" % str(bets_int))
+			# Merchant exchange: 20 mana -> 1 ether and back, limit 3.
+			b.merchant_available = true
+			b.merchant_purchases = 0
+			b.mana = 100
+			b.ether = 0
+			b._on_merchant_exchange_ether(1)
+			_check(b.ether == 1 and b.mana == 80, "merchant 20 mana -> 1 ether (mana=%d ether=%d)" % [b.mana, b.ether])
+			b._on_merchant_exchange_mana(1)
+			_check(b.ether == 0 and b.mana == 100, "merchant 1 ether -> 20 mana (mana=%d ether=%d)" % [b.mana, b.ether])
+			b.merchant_purchases = 3
+			b._on_merchant_exchange_ether(1)
+			_check(b.mana == 100 and b.ether == 0, "merchant purchase limit 3 enforced")
+			# Well bet: payout must be one of the four legal outcomes.
+			b.mana = 100
+			b._on_well_bet(10)
+			_check(b.mana == 90 or b.mana == 110 or b.mana == 120 or b.mana == 160, "well bet 10 -> legal payout (mana=%d)" % b.mana)
+			# 6-A active: dummies spawn in empty slots, cooldown recorded.
+			b.bench.append(b.data.tower("6-A"))
+			var cell6a: Vector2i = _place_bench_tower(b, "6-A")
+			_check(cell6a != Vector2i(-1, -1), "6-A placed for active test")
+			var tower6a: Tower = b.field[cell6a]
+			b._select_tower(tower6a)
+			b.phase = "fighting"
+			b.wave_time = 0.0
+			b._activate_selected_active(-1)
+			_check(b._dummy_cells.size() > 0, "6-A dummies spawned (%d)" % b._dummy_cells.size())
+			_check(b._active_remaining(tower6a.instance_id) > 0.0, "6-A cooldown recorded")
+			b._clear_dummies()
+			_check(b._dummy_cells.is_empty(), "dummies cleared")
+			# H-1 picker: with >1 bench tower the picker opens and no
+			# cooldown is spent without a choice.
+			b.bench.append(b.data.tower("H-1"))
+			var cell_h1: Vector2i = _place_bench_tower(b, "H-1")
+			var tower_h1: Tower = b.field[cell_h1]
+			b.bench.append(b.data.tower("1-A"))
+			b.bench.append(b.data.tower("1-B"))
+			b._select_tower(tower_h1)
+			b._on_active_pressed()
+			_check(b._scrap_panel.visible, "H-1 opens bench picker with >1 bench tower")
+			_check(b._active_remaining(tower_h1.instance_id) == 0.0, "H-1 no cooldown spent without a choice")
+			b._scrap_panel.visible = false
+			# Regression: every field tower needs a unique non-zero
+			# instance_id, or all actives share one cooldown slot.
+			var seen_ids: Dictionary = {}
+			var ids_unique: bool = true
+			for cell in b.field.keys():
+				var iid: int = b.field[cell].instance_id
+				if iid == 0 or seen_ids.has(iid):
+					ids_unique = false
+				seen_ids[iid] = true
+			_check(ids_unique, "field towers have unique non-zero instance_ids (%d towers)" % b.field.size())
+			_busy_snapshot()
+			_finish()
+
+
+## Places the bench tower with `tower_id` on the first free slot.
+## Returns the cell, or Vector2i(-1, -1) if it could not be placed.
+func _place_bench_tower(b: Battle, tower_id: String) -> Vector2i:
+	for i in range(b.bench.size()):
+		if str(b.bench[i].get("id", "")) == tower_id:
+			b.placing_def = b.bench[i]
+			break
+	for y in range(b.rows):
+		for x in range(b.cols):
+			var cell: Vector2i = Vector2i(x, y)
+			if b.is_slot_cell(cell) and not b.field.has(cell):
+				if b._place_tower_at(cell):
+					return cell
+				return Vector2i(-1, -1)
+	return Vector2i(-1, -1)
 
 
 ## Every live enemy must stay on the path polyline (the core M1 promise).

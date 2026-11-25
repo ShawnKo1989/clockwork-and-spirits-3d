@@ -8,8 +8,12 @@ config_version=5
 
 config/name="태엽과 정령"
 config/description="Clockwork and Spirits — merge tower defense, real 3D (Godot 4)"
-run/main_scene="res://scenes/main.tscn"
+run/main_scene="res://scenes/lobby.tscn"
 config/features=PackedStringArray("4.4", "GL Compatibility")
+
+[autoload]
+
+GameState="*res://scripts/game_state.gd"
 
 [display]
 

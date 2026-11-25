@@ -28,6 +28,14 @@ var _burn_dps: float = 0.0
 var _slow_time: float = 0.0
 var _stun_time: float = 0.0
 var _defense_down_time: float = 0.0
+var _charm_time: float = 0.0 # H-2 Dollmaker: charmed, does not move, attacks others
+var _charm_dps: float = 0.0 # 10% of max HP per second (set by Battle)
+var charmed: bool = false
+var speed_scale: float = 1.0 # per-wave speed scale (Flutter: 1 + (wave-1)*0.045)
+var burn_dps: float = 3.0 # balance burnDps (tower attacks); actives override per hit
+var burn_seconds: float = 3.0 # balance burnSeconds
+var slow_seconds: float = 2.0 # balance slowSeconds
+var stun_seconds: float = 1.0 # balance stunSeconds
 var _regen_accum: float = 0.0 # reserved for heal-aura ticks (M2)
 var _bob_phase: float = 0.0
 var _flash_time: float = 0.0
@@ -72,13 +80,15 @@ static func white_texture() -> Texture2D:
 	return _white_tex
 
 
-func setup(enemy_def: Dictionary, waypoints: Array, hp_scale: float) -> void:
+func setup(enemy_def: Dictionary, waypoints: Array, hp_scale: float, p_speed_scale: float = 1.0) -> void:
 	def = enemy_def
 	path_points = waypoints
 	max_hp = float(def.get("hp", 10)) * hp_scale
 	hp = max_hp
-	shield_pool = float(def.get("shield", 0))
+	# Flutter: shield scales with the same HP scale as the boss wave.
+	shield_pool = float(def.get("shield", 0)) * hp_scale
 	base_speed = float(def.get("moveSpeed", 1.0))
+	speed_scale = p_speed_scale
 	# Cumulative path distances.
 	path_lengths.clear()
 	var total: float = 0.0
@@ -375,12 +385,59 @@ func _build_hp_bar() -> void:
 
 
 func speed_now() -> float:
-	var s: float = base_speed * TILE
+	# Flutter WaveService.scaledSpeed + CombatService.slowFactorAfterResist:
+	# slow resist moves the 0.5 slow factor toward 1.0 (never to 0 speed).
+	var s: float = base_speed * TILE * speed_scale
 	if _slow_time > 0.0:
-		s *= 0.5 * (1.0 - float(def.get("slowResist", 0.0)))
+		s *= 1.0 - 0.5 * (1.0 - float(def.get("slowResist", 0.0)))
 	if _stun_time > 0.0:
 		s = 0.0
 	return s
+
+
+## Direct damage: shield first, then HP. No dodge, no defense math —
+## used for charmed-enemy attacks (Flutter applies shield only).
+func take_direct_damage(amount: float) -> void:
+	if not alive or amount <= 0.0:
+		return
+	var dmg: float = amount
+	if shield_pool > 0.0:
+		var absorbed: float = minf(shield_pool, dmg)
+		shield_pool -= absorbed
+		dmg -= absorbed
+	hp -= dmg
+	_flash_time = 0.12
+	if _body_mat != null:
+		_body_mat.emission_enabled = true
+		_body_mat.emission = Color(1, 1, 1)
+		_body_mat.emission_energy_multiplier = 1.4
+	if hp <= 0.0:
+		_die()
+
+
+func heal(amount: float) -> void:
+	# Heal-aura tick (healer enemies); capped at max HP like regen.
+	if alive and amount > 0.0:
+		hp = minf(max_hp, hp + amount)
+
+
+func apply_burn(dps: float, seconds: float) -> void:
+	_burn_time = seconds
+	_burn_dps = dps
+
+
+func apply_slow(seconds: float) -> void:
+	_slow_time = seconds
+
+
+func apply_stun(seconds: float) -> void:
+	_stun_time = seconds
+
+
+func apply_charm(seconds: float, dps: float) -> void:
+	_charm_time = seconds
+	_charm_dps = dps
+	charmed = true
 
 
 func _process(delta: float) -> void:
@@ -397,18 +454,23 @@ func _process(delta: float) -> void:
 		_slow_time -= delta
 	if _stun_time > 0.0:
 		_stun_time -= delta
+	if _charm_time > 0.0:
+		_charm_time -= delta
+	charmed = _charm_time > 0.0
 	if _defense_down_time > 0.0:
 		_defense_down_time -= delta
 	var regen: float = float(def.get("regenPerSec", 0.0))
 	if regen > 0.0:
 		hp = minf(max_hp, hp + regen * max_hp * delta)
-	# Move along the path.
-	distance += speed_now() * delta
-	if distance >= path_total:
-		distance = path_total
-		reached_core = true
-		alive = false
-		return
+	# Move along the path — charmed enemies stop and attack others
+	# instead (Flutter: no movement while charmed).
+	if not charmed:
+		distance += speed_now() * delta
+		if distance >= path_total:
+			distance = path_total
+			reached_core = true
+			alive = false
+			return
 	var pos: Vector3 = _pos_at(distance)
 	var next_pos: Vector3 = _pos_at(minf(distance + 0.5, path_total))
 	var dir: Vector3 = next_pos - pos
@@ -459,25 +521,34 @@ func _pos_at(dist: float) -> Vector3:
 
 
 ## Damage pipeline: dodge -> resist/armor -> shield -> hp. Returns damage dealt.
-func take_damage(amount: float, damage_type: String, attacker_def: Dictionary = {}) -> float:
+## Matches Flutter CombatService.damageAfterDefense exactly: flat
+## reduction first (armor for physical, magicResist otherwise, min 1),
+## then the fractional element resist (physical/fire/frost; spark has
+## none). Whole-field actives pass allow_dodge=false (GDD: they cannot
+## be dodged, like ground DoT zones and already-applied DoTs).
+func take_damage(amount: float, damage_type: String, attacker_def: Dictionary = {}, allow_dodge: bool = true) -> float:
 	if not alive:
 		return 0.0
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.randomize()
-	if rng.randf() < float(def.get("dodgeChance", 0.0)):
-		return 0.0 # dodged
+	if allow_dodge and rng.randf() < float(def.get("dodgeChance", 0.0)):
+		return 0.0 # dodged — no damage and no status effect
 	var dmg: float = amount
+	var reduction: float = float(def.get("armor", 0)) if damage_type == "physical" else float(def.get("magicResist", 0))
+	dmg -= reduction
+	if dmg < 1.0:
+		dmg = 1.0
+	var frac: float = 0.0
 	match damage_type:
 		"physical":
-			dmg *= 1.0 - float(def.get("physicalResist", 0.0))
-			dmg -= float(def.get("armor", 0))
+			frac = float(def.get("physicalResist", 0.0))
 		"fire":
-			dmg *= 1.0 - float(def.get("fireResist", 0.0))
+			frac = float(def.get("fireResist", 0.0))
 		"frost":
-			dmg *= 1.0 - float(def.get("frostResist", 0.0))
-		"spark":
-			dmg *= 1.0 - float(def.get("magicResist", 0.0))
-	dmg = maxf(dmg, 1.0 if amount > 0.0 else 0.0)
+			frac = float(def.get("frostResist", 0.0))
+	dmg *= 1.0 - clampf(frac, 0.0, 0.9)
+	if dmg < 1.0:
+		dmg = 1.0
 	if _defense_down_time > 0.0:
 		dmg *= 1.25
 	# Crit.
@@ -502,17 +573,18 @@ func take_damage(amount: float, damage_type: String, attacker_def: Dictionary = 
 		var side_sign: float = 1.0 if rng.randf() < 0.5 else -1.0
 		_jolt = perp * 0.22 * side_sign
 		_jolt_time = 0.12
-	# Status effects from the attacker's tower.
+	# Status effects from the attacker's tower (balance values; slow
+	# resist affects the slow FACTOR in speed_now, never a resist
+	# chance — Flutter applies slow unconditionally).
 	var effects: Array = attacker_def.get("statusEffects", [])
 	if "burn" in effects:
-		_burn_time = 3.0
-		_burn_dps = 3.0
+		_burn_time = burn_seconds
+		_burn_dps = burn_dps
 	if "slow" in effects:
-		if rng.randf() >= float(def.get("slowResist", 0.0)):
-			_slow_time = 2.0
+		_slow_time = slow_seconds
 	if "stun" in effects:
 		if rng.randf() < float(attacker_def.get("stunChance", 0.15)):
-			_stun_time = 1.0
+			_stun_time = stun_seconds
 	if "defenseDown" in effects:
 		_defense_down_time = 3.0
 	if hp <= 0.0:

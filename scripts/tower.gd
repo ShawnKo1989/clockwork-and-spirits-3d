@@ -19,6 +19,7 @@ const FONT_KR: Font = preload("res://fonts/NotoSansKR-Regular.otf")
 
 var def: Dictionary = {}
 var slot: Vector2i = Vector2i(-1, -1)
+var instance_id: int = 0 # stable per-tower id (Battle assigns it); active cooldowns key on it, and fusion transfers it to the upgraded tower
 var cooldown: float = 0.0
 var head: Node3D = null
 var muzzle: Node3D = null
@@ -38,6 +39,12 @@ var _label: Label3D = null
 # Shared material cache: one material per color/params instead of a
 # fresh StandardMaterial3D per part (keeps state changes down).
 static var _mat_cache: Dictionary = {}
+
+# Per-tower stable ids: every Tower gets a unique instance_id in
+# setup() (0 = unassigned; fusion overwrites it with the anchor's id
+# afterwards, so a cooldown follows the tower through the upgrade).
+# Without this every tower shared id 0 and one shared active cooldown.
+static var _next_instance_id: int = 1
 
 
 static func make_material(color: Color, metallic: float = 0.35, roughness: float = 0.55, emission: float = 0.0) -> StandardMaterial3D:
@@ -72,6 +79,9 @@ static func _boost_hero_emission(mesh: Mesh, energy: float) -> void:
 func setup(tower_def: Dictionary, cell: Vector2i) -> void:
 	def = tower_def
 	slot = cell
+	if instance_id == 0:
+		instance_id = _next_instance_id
+		_next_instance_id += 1
 	_build_model()
 
 

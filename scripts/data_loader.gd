@@ -94,10 +94,15 @@ func tier1_ids() -> Array:
 	return out
 
 
-## Recipes where `anchor_id` is one of the ingredients.
+## Recipes where `anchor_id` is one of the ingredients. Proposed
+## ([제안]) result towers are excluded from play until confirmed
+## at the balancing stage — same rule as the Flutter reference.
 func recipes_with_ingredient(anchor_id: String) -> Array:
 	var out: Array = []
 	for r in recipes:
+		var result_def: Dictionary = towers.get(str(r.get("resultId", "")), {})
+		if str(result_def.get("status", "")) == "proposed":
+			continue
 		for ing in r.get("ingredients", []):
 			if ing.get("towerId", "") == anchor_id:
 				out.append(r)
