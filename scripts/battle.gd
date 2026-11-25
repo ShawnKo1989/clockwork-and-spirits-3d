@@ -14,6 +14,7 @@ const PREP_SECONDS: float = 20.0
 # So the font is assigned explicitly here (preload + ThemeDB fallback +
 # per-control override) instead of relying on the project setting.
 const FONT_KR: Font = preload("res://fonts/NotoSansKR-Regular.otf")
+const FONT_KR_BOLD: Font = preload("res://fonts/NotoSansKR-Bold.otf")
 
 var data: DataLoader = null
 var sound: SoundManager = null
@@ -65,6 +66,7 @@ var _lives_label: Label = null
 var _prep_label: Label = null
 var _message_label: Label = null
 var _perf_label: Label = null
+var _boss_bar: ProgressBar = null
 var _summon_button: Button = null
 var _start_button: Button = null
 var _speed_button: Button = null
@@ -145,25 +147,31 @@ func _build_lights() -> void:
 	var env: WorldEnvironment = WorldEnvironment.new()
 	var environment: Environment = Environment.new()
 	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color(0.055, 0.078, 0.125)
+	environment.background_color = DesignTokens.BG_DEEP
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color(0.55, 0.6, 0.7)
-	environment.ambient_light_energy = 0.9
+	# Cool dim ambient (the abyss) so the warm sun + ether glows read
+	# as the brightest things in the scene (guide ch. 3).
+	environment.ambient_light_color = Color(0.45, 0.52, 0.62)
+	environment.ambient_light_energy = 0.85
 	environment.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.environment = environment
 	add_child(env)
+	# Warm brass sun (guide ch. 3: warm metal against cold ether light).
 	var sun: DirectionalLight3D = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-55, -35, 0)
-	sun.light_energy = 1.1
+	sun.light_color = Color(1.0, 0.88, 0.70)
+	sun.light_energy = 1.15
 	sun.shadow_enabled = true
 	add_child(sun)
 
 
 func _build_terrain() -> void:
-	var grass: StandardMaterial3D = Tower.make_material(Color(0.32, 0.55, 0.28), 0.0, 0.95)
-	var dirt: StandardMaterial3D = Tower.make_material(Color(0.55, 0.42, 0.28), 0.0, 0.95)
-	var pad_mat: StandardMaterial3D = Tower.make_material(Color(0.6, 0.58, 0.5), 0.1, 0.9)
-	var dark: StandardMaterial3D = Tower.make_material(Color(0.12, 0.1, 0.12), 0.0, 1.0)
+	# Stage 1 — 푸른 초원 (guide ch. 14): bgField + light green tint,
+	# dirt path, wood slot borders. Brightness hierarchy (ch. 3): the
+	# field stays the darkest layer so towers and enemies read first.
+	var grass: StandardMaterial3D = Tower.make_material(DesignTokens.GRASS, 0.0, 0.95)
+	var dirt: StandardMaterial3D = Tower.make_material(DesignTokens.DIRT, 0.0, 0.95)
+	var pad_mat: StandardMaterial3D = Tower.make_material(DesignTokens.PAD_WOOD, 0.1, 0.9)
 
 	# Ground slab.
 	var ground: MeshInstance3D = MeshInstance3D.new()
@@ -219,7 +227,7 @@ func _build_terrain() -> void:
 	core_mesh.bottom_radius = 0.55
 	core_mesh.height = 1.6
 	core.mesh = core_mesh
-	core.material_override = Tower.make_material(Color(0.4, 0.8, 1.0), 0.1, 0.3, 1.8)
+	core.material_override = Tower.make_material(DesignTokens.ETHER, 0.1, 0.3, 1.8)
 	core.position = Vector3(core_pos.x, 0.8, core_pos.z)
 	add_child(core)
 	var core_ring: MeshInstance3D = MeshInstance3D.new()
@@ -227,7 +235,7 @@ func _build_terrain() -> void:
 	core_ring_mesh.inner_radius = 0.9
 	core_ring_mesh.outer_radius = 1.1
 	core_ring.mesh = core_ring_mesh
-	core_ring.material_override = Tower.make_material(Color(0.4, 0.8, 1.0), 0.0, 0.4, 1.2)
+	core_ring.material_override = Tower.make_material(DesignTokens.ETHER, 0.0, 0.4, 1.2)
 	core_ring.rotation_degrees = Vector3(90, 0, 0)
 	core_ring.position = Vector3(core_pos.x, 0.1, core_pos.z)
 	add_child(core_ring)
@@ -239,7 +247,7 @@ func _build_terrain() -> void:
 		var pillar_mesh: BoxMesh = BoxMesh.new()
 		pillar_mesh.size = Vector3(0.35, 2.2, 0.35)
 		pillar.mesh = pillar_mesh
-		pillar.material_override = Tower.make_material(Color(0.5, 0.45, 0.38), 0.1, 0.9)
+		pillar.material_override = Tower.make_material(DesignTokens.BRASS, 0.7, 0.4) # brass gate posts
 		var perp: Vector3 = Vector3(0, 0, 1)
 		pillar.position = ent + perp * side * 1.1 + Vector3(0, 1.1, 0)
 		add_child(pillar)
@@ -254,7 +262,7 @@ func _build_obstacle(kind: String, pos: Vector3) -> void:
 			trunk_mesh.bottom_radius = 0.25
 			trunk_mesh.height = 0.9
 			trunk.mesh = trunk_mesh
-			trunk.material_override = Tower.make_material(Color(0.4, 0.28, 0.16), 0.0, 0.9)
+			trunk.material_override = Tower.make_material(DesignTokens.TRUNK, 0.0, 0.9)
 			trunk.position = pos + Vector3(0, 0.45, 0)
 			add_child(trunk)
 			var canopy: MeshInstance3D = MeshInstance3D.new()
@@ -262,7 +270,7 @@ func _build_obstacle(kind: String, pos: Vector3) -> void:
 			canopy_mesh.radius = 0.7
 			canopy_mesh.height = 1.4
 			canopy.mesh = canopy_mesh
-			canopy.material_override = Tower.make_material(Color(0.2, 0.45, 0.2), 0.0, 0.9)
+			canopy.material_override = Tower.make_material(DesignTokens.CANOPY, 0.0, 0.9)
 			canopy.position = pos + Vector3(0, 1.3, 0)
 			add_child(canopy)
 		"rock":
@@ -271,7 +279,7 @@ func _build_obstacle(kind: String, pos: Vector3) -> void:
 			rock_mesh.radius = 0.65
 			rock_mesh.height = 1.0
 			rock.mesh = rock_mesh
-			rock.material_override = Tower.make_material(Color(0.5, 0.5, 0.52), 0.0, 0.95)
+			rock.material_override = Tower.make_material(DesignTokens.ROCK, 0.0, 0.95)
 			rock.position = pos + Vector3(0, 0.4, 0)
 			rock.scale = Vector3(1.2, 0.8, 1.0)
 			add_child(rock)
@@ -290,7 +298,7 @@ func _build_obstacle(kind: String, pos: Vector3) -> void:
 			var block_mesh: BoxMesh = BoxMesh.new()
 			block_mesh.size = Vector3(1.0, 1.0, 1.0)
 			block.mesh = block_mesh
-			block.material_override = Tower.make_material(Color(0.45, 0.42, 0.4), 0.0, 0.9)
+			block.material_override = Tower.make_material(DesignTokens.STONE_DARK, 0.0, 0.9)
 			block.position = pos + Vector3(0, 0.5, 0)
 			add_child(block)
 
@@ -325,9 +333,13 @@ func _clamp_camera() -> void:
 
 # ---------------------------------------------------------------- HUD
 
-func _make_button(text: String) -> Button:
+func _make_button(text: String, primary: bool = false) -> Button:
 	var b: Button = Button.new()
 	b.add_theme_font_override("font", FONT_KR)
+	if primary:
+		DesignTokens.style_button_primary(b)
+	else:
+		DesignTokens.style_button_secondary(b)
 	b.text = text
 	b.focus_mode = Control.FOCUS_NONE
 	return b
@@ -336,6 +348,15 @@ func _make_button(text: String) -> Button:
 func _make_label() -> Label:
 	var l: Label = Label.new()
 	l.add_theme_font_override("font", FONT_KR)
+	l.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
+	return l
+
+
+## Bold HUD number label (guide ch. 6: combat numbers min 14sp Bold).
+func _make_hud_label() -> Label:
+	var l: Label = _make_label()
+	l.add_theme_font_override("font", FONT_KR_BOLD)
+	l.add_theme_font_size_override("font_size", 16)
 	return l
 
 
@@ -343,18 +364,21 @@ func _build_hud() -> void:
 	var layer: CanvasLayer = CanvasLayer.new()
 	add_child(layer)
 
-	# Top bar.
+	# Top bar (guide ch. 9/10: surface panel, outline border).
 	var top: PanelContainer = PanelContainer.new()
 	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	top.offset_bottom = 44
+	top.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 0))
 	layer.add_child(top)
 	var top_box: HBoxContainer = HBoxContainer.new()
 	top_box.add_theme_constant_override("separation", 18)
 	top.add_child(top_box)
-	_mana_label = _make_label()
-	_ether_label = _make_label()
-	_wave_label = _make_label()
-	_lives_label = _make_label()
+	_mana_label = _make_hud_label()
+	_mana_label.add_theme_color_override("font_color", DesignTokens.MANA)
+	_ether_label = _make_hud_label()
+	_ether_label.add_theme_color_override("font_color", DesignTokens.ETHER)
+	_wave_label = _make_hud_label()
+	_lives_label = _make_hud_label()
 	top_box.add_child(_mana_label)
 	top_box.add_child(_ether_label)
 	top_box.add_child(_wave_label)
@@ -369,6 +393,22 @@ func _build_hud() -> void:
 	_mute_button.pressed.connect(_on_mute_pressed)
 	top_box.add_child(_mute_button)
 
+	# Boss HP bar (guide ch. 10.2/12: boss waves add a large HP bar
+	# under the HUD). Hidden unless a boss is alive on the field.
+	_boss_bar = ProgressBar.new()
+	_boss_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_boss_bar.offset_top = 46
+	_boss_bar.offset_bottom = 54
+	_boss_bar.offset_left = 260
+	_boss_bar.offset_right = -260
+	_boss_bar.min_value = 0.0
+	_boss_bar.max_value = 100.0
+	_boss_bar.show_percentage = false
+	_boss_bar.add_theme_stylebox_override("background", DesignTokens.stylebox(DesignTokens.BG_DEEP, DesignTokens.OUTLINE, 1, 4))
+	_boss_bar.add_theme_stylebox_override("fill", DesignTokens.stylebox(DesignTokens.DANGER, DesignTokens.DANGER, 0, 4))
+	_boss_bar.visible = false
+	layer.add_child(_boss_bar)
+
 	# Message label.
 	_message_label = _make_label()
 	_message_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -382,6 +422,7 @@ func _build_hud() -> void:
 
 	# Perf overlay (M1 pass criteria: draw calls < 200, FPS 30+ on low-end Android).
 	_perf_label = _make_label()
+	_perf_label.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
 	_perf_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	_perf_label.position = Vector2(-260, 54)
 	_perf_label.size = Vector2(250, 30)
@@ -395,6 +436,7 @@ func _build_hud() -> void:
 	var bottom: PanelContainer = PanelContainer.new()
 	bottom.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	bottom.offset_top = -64
+	bottom.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 0))
 	layer.add_child(bottom)
 	var bottom_box: HBoxContainer = HBoxContainer.new()
 	bottom_box.add_theme_constant_override("separation", 10)
@@ -402,7 +444,7 @@ func _build_hud() -> void:
 	_summon_button = _make_button("소환 (30 마력석)")
 	_summon_button.pressed.connect(_on_summon_pressed)
 	bottom_box.add_child(_summon_button)
-	_start_button = _make_button("웨이브 시작")
+	_start_button = _make_button("웨이브 시작", true) # primary: brass
 	_start_button.pressed.connect(_on_start_wave_pressed)
 	bottom_box.add_child(_start_button)
 	_prep_label = _make_label()
@@ -419,14 +461,18 @@ func _build_hud() -> void:
 	_select_panel.offset_top = -140
 	_select_panel.offset_bottom = 140
 	_select_panel.visible = false
+	_select_panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE_RAISED, DesignTokens.OUTLINE_STRONG, 1, 12))
 	layer.add_child(_select_panel)
 	var sel_box: VBoxContainer = VBoxContainer.new()
 	sel_box.add_theme_constant_override("separation", 8)
 	_select_panel.add_child(sel_box)
 	_select_name = _make_label()
+	_select_name.add_theme_font_override("font", FONT_KR_BOLD)
 	_select_name.add_theme_font_size_override("font_size", 18)
+	_select_name.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
 	sel_box.add_child(_select_name)
 	_select_stats = _make_label()
+	_select_stats.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
 	sel_box.add_child(_select_stats)
 	_fusion_box = VBoxContainer.new()
 	_fusion_box.add_theme_constant_override("separation", 6)
@@ -444,18 +490,22 @@ func _build_hud() -> void:
 	_overlay.visible = false
 	layer.add_child(_overlay)
 	var over_panel: PanelContainer = PanelContainer.new()
+	over_panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE_RAISED, DesignTokens.OUTLINE_STRONG, 1, 16))
 	_overlay.add_child(over_panel)
 	var over_box: VBoxContainer = VBoxContainer.new()
 	over_box.add_theme_constant_override("separation", 12)
 	over_panel.add_child(over_box)
 	_overlay_title = _make_label()
+	_overlay_title.add_theme_font_override("font", FONT_KR_BOLD)
 	_overlay_title.add_theme_font_size_override("font_size", 28)
 	_overlay_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_overlay_title.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
 	over_box.add_child(_overlay_title)
 	_overlay_text = _make_label()
 	_overlay_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_overlay_text.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
 	over_box.add_child(_overlay_text)
-	var restart_btn: Button = _make_button("다시 시작")
+	var restart_btn: Button = _make_button("다시 시작", true)
 	restart_btn.pressed.connect(func() -> void: get_tree().reload_current_scene())
 	over_box.add_child(restart_btn)
 
@@ -467,6 +517,20 @@ func _update_hud() -> void:
 	_ether_label.text = "에테르 %d" % ether
 	_wave_label.text = "웨이브 %d / 10" % maxi(wave_index, 1) if wave_index > 0 else "웨이브 - / 10"
 	_lives_label.text = "생명 %d" % lives
+	# Lives turn danger when low (guide ch. 5 meaning colors).
+	_lives_label.add_theme_color_override("font_color", DesignTokens.DANGER if lives <= 5 else DesignTokens.TEXT_PRIMARY)
+	# Boss HP bar (ch. 10.2/12): shown while a boss is alive.
+	if _boss_bar != null:
+		var boss: Enemy = null
+		for e in enemies:
+			if is_instance_valid(e) and e.alive and bool(e.def.get("isBoss", false)):
+				boss = e
+				break
+		if boss != null:
+			_boss_bar.visible = true
+			_boss_bar.value = 100.0 * clampf(boss.hp / boss.max_hp, 0.0, 1.0)
+		else:
+			_boss_bar.visible = false
 	if phase == "prep":
 		_prep_label.text = "준비 %.0f초" % prep_time_left
 	elif phase == "fighting":
@@ -486,6 +550,10 @@ func _refresh_bench() -> void:
 	for i in range(bench.size()):
 		var tdef: Dictionary = bench[i]
 		var b: Button = _make_button("%s (T%d)" % [str(tdef.get("name", "?")), int(tdef.get("tier", 1))])
+		# Bench button border reads the tower's tier color (ch. 11).
+		DesignTokens.style_button(b, DesignTokens.SURFACE,
+			DesignTokens.tier_color(int(tdef.get("tier", 1)), str(tdef.get("id", ""))),
+			DesignTokens.TEXT_PRIMARY, DesignTokens.SURFACE_RAISED, DesignTokens.BG_FIELD)
 		var idx: int = i
 		b.pressed.connect(func() -> void: _on_bench_pressed(idx))
 		_bench_box.add_child(b)
@@ -634,7 +702,7 @@ func _on_enemy_died(enemy: Enemy) -> void:
 	mana += reward
 	ether += ether_reward
 	sound.play_death(bool(enemy.def.get("isBoss", false)), bool(enemy.def.get("flying", false)), str(enemy.def.get("archetype", "basic")))
-	_spawn_hit_effect(enemy.global_position + Vector3(0, 0.6, 0), Color(1.0, 0.6, 0.2), 1.0 if not bool(enemy.def.get("isBoss", false)) else 2.2)
+	_spawn_hit_effect(enemy.global_position + Vector3(0, 0.6, 0), DesignTokens.BRASS_LIGHT, 1.0 if not bool(enemy.def.get("isBoss", false)) else 2.2)
 	# Split trait: spawn 2 basic slimes at the same path position.
 	if "split" in enemy.def.get("traits", []) and not bool(enemy.def.get("isBoss", false)):
 		for i in range(2):
@@ -745,7 +813,7 @@ func _fire_tower(tower: Tower, target: Enemy, damage_mult: float) -> void:
 			hits.append(others[i])
 		for h in hits:
 			_apply_hit(h, tower, damage_mult, h != target)
-		_spawn_hit_effect(target.global_position + Vector3(0, 0.8, 0), Color(1.0, 0.85, 0.3), 0.9)
+		_spawn_hit_effect(target.global_position + Vector3(0, 0.8, 0), DesignTokens.ATTR_SPARK, 0.9)
 		return
 	var proj: Projectile = Projectile.new()
 	proj.setup(tower.muzzle_world_position(), target, float(tower.def.get("damage", 0)) * damage_mult, str(tower.def.get("damageType", "physical")), tower.def, self)
@@ -766,14 +834,7 @@ func _on_projectile_hit(proj: Projectile, target: Enemy) -> void:
 	var dmg: float = proj.damage
 	# Recompute with the projectile's stored damage (already includes mult).
 	target.take_damage(dmg, proj.damage_type, tower_def)
-	var color: Color = Color(1, 0.9, 0.4)
-	match proj.damage_type:
-		"fire":
-			color = Color(1.0, 0.45, 0.15)
-		"frost":
-			color = Color(0.45, 0.75, 1.0)
-		"spark":
-			color = Color(1.0, 0.85, 0.25)
+	var color: Color = DesignTokens.element_color(proj.damage_type)
 	_spawn_hit_effect(target.global_position + Vector3(0, 0.7, 0), color, 0.55)
 
 
@@ -839,7 +900,7 @@ func _show_ghost() -> void:
 	mesh.height = 1.0
 	cyl.mesh = mesh
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	mat.albedo_color = Color(0.4, 0.9, 0.4, 0.45)
+	mat.albedo_color = Color(DesignTokens.ETHER, 0.45) # ether ghost
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	cyl.material_override = mat
 	ghost.add_child(cyl)
@@ -925,6 +986,10 @@ func _refresh_selection() -> void:
 			label_text += " — 재료 부족"
 		var b: Button = _make_button(label_text)
 		b.disabled = not available
+		if available:
+			# Fusion-ready recipes read ether (guide ch. 10.3).
+			DesignTokens.style_button(b, DesignTokens.SURFACE_RAISED, DesignTokens.ETHER,
+				DesignTokens.TEXT_PRIMARY, DesignTokens.SURFACE_RAISED, DesignTokens.BG_FIELD)
 		var rec: Dictionary = recipe
 		b.pressed.connect(func() -> void: _fuse_selected(rec))
 		_fusion_box.add_child(b)
@@ -999,7 +1064,7 @@ func _fuse_selected(recipe: Dictionary) -> void:
 	field[cell] = upgraded
 	discovered_recipes[str(recipe.get("resultId", ""))] = true
 	sound.play("fusion")
-	_spawn_hit_effect(pos + Vector3(0, 1.0, 0), Color(1.0, 0.85, 0.3), 1.4)
+	_spawn_hit_effect(pos + Vector3(0, 1.0, 0), DesignTokens.ETHER_LIGHT, 1.4) # fusion reads ether (ch. 10.3)
 	_show_message("융합 성공! %s" % str(result_def.get("name", "?")))
 	_select_tower(upgraded)
 	_refresh_bench()

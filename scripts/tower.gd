@@ -21,15 +21,7 @@ var _bob_phase: float = 0.0
 
 
 static func make_material(color: Color, metallic: float = 0.35, roughness: float = 0.55, emission: float = 0.0) -> StandardMaterial3D:
-	var m: StandardMaterial3D = StandardMaterial3D.new()
-	m.albedo_color = color
-	m.metallic = metallic
-	m.roughness = roughness
-	if emission > 0.0:
-		m.emission_enabled = true
-		m.emission = color
-		m.emission_energy_multiplier = emission
-	return m
+	return DesignTokens.mat(color, metallic, roughness, emission)
 
 
 func setup(tower_def: Dictionary, cell: Vector2i) -> void:
@@ -40,45 +32,57 @@ func setup(tower_def: Dictionary, cell: Vector2i) -> void:
 
 func _build_model() -> void:
 	var tier: int = int(def.get("tier", 1))
+	var tower_id: String = str(def.get("id", ""))
 	var damage_type: String = str(def.get("damageType", "physical"))
+	var faction: String = str(def.get("faction", "clockwork"))
 	var element: Color = DataLoader.color_from_hex(str(def.get("color", "#8E99A4")))
+	var tier_col: Color = DesignTokens.tier_color(tier, tower_id)
 	var scale_f: float = 1.0 + 0.14 * float(tier - 1)
 
-	var brass: StandardMaterial3D = make_material(Color(0.78, 0.6, 0.25), 0.7, 0.4)
-	var dark_metal: StandardMaterial3D = make_material(Color(0.25, 0.27, 0.32), 0.6, 0.5)
-	var stone: StandardMaterial3D = make_material(Color(0.45, 0.44, 0.4), 0.1, 0.9)
-
-	# Stone base pad.
+	# Stone base pad (dark warm stone; the tier rings sit on it).
 	var base: MeshInstance3D = MeshInstance3D.new()
 	var base_mesh: CylinderMesh = CylinderMesh.new()
 	base_mesh.top_radius = 0.72
 	base_mesh.bottom_radius = 0.8
 	base_mesh.height = 0.18
 	base.mesh = base_mesh
-	base.material_override = stone
+	base.material_override = make_material(DesignTokens.STONE_DARK, 0.1, 0.9)
 	base.position = Vector3(0, 0.09, 0)
 	add_child(base)
 
-	# Tier rings on the base (tier shown by ring count, no text badges).
-	for i in range(tier):
+	# Tier rings on the base (guide ch. 11: ring count = tier - 1,
+	# ring color = tier color). 1-tier has no rings — it reads as
+	# rusted iron instead. Ring radius scales with the tier so the
+	# rings stay outside the (also tier-scaled) body.
+	for i in range(maxi(tier - 1, 0)):
 		var ring: MeshInstance3D = MeshInstance3D.new()
 		var ring_mesh: CylinderMesh = CylinderMesh.new()
-		ring_mesh.top_radius = 0.74
-		ring_mesh.bottom_radius = 0.74
+		ring_mesh.top_radius = 0.74 * scale_f
+		ring_mesh.bottom_radius = 0.74 * scale_f
 		ring_mesh.height = 0.05
 		ring.mesh = ring_mesh
-		ring.material_override = make_material(Color(0.85, 0.68, 0.3) if i == 0 else element, 0.6, 0.4)
-		ring.position = Vector3(0, 0.2 + 0.06 * i, 0)
+		ring.material_override = make_material(tier_col, 0.6, 0.4, 0.4 if tier >= 5 else 0.0)
+		ring.position = Vector3(0, 0.2 + 0.07 * i, 0)
 		add_child(ring)
 
-	# Body column.
+	# Body column. Clockwork towers wear their tier's material
+	# (rust -> copper -> brass -> gold -> ether -> myth, ch. 2/11);
+	# spirit towers keep a dark vessel so the glowing element core
+	# reads first (ch. 3: spirit = light, vessel = brass).
+	var body_mat: StandardMaterial3D
+	if damage_type == "physical" and faction == "clockwork":
+		body_mat = DesignTokens.tier_body_material(tier, tower_id)
+	else:
+		# Spirit / elemental / support: dark vessel, the element glow
+		# on the head carries the identity (ch. 3).
+		body_mat = make_material(Color(0.16, 0.18, 0.22), 0.4, 0.6)
 	var body: MeshInstance3D = MeshInstance3D.new()
 	var body_mesh: CylinderMesh = CylinderMesh.new()
 	body_mesh.top_radius = 0.42 * scale_f
 	body_mesh.bottom_radius = 0.55 * scale_f
 	body_mesh.height = 0.85 * scale_f
 	body.mesh = body_mesh
-	body.material_override = brass if damage_type == "physical" else dark_metal
+	body.material_override = body_mat
 	body.position = Vector3(0, 0.6 * scale_f, 0)
 	add_child(body)
 
@@ -110,7 +114,7 @@ func _build_model() -> void:
 		var barrel_mesh: BoxMesh = BoxMesh.new()
 		barrel_mesh.size = Vector3(0.22 * scale_f, 0.22 * scale_f, 0.85 * scale_f)
 		barrel.mesh = barrel_mesh
-		barrel.material_override = dark_metal
+		barrel.material_override = body_mat
 		barrel.position = Vector3(0, 0, 0.35 * scale_f)
 		head.add_child(barrel)
 		var tip: MeshInstance3D = MeshInstance3D.new()
@@ -131,7 +135,7 @@ func _build_model() -> void:
 	flash_mesh.radius = 0.22
 	flash_mesh.height = 0.44
 	_flash_mesh.mesh = flash_mesh
-	_flash_mesh.material_override = make_material(Color(1.0, 0.85, 0.4), 0.0, 0.4, 3.0)
+	_flash_mesh.material_override = make_material(element, 0.0, 0.4, 3.0) # element color flash
 	_flash_mesh.visible = false
 	muzzle.add_child(_flash_mesh)
 
@@ -141,7 +145,7 @@ func _build_model() -> void:
 	ring_mesh2.inner_radius = 0.8
 	ring_mesh2.outer_radius = 0.95
 	_select_ring.mesh = ring_mesh2
-	_select_ring.material_override = make_material(Color(1.0, 0.85, 0.3), 0.0, 0.5, 1.2)
+	_select_ring.material_override = make_material(DesignTokens.ETHER, 0.0, 0.5, 1.2) # selection reads ether (ch. 11)
 	_select_ring.rotation_degrees = Vector3(90, 0, 0)
 	_select_ring.scale = Vector3(1.0, 1.0, 0.5)
 	_select_ring.position = Vector3(0, 0.06, 0)
@@ -154,7 +158,7 @@ func _build_model() -> void:
 	label.text = str(def.get("name", ""))
 	label.font_size = 64
 	label.pixel_size = 0.012
-	label.modulate = Color(1, 1, 1, 0.85)
+	label.modulate = Color(0.949, 0.937, 0.902, 0.9) # textPrimary
 	label.outline_size = 12
 	label.outline_modulate = Color(0, 0, 0, 0.9)
 	label.position = Vector3(0, 1.9 * scale_f, 0)

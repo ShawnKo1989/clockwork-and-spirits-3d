@@ -1,0 +1,181 @@
+class_name DesignTokens
+extends RefCounted
+## Design-guide tokens (design-guide.docx v1.0).
+## Single source of truth for colors: no HEX literals in game code
+## (guide ch. 5: "색은 토큰 이름으로만 쓴다").
+## Chapters cited: 3 art direction, 5 color system, 11 tower
+## identification, 12 enemy feedback, 14 stage themes.
+
+# ---- background / surfaces (ch. 5) ----
+const BG_DEEP := Color(0.055, 0.078, 0.125) # #0E1420
+const BG_BASE := Color(0.086, 0.125, 0.184) # #16202F
+const BG_FIELD := Color(0.106, 0.165, 0.239) # #1B2A3D
+const SURFACE := Color(0.133, 0.200, 0.290) # #22334A
+const SURFACE_RAISED := Color(0.169, 0.251, 0.349) # #2B4059
+const OUTLINE := Color(0.227, 0.310, 0.420) # #3A4F6B
+const OUTLINE_STRONG := Color(0.329, 0.439, 0.561) # #54708F
+
+# ---- brand metal and light (ch. 5) ----
+const BRASS := Color(0.788, 0.592, 0.247) # #C9973F
+const BRASS_LIGHT := Color(0.910, 0.737, 0.416) # #E8BC6A
+const BRASS_DARK := Color(0.541, 0.392, 0.125) # #8A6420
+const COPPER := Color(0.722, 0.451, 0.200) # #B87333
+const ETHER := Color(0.176, 0.831, 0.784) # #2DD4C8
+const ETHER_LIGHT := Color(0.490, 0.910, 0.875) # #7DE8DF
+
+# ---- currencies (ch. 5) ----
+const MANA := Color(0.655, 0.545, 0.980) # #A78BFA
+const SOUL := Color(0.608, 0.906, 1.000) # #9BE7FF
+
+# ---- text (ch. 5/6) ----
+const TEXT_PRIMARY := Color(0.949, 0.937, 0.902) # #F2EFE6
+const TEXT_SECONDARY := Color(0.722, 0.761, 0.812) # #B8C2CF
+const TEXT_TERTIARY := Color(0.494, 0.549, 0.627) # #7E8CA0
+const TEXT_ON_BRASS := Color(0.102, 0.078, 0.020) # #1A1405
+const TEXT_DISABLED := Color(0.353, 0.420, 0.502) # #5A6B80
+
+# ---- elements (ch. 5; battlefield + icons only) ----
+const ATTR_FIRE := Color(1.000, 0.478, 0.161) # #FF7A29
+const ATTR_FROST := Color(0.431, 0.776, 1.000) # #6EC6FF
+const ATTR_SPARK := Color(1.000, 0.847, 0.239) # #FFD83D
+const ATTR_PHYSICAL := Color(0.788, 0.804, 0.839) # #C9CDD6
+const ATTR_SUPPORT := Color(0.373, 0.839, 0.545) # #5FD68B
+const ATTR_HIDDEN := Color(1.000, 0.365, 0.478) # #FF5D7A
+
+# ---- tiers: base-ring border color (ch. 5/11) ----
+const TIER_1 := Color(0.557, 0.600, 0.643) # #8E99A4 rusted iron
+const TIER_2 := Color(0.769, 0.478, 0.239) # #C47A3D copper
+const TIER_3 := Color(0.851, 0.643, 0.255) # #D9A441 brass
+const TIER_4 := Color(0.941, 0.780, 0.369) # #F0C75E gold
+const TIER_5 := Color(0.310, 0.847, 0.784) # #4FD8C8 ether teal
+const TIER_6 := Color(0.780, 0.573, 1.000) # #C792FF mythic violet
+const TIER_HIDDEN := Color(1.000, 0.365, 0.478) # #FF5D7A forbidden crimson
+
+# ---- meaning colors (ch. 5) ----
+const SUCCESS := Color(0.243, 0.812, 0.431) # #3ECF6E
+const WARNING := Color(1.000, 0.690, 0.125) # #FFB020
+const DANGER := Color(1.000, 0.322, 0.322) # #FF5252
+const INFO := Color(0.302, 0.639, 1.000) # #4DA3FF
+const DISABLED_BG := Color(0.165, 0.212, 0.282) # #2A3648
+
+# ---- Stage 1 terrain (ch. 14: 푸른 초원, bgField + light green tint,
+# dirt path, wood slot borders) ----
+const GRASS := Color(0.230, 0.440, 0.220)
+const DIRT := Color(0.520, 0.380, 0.220)
+const PAD_WOOD := Color(0.550, 0.440, 0.280)
+const TRUNK := Color(0.420, 0.290, 0.160)
+const CANOPY := Color(0.160, 0.380, 0.180)
+const ROCK := Color(0.420, 0.430, 0.480)
+const STONE_DARK := Color(0.290, 0.270, 0.220)
+
+# ---- enemies (ch. 12: dark, spiky, no metallic gloss — opposite of
+# the allies' brass + glow, so friend and foe read apart at a glance) ----
+const ENEMY_BASIC := Color(0.230, 0.340, 0.200)
+const ENEMY_FAST := Color(0.480, 0.300, 0.130)
+const ENEMY_TANK := Color(0.300, 0.280, 0.260)
+const ENEMY_SPECIAL := Color(0.300, 0.220, 0.420)
+const ENEMY_BOSS := Color(0.220, 0.330, 0.200)
+
+
+static func mat(color: Color, metallic: float = 0.35, roughness: float = 0.55, emission: float = 0.0) -> StandardMaterial3D:
+	var m: StandardMaterial3D = StandardMaterial3D.new()
+	m.albedo_color = color
+	m.metallic = metallic
+	m.roughness = roughness
+	if emission > 0.0:
+		m.emission_enabled = true
+		m.emission = color
+		m.emission_energy_multiplier = emission
+	return m
+
+
+## Tier border color (ch. 11). Hidden towers (H-*) read crimson.
+static func tier_color(tier: int, tower_id: String = "") -> Color:
+	if tower_id.begins_with("H-"):
+		return TIER_HIDDEN
+	match tier:
+		1:
+			return TIER_1
+		2:
+			return TIER_2
+		3:
+			return TIER_3
+		4:
+			return TIER_4
+		5:
+			return TIER_5
+		_:
+			return TIER_6
+
+
+## Element color from damage type (ch. 5 attribute tokens).
+static func element_color(damage_type: String) -> Color:
+	match damage_type:
+		"fire":
+			return ATTR_FIRE
+		"frost":
+			return ATTR_FROST
+		"spark":
+			return ATTR_SPARK
+		"physical":
+			return ATTR_PHYSICAL
+		"none":
+			return MANA
+		_:
+			return ATTR_PHYSICAL
+
+
+## Body material for a clockwork tower: the tier's material story
+## (ch. 2/11 — rusted iron -> copper -> brass -> gold -> ether -> myth).
+static func tier_body_material(tier: int, tower_id: String = "") -> StandardMaterial3D:
+	if tower_id.begins_with("H-"):
+		return mat(TIER_HIDDEN, 0.3, 0.45, 0.6)
+	match tier:
+		1:
+			return mat(Color(0.420, 0.400, 0.380), 0.25, 0.85)
+		2:
+			return mat(COPPER, 0.75, 0.45)
+		3:
+			return mat(BRASS, 0.8, 0.35)
+		4:
+			return mat(TIER_4, 0.85, 0.3)
+		5:
+			return mat(TIER_5, 0.3, 0.4, 0.5)
+		_:
+			return mat(TIER_6, 0.3, 0.4, 0.7)
+
+
+## Flat UI panel stylebox (ch. 7/9: radiusMd 12, outline border).
+static func stylebox(bg: Color, border: Color, border_width: int = 1, radius: int = 8) -> StyleBoxFlat:
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(border_width)
+	sb.set_corner_radius_all(radius)
+	sb.content_margin_left = 12.0
+	sb.content_margin_right = 12.0
+	sb.content_margin_top = 6.0
+	sb.content_margin_bottom = 6.0
+	return sb
+
+
+## Full button styling (ch. 9): normal / hover / pressed / disabled.
+## Primary buttons use the brass treatment, secondary the surface one.
+static func style_button(b: Button, bg: Color, border: Color, font_color: Color, hover_bg: Color, pressed_bg: Color) -> void:
+	b.add_theme_stylebox_override("normal", stylebox(bg, border, 1, 8))
+	b.add_theme_stylebox_override("hover", stylebox(hover_bg, border, 1, 8))
+	b.add_theme_stylebox_override("pressed", stylebox(pressed_bg, border, 1, 8))
+	b.add_theme_stylebox_override("disabled", stylebox(DISABLED_BG, OUTLINE, 1, 8))
+	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	b.add_theme_color_override("font_color", font_color)
+	b.add_theme_color_override("font_hover_color", font_color)
+	b.add_theme_color_override("font_pressed_color", font_color)
+	b.add_theme_color_override("font_disabled_color", TEXT_DISABLED)
+
+
+static func style_button_primary(b: Button) -> void:
+	style_button(b, BRASS, BRASS_DARK, TEXT_ON_BRASS, BRASS_LIGHT, BRASS_DARK)
+
+
+static func style_button_secondary(b: Button) -> void:
+	style_button(b, SURFACE, OUTLINE, TEXT_PRIMARY, SURFACE_RAISED, BG_FIELD)

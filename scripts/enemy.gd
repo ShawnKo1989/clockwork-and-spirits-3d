@@ -69,18 +69,20 @@ func setup(enemy_def: Dictionary, waypoints: Array, hp_scale: float) -> void:
 func _build_model() -> void:
 	var archetype: String = str(def.get("archetype", "basic"))
 	var scale_f: float = 1.6 if bool(def.get("isBoss", false)) else 1.0
-	var color: Color = Color(0.45, 0.8, 0.35)
+	# Guide ch. 12: enemies are dark, spiky, no metallic gloss — the
+	# opposite impression of the allies' brass + glow.
+	var color: Color = DesignTokens.ENEMY_BASIC
 	match archetype:
 		"fast":
-			color = Color(0.95, 0.6, 0.25)
+			color = DesignTokens.ENEMY_FAST
 		"tank":
-			color = Color(0.55, 0.5, 0.45)
+			color = DesignTokens.ENEMY_TANK
 		"special":
-			color = Color(0.65, 0.45, 0.85)
+			color = DesignTokens.ENEMY_SPECIAL
 		"boss":
-			color = Color(0.35, 0.75, 0.3)
+			color = DesignTokens.ENEMY_BOSS
 
-	_body_mat = Tower.make_material(color, 0.05, 0.7)
+	_body_mat = Tower.make_material(color, 0.0, 0.85)
 	_body = MeshInstance3D.new()
 
 	if archetype == "tank":
@@ -93,7 +95,7 @@ func _build_model() -> void:
 		var snout_mesh: BoxMesh = BoxMesh.new()
 		snout_mesh.size = Vector3(0.4, 0.3, 0.3) * scale_f
 		snout.mesh = snout_mesh
-		snout.material_override = Tower.make_material(Color(0.4, 0.35, 0.3), 0.05, 0.8)
+		snout.material_override = Tower.make_material(Color(0.25, 0.22, 0.19), 0.0, 0.85)
 		snout.position = Vector3(0, 0.45 * scale_f, 0.8 * scale_f)
 		add_child(snout)
 	elif archetype == "special":
@@ -110,7 +112,7 @@ func _build_model() -> void:
 		stem_mesh.bottom_radius = 0.3 * scale_f
 		stem_mesh.height = 0.6 * scale_f
 		_body.mesh = stem_mesh
-		_body.material_override = Tower.make_material(Color(0.9, 0.85, 0.7), 0.05, 0.8)
+		_body.material_override = Tower.make_material(Color(0.45, 0.42, 0.36), 0.0, 0.85)
 		_body.position = Vector3(0, 0.3 * scale_f, 0)
 	else:
 		var sphere: SphereMesh = SphereMesh.new()
@@ -135,7 +137,7 @@ func _build_model() -> void:
 			crown_mesh.bottom_radius = 0.55
 			crown_mesh.height = 0.35
 			crown.mesh = crown_mesh
-			crown.material_override = Tower.make_material(Color(0.95, 0.8, 0.25), 0.8, 0.3, 0.6)
+			crown.material_override = Tower.make_material(DesignTokens.TIER_4, 0.8, 0.3, 0.6)
 			crown.position = Vector3(0, 1.35, 0)
 			add_child(crown)
 
@@ -150,7 +152,7 @@ func _build_model() -> void:
 		label.text = str(def.get("name", ""))
 		label.font_size = 72
 		label.pixel_size = 0.014
-		label.modulate = Color(1, 0.85, 0.4, 0.95)
+		label.modulate = Color(DesignTokens.BRASS_LIGHT, 0.95)
 		label.outline_size = 14
 		label.outline_modulate = Color(0, 0, 0, 0.9)
 		label.position = Vector3(0, 2.4, 0)
@@ -168,11 +170,23 @@ func _build_hp_bar() -> void:
 	add_child(_hp_bg)
 	_hp_fg = Sprite3D.new()
 	_hp_fg.texture = white_texture()
-	_hp_fg.modulate = Color(0.3, 0.9, 0.3, 0.95)
+	_hp_fg.modulate = Color(1.0, 0.322, 0.322, 0.95) # danger fill (ch. 12)
 	_hp_fg.pixel_size = 0.01
 	_hp_fg.position = Vector3(0, 1.7, 0.01)
 	_hp_fg.scale = Vector3(1.2, 0.12, 1)
 	add_child(_hp_fg)
+	if bool(def.get("isBoss", false)):
+		# Boss danger ring at the base — bosses read first (ch. 3).
+		var boss_ring: MeshInstance3D = MeshInstance3D.new()
+		var boss_ring_mesh: TorusMesh = TorusMesh.new()
+		boss_ring_mesh.inner_radius = 0.85
+		boss_ring_mesh.outer_radius = 1.0
+		boss_ring.mesh = boss_ring_mesh
+		boss_ring.material_override = Tower.make_material(DesignTokens.DANGER, 0.0, 0.5, 0.8)
+		boss_ring.rotation_degrees = Vector3(90, 0, 0)
+		boss_ring.scale = Vector3(1.0, 1.0, 0.5)
+		boss_ring.position = Vector3(0, 0.06, 0)
+		add_child(boss_ring)
 
 
 func speed_now() -> float:
@@ -232,7 +246,7 @@ func _process(delta: float) -> void:
 		var frac: float = clampf(hp / max_hp, 0.0, 1.0)
 		_hp_fg.scale = Vector3(1.2 * frac, 0.12, 1)
 		_hp_fg.position.x = -0.6 * (1.0 - frac)
-		_hp_fg.modulate = Color(0.3, 0.9, 0.3, 0.95) if frac > 0.4 else Color(0.95, 0.3, 0.25, 0.95)
+		_hp_fg.modulate = Color(1.0, 0.322, 0.322, 0.95) # danger fill (ch. 12)
 
 
 func _pos_at(dist: float) -> Vector3:

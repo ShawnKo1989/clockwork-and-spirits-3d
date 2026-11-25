@@ -14,6 +14,12 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   bench → place, waves 1–10 + boss, anchored fusion, HUD, SFX.
   All tower/enemy models are low-poly primitives built in code.
   Final glTF art comes in M4.
+- **Design pass (on M1):** design-guide tokens applied — `scripts/theme.gd`
+  holds the guide's color tokens (ch. 5); towers follow the triple-coding
+  rules (tier = base-ring count + border color, element = core light,
+  role = silhouette, ch. 11); enemies are dark with danger HP bars and a
+  boss ring (ch. 12); HUD is dark surface + brass primary / ether
+  selection (ch. 9/10); warm sun + Stage 1 meadow palette (ch. 3/14).
 
 ## How to run
 
