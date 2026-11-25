@@ -145,6 +145,57 @@ func is_slot_cell(cell: Vector2i) -> bool:
 	return is_inside(cell) and not is_path_cell(cell) and not obstacle_cells.has(cell) and cell != core_cell
 
 
+## Grass color variation across the field: one quad per cell,
+## vertex-colored with seeded variation (a few warm dry patches, a
+## few darker lush patches). One mesh, one draw call. It sits at
+## y 0.015 — above the slab top (0.0), below pads (0.03) and the
+## path ribbon (0.12), so nothing z-fights; the ribbon and the pads
+## cover it on their own cells.
+func _build_ground_patches() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261127
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var base: Color = DesignTokens.GRASS
+	for y in range(rows):
+		for x in range(cols):
+			var w: Vector3 = cell_to_world(Vector2i(x, y))
+			var roll: float = rng.randf()
+			var col: Color = base
+			if roll < 0.12:
+				# Warm dry patch.
+				col = base.lerp(Color(0.62, 0.66, 0.28), 0.45)
+			elif roll < 0.24:
+				# Darker lush patch.
+				col = base * 0.82
+			else:
+				var v: float = rng.randf_range(0.94, 1.06)
+				col = Color(clampf(base.r * v, 0.0, 1.0), clampf(base.g * v, 0.0, 1.0), clampf(base.b * v, 0.0, 1.0))
+			var x0: float = w.x - TILE * 0.5
+			var x1: float = w.x + TILE * 0.5
+			var z0: float = w.z - TILE * 0.5
+			var z1: float = w.z + TILE * 0.5
+			var a := Vector3(x0, 0.015, z0)
+			var b := Vector3(x1, 0.015, z0)
+			var c2 := Vector3(x1, 0.015, z1)
+			var d := Vector3(x0, 0.015, z1)
+			for tri in [[a, c2, b], [a, d, c2]]:
+				for vtx in tri:
+					st.set_normal(Vector3.UP)
+					st.set_color(col)
+					st.add_vertex(vtx)
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.metallic = 0.0
+	mat.roughness = 0.95
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
+
 func _build_lights() -> void:
 	var env: WorldEnvironment = WorldEnvironment.new()
 	var environment: Environment = Environment.new()
@@ -192,6 +243,8 @@ func _build_terrain() -> void:
 	ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	ground.position = Vector3(0, -0.2, 0)
 	add_child(ground)
+
+	_build_ground_patches()
 
 	# Path: a continuous dirt ribbon (not discrete square tiles), so the
 	# road reads as one natural road. Same route/cells as before —
@@ -303,8 +356,9 @@ func _build_terrain() -> void:
 func _build_scenery() -> void:
 	# The play field is a raised meadow platform sitting in a wider
 	# landscape — no dark void outside the grid (Stage 1, guide ch. 14).
-	# Cheap by design: 5 extra draw calls total (1 skirt + 1 hills +
-	# 2 tree-line + 1 clouds, all single meshes / MultiMesh).
+	# Cheap by design: 11 extra draw calls total (1 skirt + 1 hills +
+	# 1 trunks + 1 round canopies + 1 pine canopies + 1 clouds +
+	# 5 meadow dressing), all single meshes / MultiMesh.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261125
 
@@ -322,6 +376,8 @@ func _build_scenery() -> void:
 	add_child(skirt)
 
 	# Far hills: one MultiMesh of flattened spheres ringing the field.
+	# Shapes vary — some wide and low, some tall and narrow — so the
+	# skyline is not a row of identical domes.
 	var hill_mesh: SphereMesh = SphereMesh.new()
 	hill_mesh.radius = 1.0
 	hill_mesh.height = 2.0
@@ -329,33 +385,51 @@ func _build_scenery() -> void:
 	for i in range(10):
 		var a: float = TAU * float(i) / 10.0 + rng.randf_range(-0.18, 0.18)
 		var r: float = rng.randf_range(36.0, 50.0)
-		var hr: float = rng.randf_range(7.0, 12.0)
-		var hh: float = rng.randf_range(2.5, 5.0)
+		var hr: float = rng.randf_range(6.0, 14.0)
+		var hh: float = rng.randf_range(2.0, 6.0)
 		hill_transforms.append(Transform3D(
-			Basis().scaled(Vector3(hr, hh, hr * rng.randf_range(0.7, 1.0))),
+			Basis().scaled(Vector3(hr, hh, hr * rng.randf_range(0.55, 1.1))),
 			Vector3(cos(a) * r, -0.2, sin(a) * r)))
 	_add_multimesh(hill_mesh, DesignTokens.mat(DesignTokens.HILL, 0.0, 0.95), hill_transforms)
 
-	# Tree line: one MultiMesh of trunks + one of canopies, sharing the
-	# same per-tree transform, ringing the field just outside the play
-	# area (radius 24-29, so no tree ever sits on a slot or the path).
+	# Tree line: one MultiMesh of trunks + one of round canopies +
+	# one of pine (cone) canopies, sharing the same per-tree
+	# transform, ringing the field just outside the play area
+	# (radius 24-29, so no tree ever sits on a slot or the path).
 	# Trunks are boxes (1 surface) rather than cylinders (3 surfaces).
+	# Sizes vary (0.8-1.5x) and canopy greens vary per tree.
 	var trunk_mesh: BoxMesh = BoxMesh.new()
 	trunk_mesh.size = Vector3(0.4, 0.9, 0.4)
 	var canopy_mesh: SphereMesh = SphereMesh.new()
 	canopy_mesh.radius = 0.7
 	canopy_mesh.height = 1.4
+	var pine_mesh: CylinderMesh = CylinderMesh.new()
+	pine_mesh.top_radius = 0.0
+	pine_mesh.bottom_radius = 0.85
+	pine_mesh.height = 1.9
 	var trunk_transforms: Array[Transform3D] = []
 	var canopy_transforms: Array[Transform3D] = []
+	var canopy_colors: Array = []
+	var pine_transforms: Array[Transform3D] = []
+	var pine_colors: Array = []
 	for i in range(26):
 		var a: float = TAU * float(i) / 26.0 + rng.randf_range(-0.09, 0.09)
 		var r: float = rng.randf_range(24.0, 29.0)
-		var s: float = rng.randf_range(0.8, 1.4)
+		var s: float = rng.randf_range(0.8, 1.5)
 		var pos := Vector3(cos(a) * r, 0.0, sin(a) * r)
-		trunk_transforms.append(Transform3D(Basis().scaled(Vector3.ONE * s), pos + Vector3(0, 0.45 * s, 0)))
-		canopy_transforms.append(Transform3D(Basis().scaled(Vector3.ONE * s), pos + Vector3(0, 1.3 * s, 0)))
+		var green: Color = DesignTokens.CANOPY.lerp(Color(0.35, 0.55, 0.2), rng.randf_range(0.0, 0.5))
+		if i % 3 == 2:
+			# Pine: taller trunk, cone canopy.
+			trunk_transforms.append(Transform3D(Basis().scaled(Vector3(s, s * 1.7, s)), pos + Vector3(0, 0.45 * s * 1.7, 0)))
+			pine_transforms.append(Transform3D(Basis().scaled(Vector3.ONE * s), pos + Vector3(0, 2.1 * s, 0)))
+			pine_colors.append(green * 0.85)
+		else:
+			trunk_transforms.append(Transform3D(Basis().scaled(Vector3.ONE * s), pos + Vector3(0, 0.45 * s, 0)))
+			canopy_transforms.append(Transform3D(Basis().scaled(Vector3.ONE * s), pos + Vector3(0, 1.3 * s, 0)))
+			canopy_colors.append(green)
 	_add_multimesh(trunk_mesh, DesignTokens.mat(DesignTokens.TRUNK, 0.0, 0.9), trunk_transforms)
-	_add_multimesh(canopy_mesh, DesignTokens.mat(DesignTokens.CANOPY, 0.0, 0.9), canopy_transforms)
+	_add_multimesh(canopy_mesh, _vertex_color_material(0.0, 0.9), canopy_transforms, canopy_colors)
+	_add_multimesh(pine_mesh, _vertex_color_material(0.0, 0.9), pine_transforms, pine_colors)
 
 	# Clouds: a few big soft flattened spheres, high up and kept to the
 	# far half of the scene (opposite the camera), so they never drift
@@ -373,6 +447,109 @@ func _build_scenery() -> void:
 		var sc := Vector3(rng.randf_range(5.0, 8.0), rng.randf_range(1.4, 2.0), rng.randf_range(3.0, 4.5))
 		cloud_transforms.append(Transform3D(Basis().scaled(sc), pos))
 	_add_multimesh(cloud_mesh, cloud_mat, cloud_transforms)
+
+	_build_field_dressing()
+
+
+## Random meadow spot for field dressing: on the skirt ring around
+## the raised platform — outside the slab, inside the tree line,
+## clear of the pond. Never on the field itself.
+func _random_meadow_spot(rng: RandomNumberGenerator, half_x: float, half_z: float, pond_pos: Vector3) -> Vector3:
+	for tries in range(40):
+		var p := Vector3(rng.randf_range(-23.0, 23.0), 0.0, rng.randf_range(-20.0, 20.0))
+		if absf(p.x) < half_x + 0.6 and absf(p.z) < half_z + 0.6:
+			continue # on the slab — never decorate the field itself
+		if Vector2(p.x, p.z).distance_to(Vector2(pond_pos.x, pond_pos.z)) < 3.8:
+			continue # keep the pond clear
+		return p
+	return Vector3(20.0, 0.0, 15.0)
+
+
+## Meadow dressing for Stage 1. The grid is fully used (49 path +
+## 77 pads + 4 obstacles = 130 cells), so there is NO free cell
+## inside the field — the dressing lives on the skirt ring around
+## the raised platform, where it can never cover the path, a pad,
+## a tower, or a mob, and can never be mistaken for a buildable
+## pad. Cost: 4 MultiMesh draws (tufts/flowers/bushes/rocks) + 1 pond.
+func _build_field_dressing() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261127
+	var pond_pos := Vector3(-16.5, -0.21, -7.0)
+	# Small pond at the field's edge, beside the entrance: a sunken
+	# blue disc on the skirt (its top sits below the field top, so it
+	# reads as water beside the raised terrace, never as a pad).
+	var pond := MeshInstance3D.new()
+	var pond_mesh := CylinderMesh.new()
+	pond_mesh.top_radius = 2.6
+	pond_mesh.bottom_radius = 2.6
+	pond_mesh.height = 0.1
+	pond.mesh = pond_mesh
+	pond.material_override = Tower.make_material(Color(0.23, 0.47, 0.62), 0.1, 0.15)
+	pond.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pond.position = pond_pos
+	pond.scale = Vector3(1.0, 1.0, 0.75)
+	add_child(pond)
+
+	var half_x: float = float(cols) * TILE * 0.5 + 1.0 # slab half-width
+	var half_z: float = float(rows) * TILE * 0.5 + 1.0 # slab half-depth
+	var skirt_top: float = -0.26
+
+	# Grass tufts: small cones, varied greens.
+	var tuft_mesh := CylinderMesh.new()
+	tuft_mesh.top_radius = 0.0
+	tuft_mesh.bottom_radius = 0.16
+	tuft_mesh.height = 0.55
+	var tuft_t: Array[Transform3D] = []
+	var tuft_c: Array = []
+	for i in range(70):
+		var p: Vector3 = _random_meadow_spot(rng, half_x, half_z, pond_pos)
+		var s: float = rng.randf_range(0.8, 1.3)
+		tuft_t.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * s), p + Vector3(0, skirt_top + 0.27 * s, 0)))
+		tuft_c.append(DesignTokens.GRASS.lerp(Color(0.65, 0.7, 0.3), rng.randf_range(0.0, 0.5)))
+	_add_multimesh(tuft_mesh, _vertex_color_material(0.0, 0.9), tuft_t, tuft_c)
+
+	# Small flowers: bright blossom dots in the grass.
+	var flower_mesh := SphereMesh.new()
+	flower_mesh.radius = 0.1
+	flower_mesh.height = 0.2
+	var flower_cols: Array = [Color(1.0, 1.0, 1.0), Color(1.0, 0.85, 0.3), Color(1.0, 0.6, 0.75), Color(0.7, 0.55, 1.0)]
+	var flower_t: Array[Transform3D] = []
+	var flower_c: Array = []
+	for i in range(26):
+		var p2: Vector3 = _random_meadow_spot(rng, half_x, half_z, pond_pos)
+		flower_t.append(Transform3D(Basis(), p2 + Vector3(0, skirt_top + 0.1, 0)))
+		flower_c.append(flower_cols[rng.randi_range(0, flower_cols.size() - 1)])
+	_add_multimesh(flower_mesh, _vertex_color_material(0.0, 0.6), flower_t, flower_c)
+
+	# Bushes: squashed dark-green spheres.
+	var bush_mesh := SphereMesh.new()
+	bush_mesh.radius = 0.6
+	bush_mesh.height = 1.2
+	var bush_t: Array[Transform3D] = []
+	var bush_c: Array = []
+	for i in range(10):
+		var p3: Vector3 = _random_meadow_spot(rng, half_x, half_z, pond_pos)
+		var s3: float = rng.randf_range(0.8, 1.3)
+		bush_t.append(Transform3D(Basis().scaled(Vector3(s3, s3 * 0.55, s3)), p3 + Vector3(0, skirt_top + 0.33 * s3, 0)))
+		bush_c.append(Color(0.2, 0.42, 0.18).lerp(Color(0.3, 0.5, 0.22), rng.randf()))
+	_add_multimesh(bush_mesh, _vertex_color_material(0.0, 0.95), bush_t, bush_c)
+
+	# Rocks: gray boxes, random yaw — plus two at the pond's rim.
+	var rock_mesh := BoxMesh.new()
+	rock_mesh.size = Vector3(0.55, 0.35, 0.45)
+	var rock_t: Array[Transform3D] = []
+	var rock_c: Array = []
+	for i in range(8):
+		var p4: Vector3 = _random_meadow_spot(rng, half_x, half_z, pond_pos)
+		var s4: float = rng.randf_range(0.8, 1.4)
+		rock_t.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * s4), p4 + Vector3(0, skirt_top + 0.17 * s4, 0)))
+		var g: float = rng.randf_range(0.45, 0.65)
+		rock_c.append(Color(g, g, g))
+	rock_t.append(Transform3D(Basis(Vector3.UP, 0.6).scaled(Vector3.ONE * 1.1), Vector3(-14.4, skirt_top + 0.19, -5.1)))
+	rock_c.append(Color(0.55, 0.55, 0.55))
+	rock_t.append(Transform3D(Basis(Vector3.UP, 2.1).scaled(Vector3.ONE * 0.9), Vector3(-18.4, skirt_top + 0.15, -8.9)))
+	rock_c.append(Color(0.5, 0.5, 0.5))
+	_add_multimesh(rock_mesh, _vertex_color_material(0.0, 0.95), rock_t, rock_c)
 
 
 func _build_path_ribbon() -> void:
@@ -472,18 +649,36 @@ func _ribbon_tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, ca: Color,
 	st.add_vertex(c)
 
 
-func _add_multimesh(mesh: Mesh, material: Material, transforms: Array[Transform3D]) -> void:
+func _add_multimesh(mesh: Mesh, material: Material, transforms: Array[Transform3D], colors: Array = []) -> void:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = mesh
+	if not colors.is_empty():
+		# Per-instance colors ride in COLOR (needs a vertex-color
+		# material to multiply the albedo); one draw call either way.
+		# NOTE: use_colors must be set BEFORE instance_count —
+		# setting it after is rejected and the colors stay white.
+		mm.use_colors = true
 	mm.instance_count = transforms.size()
 	for i in transforms.size():
 		mm.set_instance_transform(i, transforms[i])
+		if not colors.is_empty() and i < colors.size():
+			mm.set_instance_color(i, colors[i])
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
 	mmi.material_override = material
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mmi)
+
+
+## Vertex-color material (white albedo) for colored MultiMeshes.
+func _vertex_color_material(metallic: float, roughness: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.albedo_color = Color.WHITE
+	m.metallic = metallic
+	m.roughness = roughness
+	return m
 
 
 func _build_obstacle(kind: String, pos: Vector3, parent: Node3D) -> void:
