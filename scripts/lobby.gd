@@ -1,9 +1,13 @@
 class_name Lobby
 extends Control
-## M3 lobby (bright/pretty 2D UI — no 3D field here): title, Soul Beads
-## + test-ad button, stage list with unlock/clear states, launch,
-## recipe book overlay. Built in code like battle.gd (same helpers,
-## same explicit Korean fonts, same DesignTokens).
+## M3 lobby — redesigned with the design-guide / mockup art:
+## key art as the backdrop, stage cards with their stage art, and a
+## tower gallery (타워 도감) with unlock-by-obtaining. Bright 2D UI —
+## the lobby stays 2D art, only the battle is 3D. Built in code like
+## battle.gd (same helpers, same explicit Korean fonts, same
+## DesignTokens). Art lives in res://assets/art/ (copied from the
+## 2D mockup; binary files, carried by the web-export zip — see
+## assets/art/README.md, they are NOT in the GitHub snapshot push).
 
 const FONT_KR: Font = preload("res://fonts/NotoSansKR-Regular.otf")
 const FONT_KR_BOLD: Font = preload("res://fonts/NotoSansKR-Bold.otf")
@@ -11,6 +15,21 @@ const FONT_KR_BOLD: Font = preload("res://fonts/NotoSansKR-Bold.otf")
 # the editor's global class cache to be rebuilt, and headless runs do
 # not reliably refresh it — the preload resolves either way.
 const AdService = preload("res://scripts/ad_service.gd")
+
+## Tower illustration files from the mockup (tower id -> art stem).
+## Only 13 towers have illustrations; the rest use the 3D model preview.
+const TOWER_ART: Dictionary = {
+	"1-A": "t-rust", "1-B": "t-wood", "1-C": "t-crystal",
+	"1-D": "t-fire", "1-E": "t-frost", "1-F": "t-spark",
+	"2-A": "t-cannon",
+	"6-A": "t-asgard", "6-B": "t-surtr", "6-C": "t-jormun", "6-D": "t-deus",
+	"H-2": "t-doll", "H-4": "t-rift",
+}
+const DAMAGE_TYPE_KR: Dictionary = {
+	"physical": "물리", "fire": "화염", "frost": "서리",
+	"spark": "번개", "none": "보조",
+}
+const ROLE_KR: Dictionary = {"dealer": "공격", "support": "지원"}
 
 var data: DataLoader = null
 # GameState autoload, fetched by node lookup (same defensive pattern as
@@ -21,16 +40,24 @@ var _gs: Node = null
 var _beads_label: Label = null
 var _timer_label: Label = null
 var _message_label: Label = null
-var _stage_vbox: VBoxContainer = null
-var _row_panels: Dictionary = {} # stage id -> PanelContainer
-var _row_name_labels: Dictionary = {} # stage id -> Label
-var _row_state_labels: Dictionary = {} # stage id -> Label
+var _stage_grid: GridContainer = null
+var _card_panels: Dictionary = {} # stage id -> PanelContainer
+var _card_art: Dictionary = {} # stage id -> TextureRect
+var _card_name_labels: Dictionary = {} # stage id -> Label
+var _card_state_labels: Dictionary = {} # stage id -> Label
+var _preview_art: TextureRect = null
+var _preview_name: Label = null
+var _preview_info: Label = null
 var _selected_stage: String = "stage-1"
 var _refresh_timer: float = 0.0
 
 var _recipe_overlay: Control = null
 var _recipe_vbox: VBoxContainer = null
 var _recipe_built: bool = false
+var _gallery_overlay: Control = null
+var _gallery_grid: GridContainer = null
+var _gallery_count_label: Label = null
+var _gallery_built: bool = false
 var _ad_dialog: Control = null
 
 
@@ -46,6 +73,7 @@ func _ready() -> void:
 		_selected_stage = "stage-1"
 	_build_ui()
 	_build_recipe_overlay()
+	_build_gallery_overlay()
 	_build_ad_dialog()
 	_refresh_beads()
 	_refresh_stage_rows()
@@ -94,24 +122,53 @@ func _show_message(text: String) -> void:
 	_message_label.text = text
 
 
+## Stage art: 2D lobby previews for stages 1-4, isometric battlefield
+## art for stages 5-10 (no dedicated 2D previews exist for 5-10).
+func _stage_art_path(n: int) -> String:
+	if n >= 1 and n <= 4:
+		return "res://assets/art/stages/preview-stage%d.webp" % n
+	return "res://assets/art/stages/bg-stage%d.webp" % n
+
+
+func _load_texture(path: String) -> Texture2D:
+	if not ResourceLoader.exists(path):
+		return null
+	return load(path) as Texture2D
+
+
 # ---------------------------------------------------------------- UI build
 
 func _build_ui() -> void:
-	var bg := ColorRect.new()
-	bg.color = DesignTokens.BG_DEEP
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(bg)
+	# Key art backdrop (dark clockwork frame + fire/ice spirits) with a
+	# dim overlay so the panels read on top.
+	var bg_tex: Texture2D = _load_texture("res://assets/art/keyart-lobby.webp")
+	if bg_tex != null:
+		var bg := TextureRect.new()
+		bg.texture = bg_tex
+		bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+		add_child(bg)
+	else:
+		var bg := ColorRect.new()
+		bg.color = DesignTokens.BG_DEEP
+		bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+		add_child(bg)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.45)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(dim)
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
 	margin.add_theme_constant_override("margin_left", 28)
 	margin.add_theme_constant_override("margin_right", 28)
-	margin.add_theme_constant_override("margin_top", 20)
-	margin.add_theme_constant_override("margin_bottom", 20)
+	margin.add_theme_constant_override("margin_top", 16)
+	margin.add_theme_constant_override("margin_bottom", 16)
 	add_child(margin)
 
 	var root := VBoxContainer.new()
-	root.add_theme_constant_override("separation", 12)
+	root.add_theme_constant_override("separation", 10)
 	margin.add_child(root)
 
 	# Title.
@@ -154,18 +211,54 @@ func _build_ui() -> void:
 	var recipe_button: Button = _make_button("조합식")
 	recipe_button.pressed.connect(_open_recipe_book)
 	beads_row.add_child(recipe_button)
+	var gallery_button: Button = _make_button("타워 도감")
+	gallery_button.pressed.connect(_open_gallery)
+	beads_row.add_child(gallery_button)
 
-	# Stage list.
+	# Main area: stage cards (left) + selected-stage preview (right).
+	var main := HBoxContainer.new()
+	main.add_theme_constant_override("separation", 16)
+	main.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root.add_child(main)
 	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	root.add_child(scroll)
-	_stage_vbox = VBoxContainer.new()
-	_stage_vbox.add_theme_constant_override("separation", 8)
-	_stage_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(_stage_vbox)
+	main.add_child(scroll)
+	_stage_grid = GridContainer.new()
+	_stage_grid.columns = 2
+	_stage_grid.add_theme_constant_override("h_separation", 10)
+	_stage_grid.add_theme_constant_override("v_separation", 10)
+	_stage_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_stage_grid)
 	for s in data.stages:
-		_build_stage_row(s)
+		_build_stage_card(s)
+
+	# Selected stage preview panel.
+	var preview_panel := PanelContainer.new()
+	preview_panel.custom_minimum_size = Vector2(400, 0)
+	preview_panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 12))
+	main.add_child(preview_panel)
+	var preview_vbox := VBoxContainer.new()
+	preview_vbox.add_theme_constant_override("separation", 10)
+	preview_panel.add_child(preview_vbox)
+	_preview_art = TextureRect.new()
+	_preview_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_preview_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_preview_art.custom_minimum_size = Vector2(376, 240)
+	_preview_art.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	preview_vbox.add_child(_preview_art)
+	_preview_name = _make_label()
+	_preview_name.add_theme_font_override("font", FONT_KR_BOLD)
+	_preview_name.add_theme_font_size_override("font_size", 24)
+	_preview_name.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
+	_preview_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	preview_vbox.add_child(_preview_name)
+	_preview_info = _make_label()
+	_preview_info.add_theme_font_size_override("font_size", 17)
+	_preview_info.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
+	_preview_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	preview_vbox.add_child(_preview_info)
 
 	# Bottom: launch + message.
 	var bottom := HBoxContainer.new()
@@ -184,34 +277,42 @@ func _build_ui() -> void:
 	bottom.add_child(_message_label)
 
 
-func _build_stage_row(s: Dictionary) -> void:
+func _build_stage_card(s: Dictionary) -> void:
 	var sid: String = str(s.get("id", ""))
 	var n: int = _gs.stage_number(sid)
 	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(280, 0)
 	panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 8))
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 16)
-	panel.add_child(row)
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 6)
+	panel.add_child(vbox)
+	var art := TextureRect.new()
+	art.texture = _load_texture(_stage_art_path(n))
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	art.custom_minimum_size = Vector2(264, 132)
+	vbox.add_child(art)
 	var name_l: Label = _make_label()
 	name_l.add_theme_font_override("font", FONT_KR_BOLD)
-	name_l.add_theme_font_size_override("font_size", 20)
+	name_l.add_theme_font_size_override("font_size", 18)
 	name_l.text = "%d. %s" % [n, str(s.get("name", sid))]
-	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(name_l)
+	vbox.add_child(name_l)
+	var info := HBoxContainer.new()
+	info.add_theme_constant_override("separation", 12)
+	vbox.add_child(info)
 	var waves_l: Label = _make_label()
 	waves_l.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
 	waves_l.text = "%d웨이브" % int(s.get("totalWaves", 10))
-	waves_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	row.add_child(waves_l)
+	info.add_child(waves_l)
 	var state_l: Label = _make_label()
-	state_l.add_theme_font_size_override("font_size", 17)
-	state_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	row.add_child(state_l)
+	state_l.add_theme_font_size_override("font_size", 16)
+	info.add_child(state_l)
 	panel.gui_input.connect(_on_row_gui_input.bind(sid))
-	_row_panels[sid] = panel
-	_row_name_labels[sid] = name_l
-	_row_state_labels[sid] = state_l
-	_stage_vbox.add_child(panel)
+	_card_panels[sid] = panel
+	_card_art[sid] = art
+	_card_name_labels[sid] = name_l
+	_card_state_labels[sid] = state_l
+	_stage_grid.add_child(panel)
 
 
 func _stage_state_text(sid: String, n: int) -> String:
@@ -228,29 +329,56 @@ func _refresh_stage_rows() -> void:
 	for s in data.stages:
 		var sid: String = str(s.get("id", ""))
 		var n: int = _gs.stage_number(sid)
-		var panel: PanelContainer = _row_panels.get(sid)
-		var state_l: Label = _row_state_labels.get(sid)
-		var name_l: Label = _row_name_labels.get(sid)
+		var panel: PanelContainer = _card_panels.get(sid)
+		var state_l: Label = _card_state_labels.get(sid)
+		var name_l: Label = _card_name_labels.get(sid)
+		var art: TextureRect = _card_art.get(sid)
 		if panel == null or state_l == null or name_l == null:
 			continue
+		var unlocked: bool = _gs.is_stage_unlocked(n)
 		state_l.text = _stage_state_text(sid, n)
-		if not _gs.is_stage_unlocked(n):
+		if not unlocked:
 			state_l.add_theme_color_override("font_color", DesignTokens.TEXT_DISABLED)
 			name_l.add_theme_color_override("font_color", DesignTokens.TEXT_DISABLED)
+			if art != null:
+				art.modulate = Color(0.35, 0.35, 0.4)
 		elif _gs.cleared_stages.has(sid):
 			state_l.add_theme_color_override("font_color", DesignTokens.SUCCESS)
 			name_l.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
+			if art != null:
+				art.modulate = Color.WHITE
 		elif not _gs.is_stage_built(sid):
 			state_l.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
 			name_l.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
+			if art != null:
+				art.modulate = Color(0.7, 0.7, 0.75)
 		else:
 			state_l.add_theme_color_override("font_color", DesignTokens.ETHER)
 			name_l.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
-		# Selection highlight: brass border on the selected row.
+			if art != null:
+				art.modulate = Color.WHITE
+		# Selection highlight: brass border on the selected card.
 		if sid == _selected_stage:
 			panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.BRASS, 2, 8))
 		else:
 			panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 8))
+	_refresh_preview()
+
+
+func _refresh_preview() -> void:
+	if _preview_art == null:
+		return
+	var s: Dictionary = data.stage(_selected_stage)
+	if s.is_empty():
+		return
+	var n: int = _gs.stage_number(_selected_stage)
+	_preview_art.texture = _load_texture(_stage_art_path(n))
+	if not _gs.is_stage_unlocked(n):
+		_preview_art.modulate = Color(0.35, 0.35, 0.4)
+	else:
+		_preview_art.modulate = Color.WHITE
+	_preview_name.text = "%d. %s" % [n, str(s.get("name", _selected_stage))]
+	_preview_info.text = "%d웨이브 · %s" % [int(s.get("totalWaves", 10)), _stage_state_text(_selected_stage, n)]
 
 
 func _refresh_beads() -> void:
@@ -455,3 +583,178 @@ func _build_recipe_rows() -> void:
 			q.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			row.add_child(q)
 		_recipe_vbox.add_child(row)
+
+
+# ---------------------------------------------------------------- tower gallery overlay
+
+func _build_gallery_overlay() -> void:
+	_gallery_overlay = Control.new()
+	_gallery_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_gallery_overlay.visible = false
+	add_child(_gallery_overlay)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.6)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_gallery_overlay.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_gallery_overlay.add_child(center)
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(1080, 640)
+	panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE_RAISED, DesignTokens.BRASS, 1, 12))
+	center.add_child(panel)
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 12)
+	panel.add_child(vbox)
+	var header := HBoxContainer.new()
+	vbox.add_child(header)
+	var title_l: Label = _make_label()
+	title_l.add_theme_font_override("font", FONT_KR_BOLD)
+	title_l.add_theme_font_size_override("font_size", 24)
+	title_l.text = "타워 도감"
+	header.add_child(title_l)
+	_gallery_count_label = _make_label()
+	_gallery_count_label.add_theme_font_size_override("font_size", 17)
+	_gallery_count_label.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
+	_gallery_count_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	header.add_child(_gallery_count_label)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(spacer)
+	var close_btn: Button = _make_button("닫기")
+	close_btn.pressed.connect(func() -> void: _gallery_overlay.visible = false)
+	header.add_child(close_btn)
+	var hint: Label = _make_label()
+	hint.add_theme_font_size_override("font_size", 15)
+	hint.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
+	hint.text = "타워를 한 번이라도 얻으면(소환·융합) 도감에 해금됩니다"
+	vbox.add_child(hint)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vbox.add_child(scroll)
+	_gallery_grid = GridContainer.new()
+	_gallery_grid.columns = 5
+	_gallery_grid.add_theme_constant_override("h_separation", 10)
+	_gallery_grid.add_theme_constant_override("v_separation", 10)
+	_gallery_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_gallery_grid)
+
+
+func _open_gallery() -> void:
+	# Same visibility-first rule as the recipe book: static previews
+	# render their one frame only once visible.
+	_gallery_overlay.visible = true
+	if not _gallery_built:
+		_build_gallery_rows()
+		_gallery_built = true
+	else:
+		_refresh_gallery_states()
+
+
+func _gallery_tower_ids() -> Array:
+	# All playable towers (proposed towers excluded, same rule as the
+	# recipe book), sorted by tier then id.
+	var ids: Array = []
+	for tid in data.towers.keys():
+		var tdef: Dictionary = data.towers[tid]
+		if str(tdef.get("status", "")) == "proposed":
+			continue
+		ids.append(str(tid))
+	ids.sort_custom(func(a: String, b: String) -> bool:
+		var ta: Dictionary = data.towers[a]
+		var tb: Dictionary = data.towers[b]
+		var ka: int = int(ta.get("tier", 0))
+		var kb: int = int(tb.get("tier", 0))
+		if ka != kb:
+			return ka < kb
+		return a < b
+	)
+	return ids
+
+
+func _build_gallery_rows() -> void:
+	var ids: Array = _gallery_tower_ids()
+	for tid in ids:
+		_gallery_grid.add_child(_build_gallery_card(str(tid)))
+	_refresh_gallery_states()
+
+
+## One gallery card. Locked cards show a black silhouette + "???" and
+## no name or stats; unlocked cards show the illustration (or the 3D
+## model when no illustration exists) plus name, tier and element.
+func _build_gallery_card(tid: String) -> PanelContainer:
+	var tdef: Dictionary = data.tower(tid)
+	var unlocked: bool = _gs.obtained_towers.has(tid)
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(196, 0)
+	panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 8))
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 4)
+	panel.add_child(vbox)
+	# Image area: slate background so a black silhouette reads clearly.
+	var img_box := PanelContainer.new()
+	img_box.custom_minimum_size = Vector2(180, 150)
+	img_box.add_theme_stylebox_override("panel", DesignTokens.stylebox(Color(0.23, 0.26, 0.33), DesignTokens.OUTLINE, 1, 6))
+	vbox.add_child(img_box)
+	var art_stem: String = str(TOWER_ART.get(tid, ""))
+	if art_stem != "":
+		var tex_path: String = "res://assets/art/towers/%s.webp" % art_stem
+		if not unlocked:
+			tex_path = "res://assets/art/towers/sil_%s.png" % art_stem
+		var tex: Texture2D = _load_texture(tex_path)
+		var tr := TextureRect.new()
+		tr.texture = tex
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tr.custom_minimum_size = Vector2(180, 150)
+		img_box.add_child(tr)
+	else:
+		var pv := BenchPreview.new()
+		img_box.add_child(pv)
+		if unlocked:
+			pv.setup_static(tdef)
+		else:
+			pv.setup_silhouette(tdef)
+		pv.custom_minimum_size = Vector2(180, 150)
+	var name_l: Label = _make_label()
+	name_l.add_theme_font_override("font", FONT_KR_BOLD)
+	name_l.add_theme_font_size_override("font_size", 16)
+	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	name_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vbox.add_child(name_l)
+	var sub_l: Label = _make_label()
+	sub_l.add_theme_font_size_override("font_size", 14)
+	sub_l.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
+	sub_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbox.add_child(sub_l)
+	if unlocked:
+		name_l.text = str(tdef.get("name", tid))
+		var dt: String = str(DAMAGE_TYPE_KR.get(str(tdef.get("damageType", "none")), "보조"))
+		var role: String = str(ROLE_KR.get(str(tdef.get("role", "dealer")), "공격"))
+		sub_l.text = "%d티어 · %s · %s" % [int(tdef.get("tier", 1)), dt, role]
+	else:
+		name_l.text = "???"
+		sub_l.text = "미해금"
+		name_l.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
+	panel.set_meta("tower_id", tid)
+	panel.set_meta("name_label", name_l)
+	panel.set_meta("sub_label", sub_l)
+	return panel
+
+
+## Refresh names/states in place (unlocks happen while the lobby is
+## open only via a fresh play session, but cheap to re-run on open).
+func _refresh_gallery_states() -> void:
+	var total: int = 0
+	var got: int = 0
+	for child in _gallery_grid.get_children():
+		var panel: PanelContainer = child as PanelContainer
+		if panel == null:
+			continue
+		total += 1
+		var tid: String = str(panel.get_meta("tower_id", ""))
+		if _gs.obtained_towers.has(tid):
+			got += 1
+	if _gallery_count_label != null:
+		_gallery_count_label.text = "해금 %d / %d" % [got, total]

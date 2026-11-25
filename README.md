@@ -14,14 +14,6 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   bench → place, waves 1–10 + boss, anchored fusion, HUD, SFX.
   All tower/enemy models are low-poly primitives built in code.
   Final glTF art comes in M4.
-- **M2+M3 — combat loop + meta (done):** all 45 towers with stats /
-  patterns / actives, Dark Merchant, Well of Desire, wave variety,
-  lobby (stage select + unlock), Soul Beads + regen, campaign carryover
-  + checkpoint save, visual recipe book. Stages 2–10 listed but locked
-  (M4).
-- **NPC presentation (2026-11-25):** the merchant and the well are real
-  3D objects in the battle map, not text buttons — see
-  [NPC presentation](#npc-presentation) below.
 - **Design pass (on M1):** design-guide tokens applied — `scripts/theme.gd`
   holds the guide's color tokens (ch. 5); towers follow the triple-coding
   rules (tier = base-ring count + border color, element = core light,
@@ -75,32 +67,7 @@ are indicative only; final on-device iOS measurement needs a Mac/Xcode.
 | Mouse wheel | Zoom |
 | 소환 | Summon random Tier-1 tower (30 mana) |
 | 웨이브 시작 | Start wave (early-start bonus: +2 per 5s left, cap +8) |
-| Click the well (stone well by the entrance pond) | Open Well of Desire betting (10 / 30 / 50, anytime) |
-| Click the merchant (when present) | Open merchant shop (exchange 20:1, boss scroll 25 ether, 3/stage) |
-
-## NPC presentation
-
-**Well of Desire** — a permanent 3D object in the battle map, not a
-button: stone well + wooden roof/beam + bucket + rope, glowing ether
-water, at the field edge near the entrance pond (`Vector3(-16.5, -0.25,
--12.5)`), never on a path or pad. Click/touch it at **any** time — prep
-or combat — to open the betting UI (10 / 30 / 50; jackpot 4% 7x, big
-12% 3x, small 18% 2x, miss 66%, EV 1.00, unlimited uses). Opening it
-does **not** pause combat. Clicking empty ground closes it.
-
-**Dark Merchant** — a 3D hooded character (dark violet cloak, glowing
-amber eyes, brass clasp, lantern, goods cart) that appears per the GDD
-d6 rule: at the end of every wave roll d6, appears on 4+ (threshold −1
-on a miss, min 2, reset to 4 on appearance). When he appears he
-**slides in** from the map edge (1.2 s smoothstep) to a random spot
-near the field edge and a laugh-like SFX (`merchant_laugh`, synthesized
-chuckle tones, not a recorded laugh) plays **on slide-in only**. The
-shop window **never auto-opens** — it opens only on player click/touch.
-When the next wave starts he **slides out** the same way; he never
-pops in or out. Both NPCs are picked via the same raycast/tap picking
-as towers; `project.godot` sets `pointing/emulate_mouse_from_touch`
-so iPad Safari taps arrive as mouse events. The old HUD text buttons
-(🎩 상인 / 🌀 우물) were removed — the 3D objects are the only access.
+| 속도 | 1x / 2x / 3x game speed |
 
 ## Project layout
 
@@ -113,9 +80,9 @@ scripts/
   tower.gd             Placeholder tower models (primitives)
   enemy.gd             Placeholder enemy models + path following
   projectile.gd        Projectiles + hit
-  sound_manager.gd     Pooled SFX (28 WAVs, attack throttle)
+  sound_manager.gd     Pooled SFX (27 WAVs, attack throttle)
 data/                  towers/recipes/enemies/waves/stages/balance/monetization
-audio/                 28 synthesized WAV SFX (see tools/gen_sfx.py)
+audio/                 27 synthesized WAV SFX (see tools/gen_sfx.py)
 fonts/                 Noto Sans KR (Regular/Bold, OFL)
 tests/smoke_test.gd    Headless smoke test
 ```
@@ -130,9 +97,8 @@ under `merge-tower-defense-gdd/`. Migration plan:
 ## Known M1 limitations
 
 - Placeholder primitive models only (no walk-cycle legs, no glTF art yet).
-- Stage 1 only; stages 2–10 are listed but locked (M4). Lobby, Soul
-  Beads, campaign carryover, recipe book, Dark Merchant, and Well of
-  Desire are built (M2–M3 + NPC presentation).
+- Stage 1 only; stages 2–10, Dark Merchant, Well of Desire, campaign
+  carryover, Soul Beads/ads, lobby, and recipe book are M2–M3.
 - No BGM yet (SFX only).
 - Initial camera frames the main entrance; no minimap yet.
 - Balance numbers are the Flutter placeholders.
@@ -144,8 +110,8 @@ in the repo. After cloning, restore them (then open the project once so
 Godot re-imports):
 
 ```sh
-# 1. Sound effects (28 WAVs, regenerated from the included script)
-python3 tools/gen_sfx.py        # writes audio/*.wav (incl. merchant_laugh)
+# 1. Sound effects (27 WAVs, regenerated from the included script)
+python3 tools/gen_sfx.py        # writes audio/*.wav
 # 2. Korean font (Noto Sans KR, OFL) — download into fonts/
 curl -sL -o fonts/NotoSansKR-Regular.otf \
   "https://github.com/googlefonts/noto-cjk/raw/main/Sans/SubsetOTF/KR/NotoSansKR-Regular.otf"

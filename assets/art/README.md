@@ -1,0 +1,25 @@
+# assets/art — 2D mockup illustrations used by the lobby
+
+These images come from the 2D design mockup
+(`~/workspace/ts-spaces/taeyeobgwa-jeongryeong-dijain-mogeob/assets/`):
+
+- `keyart-lobby.webp` — lobby key art (dark clockwork frame + fire/ice spirits)
+- `stages/preview-stage1-4.webp` — 2D lobby previews for stages 1–4
+- `stages/bg-stage1-10.webp` — isometric battlefield art (used for stage
+  cards 5–10, which have no dedicated 2D preview)
+- `towers/t-*.webp` — tower illustrations (13 towers: all of tier 1,
+  2-A, all of tier 6, H-2, H-4)
+- `towers/sil_*.png` — black silhouettes of the same 13 illustrations,
+  generated with PIL (background-distance threshold) for locked gallery
+  entries
+
+## GitHub snapshot pushes do NOT include these files
+
+Pushes from this VM use the GitHub snapshot route, which accepts UTF-8
+text files only. These .webp/.png binaries are therefore NOT in the
+`ShawnKo1989/clockwork-and-spirits-3d` repo. After cloning, copy this
+whole `assets/art/` folder from the web-export zip
+(`clockwork-and-spirits-3d-web-export.zip`, which always carries the
+art inside its .pck) or from the mockup folder above, then re-import
+in the Godot editor. Without them the lobby falls back to a plain dark
+background and the gallery falls back to 3D model previews.
