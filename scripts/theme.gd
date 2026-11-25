@@ -63,29 +63,38 @@ const DISABLED_BG := Color(0.165, 0.212, 0.282) # #2A3648
 # 푸른 초원: blue-green meadow, not plain green — teal-leaning grass
 # with deep blue-green patches, lit by warm golden sun (the stage
 # concept is "햇살 가득한 시작의 공간": warm light over a blue meadow).
-const GRASS := Color(0.170, 0.430, 0.330)
-const GRASS_TEAL_DEEP := Color(0.100, 0.380, 0.360)
-const GRASS_SUNLIT := Color(0.580, 0.640, 0.300)
-const CLOVER := Color(0.140, 0.440, 0.220)
+# Soft painterly palette (reference: light warm sunlit grass, never a
+# dark dingy green) — the field floor is the brightest layer now.
+const GRASS := Color(0.310, 0.540, 0.290)
+const GRASS_TEAL_DEEP := Color(0.180, 0.480, 0.400)
+const GRASS_SUNLIT := Color(0.600, 0.640, 0.340) # golden sunlit patches
+const TUFT_DARK := Color(0.160, 0.380, 0.160) # dark spiky grass tufts
+const CLOVER := Color(0.200, 0.500, 0.260)
 const FLOWER_BLUE := Color(0.350, 0.550, 1.000) # cornflower
 const FLOWER_SKY := Color(0.450, 0.700, 1.000)
 const FLOWER_BLUEBELL := Color(0.550, 0.500, 1.000)
-const STREAM := Color(0.250, 0.550, 0.760)
+const FLOWER_PINK := Color(0.950, 0.550, 0.650)
+const STREAM := Color(0.300, 0.620, 0.880)
 const SUN_GLOW := Color(1.000, 0.850, 0.550)
 const DEW := Color(1.000, 0.960, 0.780)
+const SAND := Color(0.860, 0.770, 0.560) # soft stream banks
+const FOAM := Color(0.960, 0.990, 1.000) # white water foam
 # ---- Stage 1 surroundings (ch. 14): the field sits in a meadow, not a
 # void — deeper grass skirt, hazy far hills, tree line, soft clouds. ----
-const GRASS_OUTER := Color(0.110, 0.300, 0.250)
-const HILL := Color(0.180, 0.350, 0.280)
+const GRASS_OUTER := Color(0.240, 0.450, 0.280)
+const HILL := Color(0.320, 0.520, 0.360)
 const CLOUD := Color(0.920, 0.950, 0.970)
 const FOG_WARM := Color(0.780, 0.760, 0.620)
 const FOG_SAGE := Color(0.600, 0.680, 0.620)
-const DIRT := Color(0.520, 0.380, 0.220)
+const DIRT := Color(0.740, 0.500, 0.270) # warm orange-brown dirt path
 const PAD_WOOD := Color(0.550, 0.440, 0.280)
 const TRUNK := Color(0.420, 0.290, 0.160)
 const CANOPY := Color(0.160, 0.380, 0.180)
 const ROCK := Color(0.420, 0.430, 0.480)
 const STONE_DARK := Color(0.290, 0.270, 0.220)
+const FENCE_WOOD := Color(0.520, 0.360, 0.200) # weathered fence rails
+const MUSHROOM_RED := Color(0.820, 0.260, 0.200)
+const MUSHROOM_STEM := Color(0.920, 0.860, 0.720)
 
 # ---- enemies (ch. 12: dark, spiky, no metallic gloss — opposite of
 # the allies' brass + glow, so friend and foe read apart at a glance) ----

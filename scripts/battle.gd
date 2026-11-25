@@ -63,6 +63,9 @@ var _bfly_wing_l: MultiMesh = null
 var _bfly_wing_r: MultiMesh = null
 var _bfly_body: MultiMesh = null
 var _bfly_time: float = 0.0
+var _stream_sparkles: Array = [] # {t, offset, speed, phase} along the stream spline
+var _stream_mm: MultiMesh = null
+var _stream_pts: Array = [] # sampled Catmull-Rom stream centerline (Vector3)
 
 # HUD refs
 var _mana_label: Label = null
@@ -150,58 +153,119 @@ func is_slot_cell(cell: Vector2i) -> bool:
 	return is_inside(cell) and not is_path_cell(cell) and not obstacle_cells.has(cell) and cell != core_cell
 
 
-## Grass color variation across the field: one quad per cell,
-## vertex-colored with seeded variation (a few warm dry patches, a
-## few darker lush patches). One mesh, one draw call. It sits at
-## y 0.015 — above the slab top (0.0), below pads (0.03) and the
-## path ribbon (0.12), so nothing z-fights; the ribbon and the pads
-## cover it on their own cells.
-func _build_ground_patches() -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 20261127
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var base: Color = DesignTokens.GRASS
-	for y in range(rows):
-		for x in range(cols):
-			var w: Vector3 = cell_to_world(Vector2i(x, y))
-			var roll: float = rng.randf()
-			var col: Color = base
-			if roll < 0.14:
-				# Deep teal-blue patch — the 푸른 (blue) in 푸른 초원.
-				col = base.lerp(DesignTokens.GRASS_TEAL_DEEP, 0.55)
-			elif roll < 0.28:
-				# Warm sunlit patch — golden light falling on the grass.
-				col = base.lerp(DesignTokens.GRASS_SUNLIT, 0.45)
-			elif roll < 0.38:
-				# Darker lush patch.
-				col = base * 0.80
-			else:
-				var v: float = rng.randf_range(0.94, 1.06)
-				col = Color(clampf(base.r * v, 0.0, 1.0), clampf(base.g * v, 0.0, 1.0), clampf(base.b * v, 0.0, 1.0))
-			var x0: float = w.x - TILE * 0.5
-			var x1: float = w.x + TILE * 0.5
-			var z0: float = w.z - TILE * 0.5
-			var z1: float = w.z + TILE * 0.5
-			var a := Vector3(x0, 0.015, z0)
-			var b := Vector3(x1, 0.015, z0)
-			var c2 := Vector3(x1, 0.015, z1)
-			var d := Vector3(x0, 0.015, z1)
-			for tri in [[a, c2, b], [a, d, c2]]:
-				for vtx in tri:
-					st.set_normal(Vector3.UP)
-					st.set_color(col)
-					st.add_vertex(vtx)
+## Smooth 2D value noise (hash lattice + smoothstep interpolation).
+## Everything painterly in the scene is built on this: no cell-aligned
+## edges, no hard tile borders — colors flow into each other like paint.
+func _hash2(ix: int, iz: int) -> float:
+	var h: int = (ix * 374761393 + iz * 668265263) ^ 0x5bf03635
+	h = (h ^ (h >> 13)) * 1274126177
+	return float((h ^ (h >> 16)) & 0xffffff) / float(0xffffff)
+
+
+func _vnoise(x: float, z: float) -> float:
+	var ix: int = int(floor(x))
+	var iz: int = int(floor(z))
+	var fx: float = x - float(ix)
+	var fz: float = z - float(iz)
+	var sx: float = fx * fx * (3.0 - 2.0 * fx)
+	var sz: float = fz * fz * (3.0 - 2.0 * fz)
+	var a: float = _hash2(ix, iz)
+	var b: float = _hash2(ix + 1, iz)
+	var c: float = _hash2(ix, iz + 1)
+	var d: float = _hash2(ix + 1, iz + 1)
+	return lerpf(lerpf(a, b, sx), lerpf(c, d, sx), sz)
+
+
+func _fbm2(x: float, z: float) -> float:
+	# 3 octaves of value noise, 0..1 — smooth large patches with fine
+	# variation inside them, never a hard edge.
+	var v: float = 0.0
+	var amp: float = 0.55
+	var freq: float = 1.0
+	for i in range(3):
+		v += amp * _vnoise(x * freq, z * freq)
+		amp *= 0.5
+		freq *= 2.3
+	return clampf(v, 0.0, 1.0)
+
+
+## Soft painterly grass color at a world position: warm sunlit green
+## base, drifting into golden sunlit patches and soft teal-blue
+## patches (the 푸른 in 푸른 초원) — all smoothly blended, so the
+## ground never reads as tiles or a checkerboard.
+func _soft_grass_color(x: float, z: float, base: Color) -> Color:
+	var n1: float = _fbm2(x * 0.11 + 7.3, z * 0.11 + 2.1)
+	var n2: float = _fbm2(x * 0.31 + 1.7, z * 0.31 + 9.4)
+	var col: Color = base
+	if n1 < 0.38:
+		col = col.lerp(DesignTokens.GRASS_TEAL_DEEP, (0.38 - n1) * 1.6)
+	elif n1 > 0.62:
+		col = col.lerp(DesignTokens.GRASS_SUNLIT, (n1 - 0.62) * 1.7)
+	var v: float = 0.88 + 0.20 * n2
+	return Color(clampf(col.r * v, 0.0, 1.0), clampf(col.g * v, 0.0, 1.0), clampf(col.b * v, 0.0, 1.0))
+
+
+## One subdivided plane with smooth noise vertex colors — the soft
+## ground for a rectangle. `step` is the vertex spacing (smaller =
+## smoother blends). One mesh, one draw call.
+func _build_soft_ground_plane(x0: float, x1: float, z0: float, z1: float, y: float, step: float, base: Color) -> void:
+	var nx: int = int(ceil((x1 - x0) / step))
+	var nz: int = int(ceil((z1 - z0) / step))
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	mat.metallic = 0.0
 	mat.roughness = 0.95
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# WINDING (hard-won, 2026-11-25): Godot front faces are CLOCKWISE
+	# viewed from the front. For a horizontal plane seen from above
+	# (x right, z down on screen) the triangles must be ordered
+	# [left-top, right-top, right-bottom] / [left-top, right-bottom,
+	# left-bottom]. The old order ([a, c2, b] / [a, d, c2]) was
+	# counter-clockwise = backface: with CULL_DISABLED the mesh still
+	# rendered, but the renderer flipped its normals, so the whole
+	# field rendered dark (~44,94,28) despite correct vertex colors.
+	st.set_material(mat)
+	for j in range(nz):
+		for i in range(nx):
+			var ax: float = x0 + step * float(i)
+			var bx: float = x0 + step * float(i + 1)
+			var az: float = z0 + step * float(j)
+			var bz: float = z0 + step * float(j + 1)
+			var a := Vector3(ax, y, az)
+			var b := Vector3(bx, y, az)
+			var c2 := Vector3(bx, y, bz)
+			var d := Vector3(ax, y, bz)
+			var ca: Color = _soft_grass_color(a.x, a.z, base)
+			var cb: Color = _soft_grass_color(b.x, b.z, base)
+			var cc: Color = _soft_grass_color(c2.x, c2.z, base)
+			var cd: Color = _soft_grass_color(d.x, d.z, base)
+			for tri in [[a, b, c2, ca, cb, cc], [a, c2, d, ca, cc, cd]]:
+				st.set_normal(Vector3.UP)
+				st.set_color(tri[3])
+				st.add_vertex(tri[0])
+				st.set_normal(Vector3.UP)
+				st.set_color(tri[4])
+				st.add_vertex(tri[1])
+				st.set_normal(Vector3.UP)
+				st.set_color(tri[5])
+				st.add_vertex(tri[2])
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
-	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
+
+
+## Soft ground for the play field: a subdivided noise plane over the
+## slab (replaces the old per-cell quads — those hard color steps per
+## cell were the dingy checkerboard the player saw). It sits at
+## y 0.015 — above the slab top (0.0), below pads (0.03) and the
+## path ribbon (0.12), so nothing z-fights.
+func _build_ground_patches() -> void:
+	var hw: float = float(cols) * TILE * 0.5 + 1.0
+	var hd: float = float(rows) * TILE * 0.5 + 1.0
+	_build_soft_ground_plane(-hw, hw, -hd, hd, 0.015, 0.5, DesignTokens.GRASS)
 
 
 func _build_lights() -> void:
@@ -243,9 +307,11 @@ func _build_lights() -> void:
 	# brighter than before — abundant sunshine is the stage concept.
 	var sun: DirectionalLight3D = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-55, -35, 0)
-	sun.light_color = Color(1.0, 0.90, 0.72)
+	sun.light_color = Color(1.0, 0.92, 0.78)
 	sun.light_energy = 1.35
 	sun.shadow_enabled = true
+	sun.shadow_blur = 2.0 # soft shadows — hard shadow edges were part
+	# of the chunky look; blurred shadows read painterly.
 	add_child(sun)
 
 
@@ -303,15 +369,17 @@ func _build_terrain() -> void:
 				var a1: float = TAU * float(i + 1) / float(pad_segments)
 				var p0 := center + Vector3(cos(a0) * 0.62, 0, sin(a0) * 0.62)
 				var p1 := center + Vector3(cos(a1) * 0.62, 0, sin(a1) * 0.62)
+				# Winding: clockwise viewed from above (see
+				# _build_soft_ground_plane) — center -> p0 -> p1.
 				pst.set_normal(Vector3.UP)
 				pst.set_color(col)
 				pst.add_vertex(center)
 				pst.set_normal(Vector3.UP)
 				pst.set_color(col)
-				pst.add_vertex(p1)
+				pst.add_vertex(p0)
 				pst.set_normal(Vector3.UP)
 				pst.set_color(col)
-				pst.add_vertex(p0)
+				pst.add_vertex(p1)
 	var pad_mat2 := StandardMaterial3D.new()
 	pad_mat2.vertex_color_use_as_albedo = true
 	pad_mat2.metallic = 0.1
@@ -350,7 +418,8 @@ func _build_terrain() -> void:
 	core_ring_mesh.outer_radius = 1.1
 	core_ring.mesh = core_ring_mesh
 	core_ring.material_override = Tower.make_material(DesignTokens.ETHER, 0.0, 0.4, 1.2)
-	core_ring.rotation_degrees = Vector3(90, 0, 0)
+	# TorusMesh already lies flat (ring in the XZ plane) — no
+	# rotation; the old 90-degree rotation stood it up vertically.
 	core_ring.position = Vector3(core_pos.x, 0.1, core_pos.z)
 	statics.add_child(core_ring)
 
@@ -395,6 +464,9 @@ func _build_scenery() -> void:
 	skirt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	skirt.position = Vector3(0, -0.46, 0)
 	add_child(skirt)
+	# Soft noise ground over the skirt top (same painterly treatment
+	# as the field — the old flat green box top read as a hard slab).
+	_build_soft_ground_plane(-38.0, 38.0, -30.0, 30.0, -0.25, 2.0, DesignTokens.GRASS_OUTER)
 
 	# Far hills: one MultiMesh of flattened spheres ringing the field.
 	# Shapes vary — some wide and low, some tall and narrow — so the
@@ -403,15 +475,18 @@ func _build_scenery() -> void:
 	hill_mesh.radius = 1.0
 	hill_mesh.height = 2.0
 	var hill_transforms: Array[Transform3D] = []
+	var hill_cols: Array = []
 	for i in range(10):
 		var a: float = TAU * float(i) / 10.0 + rng.randf_range(-0.18, 0.18)
-		var r: float = rng.randf_range(28.0, 36.0)
-		var hr: float = rng.randf_range(6.0, 14.0)
-		var hh: float = rng.randf_range(2.0, 6.0)
+		var r: float = rng.randf_range(33.0, 40.0)
+		var hr: float = rng.randf_range(5.0, 9.0)
+		var hh: float = rng.randf_range(1.6, 3.8)
 		hill_transforms.append(Transform3D(
 			Basis().scaled(Vector3(hr, hh, hr * rng.randf_range(0.55, 1.1))),
 			Vector3(cos(a) * r, -0.2, sin(a) * r)))
-	_add_multimesh(hill_mesh, DesignTokens.mat(DesignTokens.HILL, 0.0, 0.95), hill_transforms)
+		# Soft color variation so the skyline is not one flat green.
+		hill_cols.append(DesignTokens.HILL.lerp(DesignTokens.GRASS_SUNLIT, rng.randf_range(0.0, 0.25)))
+	_add_multimesh(hill_mesh, _vertex_color_material(0.0, 0.95), hill_transforms, hill_cols)
 
 	# Tree line: one MultiMesh of trunks + one of round canopies +
 	# one of pine (cone) canopies, sharing the same per-tree
@@ -441,8 +516,8 @@ func _build_scenery() -> void:
 	var pine_colors: Array = []
 	for i in range(26):
 		var a: float = TAU * float(i) / 26.0 + rng.randf_range(-0.09, 0.09)
-		var r: float = rng.randf_range(20.0, 25.0)
-		var s: float = rng.randf_range(0.8, 1.5)
+		var r: float = rng.randf_range(19.0, 24.0)
+		var s: float = rng.randf_range(1.2, 2.2)
 		var pos := Vector3(cos(a) * r, 0.0, sin(a) * r)
 		var green: Color = DesignTokens.CANOPY.lerp(Color(0.35, 0.55, 0.2), rng.randf_range(0.0, 0.5))
 		if i % 3 == 2:
@@ -462,6 +537,19 @@ func _build_scenery() -> void:
 			canopy_colors.append(green * 0.9)
 			canopy_transforms.append(Transform3D(Basis().scaled(Vector3.ONE * s * 0.55), pos + Vector3(-0.45 * s, 1.05 * s, -0.3 * s)))
 			canopy_colors.append(green * 0.95)
+	# Four hero trees at the field's corners — big round canopies like
+	# the reference's framing trees. They sit on the skirt, clear of
+	# the field, the stream, and the pond.
+	for hp in [Vector3(-24.0, 0.0, -16.0), Vector3(24.0, 0.0, -16.0), Vector3(-24.0, 0.0, 16.0), Vector3(24.0, 0.0, 16.0)]:
+		var hs: float = rng.randf_range(2.4, 3.0)
+		var hgreen: Color = DesignTokens.CANOPY.lerp(Color(0.35, 0.55, 0.2), rng.randf_range(0.0, 0.4))
+		trunk_transforms.append(Transform3D(Basis().scaled(Vector3.ONE * hs), hp + Vector3(0, 0.45 * hs, 0)))
+		canopy_transforms.append(Transform3D(Basis().scaled(Vector3.ONE * hs), hp + Vector3(0, 1.3 * hs, 0)))
+		canopy_colors.append(hgreen)
+		canopy_transforms.append(Transform3D(Basis().scaled(Vector3.ONE * hs * 0.6), hp + Vector3(0.5 * hs, 1.0 * hs, 0.25 * hs)))
+		canopy_colors.append(hgreen * 0.9)
+		canopy_transforms.append(Transform3D(Basis().scaled(Vector3.ONE * hs * 0.55), hp + Vector3(-0.45 * hs, 1.05 * hs, -0.3 * hs)))
+		canopy_colors.append(hgreen * 0.95)
 	_add_multimesh(trunk_mesh, DesignTokens.mat(DesignTokens.TRUNK, 0.0, 0.9), trunk_transforms)
 	_add_multimesh(canopy_mesh, _vertex_color_material(0.0, 0.9), canopy_transforms, canopy_colors)
 	_add_multimesh(pine_mesh, _vertex_color_material(0.0, 0.9), pine_transforms, pine_colors)
@@ -530,17 +618,38 @@ func _build_field_dressing() -> void:
 	# Small pond at the field's edge, beside the entrance: a sunken
 	# blue disc on the skirt (its top sits below the field top, so it
 	# reads as water beside the raised terrace, never as a pad).
+	# Wide and bright like the river's source lake in the reference.
 	var pond := MeshInstance3D.new()
 	var pond_mesh := CylinderMesh.new()
-	pond_mesh.top_radius = 2.6
-	pond_mesh.bottom_radius = 2.6
+	pond_mesh.top_radius = 3.2
+	pond_mesh.bottom_radius = 3.2
 	pond_mesh.height = 0.1
 	pond.mesh = pond_mesh
-	pond.material_override = Tower.make_material(Color(0.23, 0.47, 0.62), 0.1, 0.15)
+	pond.material_override = Tower.make_material(Color(0.30, 0.60, 0.88), 0.1, 0.15)
 	pond.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	pond.position = pond_pos
 	pond.scale = Vector3(1.0, 1.0, 0.75)
 	add_child(pond)
+	# White foam ring lapping the pond's rim, so the pond reads as
+	# water, not a blue disc. TorusMesh already lies flat (ring in
+	# the XZ plane) — no rotation. Squashed to the pond's ellipse
+	# (z 0.75) and flattened (y 0.5) so it hugs the water instead of
+	# standing up like a halo (the old 90-degree rotation did that).
+	var pond_foam := MeshInstance3D.new()
+	var pond_foam_mesh := TorusMesh.new()
+	pond_foam_mesh.inner_radius = 3.1
+	pond_foam_mesh.outer_radius = 3.42
+	pond_foam.mesh = pond_foam_mesh
+	var pond_foam_mat := StandardMaterial3D.new()
+	pond_foam_mat.albedo_color = DesignTokens.FOAM
+	pond_foam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	pond_foam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pond_foam_mat.albedo_color = Color(1, 1, 1, 0.7)
+	pond_foam.material_override = pond_foam_mat
+	pond_foam.scale = Vector3(1.0, 0.5, 0.75)
+	pond_foam.position = pond_pos + Vector3(0, 0.03, 0)
+	pond_foam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(pond_foam)
 
 	var half_x: float = float(cols) * TILE * 0.5 + 1.0 # slab half-width
 	var half_z: float = float(rows) * TILE * 0.5 + 1.0 # slab half-depth
@@ -548,7 +657,9 @@ func _build_field_dressing() -> void:
 
 	# Grass tufts: small cones, varied greens, slightly tilted so
 	# the blades bend instead of standing like spikes. Some grow tall
-	# (sunlit meadow grass) — heights vary 0.8x-1.8x.
+	# (sunlit meadow grass) — heights vary 0.8x-1.8x. Dark green like
+	# the reference tufts, so they read against the light grass.
+	# Dense (180): the reference meadow is thick with tufts.
 	var tuft_mesh := CylinderMesh.new()
 	tuft_mesh.top_radius = 0.0
 	tuft_mesh.bottom_radius = 0.16
@@ -556,12 +667,12 @@ func _build_field_dressing() -> void:
 	tuft_mesh.radial_segments = 8
 	var tuft_t: Array[Transform3D] = []
 	var tuft_c: Array = []
-	for i in range(90):
+	for i in range(180):
 		var p: Vector3 = _random_meadow_spot(rng, half_x, half_z, pond_pos)
 		var s: float = rng.randf_range(0.8, 1.8) if rng.randf() < 0.25 else rng.randf_range(0.8, 1.3)
 		var tilt := Basis(Vector3.RIGHT, rng.randf_range(-0.22, 0.22)) * Basis(Vector3.UP, rng.randf_range(0.0, TAU))
 		tuft_t.append(Transform3D(tilt.scaled(Vector3.ONE * s), p + Vector3(0, skirt_top + 0.27 * s, 0)))
-		tuft_c.append(DesignTokens.GRASS.lerp(DesignTokens.GRASS_SUNLIT, rng.randf_range(0.0, 0.5)))
+		tuft_c.append(DesignTokens.TUFT_DARK.lerp(DesignTokens.GRASS, rng.randf_range(0.0, 0.45)))
 	_add_multimesh(tuft_mesh, _vertex_color_material(0.0, 0.9), tuft_t, tuft_c)
 
 	# Blue wildflowers: cornflower / sky-blue / bluebell clusters are
@@ -574,12 +685,13 @@ func _build_field_dressing() -> void:
 		DesignTokens.FLOWER_BLUE, DesignTokens.FLOWER_BLUE,
 		DesignTokens.FLOWER_SKY, DesignTokens.FLOWER_SKY,
 		DesignTokens.FLOWER_BLUEBELL, DesignTokens.FLOWER_BLUEBELL,
+		DesignTokens.FLOWER_PINK, DesignTokens.FLOWER_PINK,
 		Color(1.0, 1.0, 1.0), Color(1.0, 0.85, 0.3),
 	]
 	var flower_t: Array[Transform3D] = []
 	var flower_c: Array = []
 	var flower_spots: Array = []
-	for i in range(44):
+	for i in range(80):
 		var p2: Vector3 = _random_meadow_spot(rng, half_x, half_z, pond_pos)
 		# Bluebells grow in little clusters: some flowers share a spot.
 		var sc: float = rng.randf_range(0.9, 1.6)
@@ -631,7 +743,7 @@ func _build_field_dressing() -> void:
 	bush_mesh.height = 1.2
 	var bush_t: Array[Transform3D] = []
 	var bush_c: Array = []
-	for i in range(10):
+	for i in range(16):
 		var p3: Vector3 = _random_meadow_spot(rng, half_x, half_z, pond_pos)
 		var s3: float = rng.randf_range(0.8, 1.3)
 		var bc: Color = Color(0.2, 0.42, 0.18).lerp(Color(0.3, 0.5, 0.22), rng.randf())
@@ -648,9 +760,9 @@ func _build_field_dressing() -> void:
 	rock_mesh.height = 0.6
 	var rock_t: Array[Transform3D] = []
 	var rock_c: Array = []
-	for i in range(8):
+	for i in range(14):
 		var p4: Vector3 = _random_meadow_spot(rng, half_x, half_z, pond_pos)
-		var s4: float = rng.randf_range(0.8, 1.4)
+		var s4: float = rng.randf_range(0.8, 1.8)
 		var yaw := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
 		rock_t.append(Transform3D(yaw.scaled(Vector3(s4, s4 * 0.6, s4 * rng.randf_range(0.7, 1.0))), p4 + Vector3(0, skirt_top + 0.12 * s4, 0)))
 		var g: float = rng.randf_range(0.45, 0.65)
@@ -659,53 +771,421 @@ func _build_field_dressing() -> void:
 	rock_c.append(Color(0.55, 0.55, 0.55))
 	rock_t.append(Transform3D(Basis(Vector3.UP, 2.1).scaled(Vector3(0.9, 0.54, 0.75)), Vector3(-18.4, skirt_top + 0.11, -8.9)))
 	rock_c.append(Color(0.5, 0.5, 0.5))
+	# Two big boulders framing the field's far corners, like the
+	# reference's smooth grey boulders along the path.
+	rock_t.append(Transform3D(Basis(Vector3.UP, 0.4).scaled(Vector3(2.2, 1.3, 1.8)), Vector3(15.5, skirt_top + 0.26, -12.5)))
+	rock_c.append(Color(0.58, 0.58, 0.58))
+	rock_t.append(Transform3D(Basis(Vector3.UP, 2.6).scaled(Vector3(1.9, 1.15, 1.6)), Vector3(-15.0, skirt_top + 0.23, 12.8)))
+	rock_c.append(Color(0.52, 0.52, 0.52))
 	_add_multimesh(rock_mesh, _vertex_color_material(0.0, 0.95), rock_t, rock_c)
 
+	# Reference-style props on the skirt ring: wooden fences, torches,
+	# mushrooms. Never on the field — they frame the meadow like the
+	# reference scene does.
+	_build_meadow_props(rng, pond_pos)
 
-## Stream: a winding brook down the skirt's left edge, flowing out of
-## the pond — one ribbon mesh, vertex colors (deep banks, bright
-## sunlit middle). On the skirt, clear of the field, never a pad/path.
-func _build_stream() -> void:
-	var pts: Array = [
-		Vector2(-16.0, -5.5), Vector2(-17.5, -2.0), Vector2(-16.0, 2.0),
-		Vector2(-18.0, 6.0), Vector2(-17.0, 10.0), Vector2(-15.0, 14.0),
+
+## Adds one box (correct per-face normals) to a SurfaceTool.
+func _st_box(st: SurfaceTool, center: Vector3, size: Vector3, col: Color) -> void:
+	var h := size * 0.5
+	var c: Array[Vector3] = [
+		center + Vector3(-h.x, -h.y, -h.z), center + Vector3(h.x, -h.y, -h.z),
+		center + Vector3(h.x, h.y, -h.z), center + Vector3(-h.x, h.y, -h.z),
+		center + Vector3(-h.x, -h.y, h.z), center + Vector3(h.x, -h.y, h.z),
+		center + Vector3(h.x, h.y, h.z), center + Vector3(-h.x, h.y, h.z),
 	]
-	var half_w: float = 0.65
+	# Faces as (a, b, c, d, normal) quads, wound counter-clockwise.
+	var faces: Array = [
+		[4, 5, 6, 7, Vector3(0, 0, 1)], [1, 0, 3, 2, Vector3(0, 0, -1)],
+		[3, 7, 6, 2, Vector3(0, 1, 0)], [0, 1, 5, 4, Vector3(0, -1, 0)],
+		[1, 2, 6, 5, Vector3(1, 0, 0)], [0, 4, 7, 3, Vector3(-1, 0, 0)],
+	]
+	for f in faces:
+		var n: Vector3 = f[4]
+		for tri in [[f[0], f[1], f[2]], [f[0], f[2], f[3]]]:
+			for vi in tri:
+				st.set_normal(n)
+				st.set_color(col)
+				st.add_vertex(c[vi])
+
+
+## Wooden fences along the field's skirt edges, torches at the
+## entrance and field corners, mushrooms scattered on the skirt.
+## Cost: 1 fence mesh + 2 torch meshes (matte + glow) + 2 mushroom
+## MultiMeshes = 5 draw calls.
+func _build_meadow_props(rng: RandomNumberGenerator, pond_pos: Vector3) -> void:
+	var skirt_top: float = -0.26
+	var hw: float = float(cols) * TILE * 0.5 + 1.0
+	var hd: float = float(rows) * TILE * 0.5 + 1.0
+	# --- fences: runs hugging the field's skirt edges, plus a run
+	# along the stream's east bank (between field and river, like the
+	# reference's fences beside the water) ---
+	var fst := SurfaceTool.new()
+	fst.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var wood := DesignTokens.FENCE_WOOD
+	var runs: Array = [
+		[Vector3(-11.0, skirt_top, hd + 1.6), Vector3(1, 0, 0), 11], # south edge
+		[Vector3(-12.0, skirt_top, -hd - 1.6), Vector3(1, 0, 0), 10], # north edge
+		[Vector3(hw + 1.6, skirt_top, -6.0), Vector3(0, 0, 1), 5], # east edge
+		[Vector3(-14.2, skirt_top, -1.0), Vector3(0, 0, 1), 5], # stream bank
+	]
+	for run in runs:
+		var start: Vector3 = run[0]
+		var dir: Vector3 = run[1]
+		var count: int = run[2]
+		for i in range(count):
+			var base: Vector3 = start + dir * float(i) * 2.0
+			var v: float = rng.randf_range(0.92, 1.06)
+			var col := Color(clampf(wood.r * v, 0.0, 1.0), clampf(wood.g * v, 0.0, 1.0), clampf(wood.b * v, 0.0, 1.0))
+			# Two posts per segment.
+			for end in [0.0, 2.0]:
+				var pc: Vector3 = base + dir * end + Vector3(0, 0.38, 0)
+				_st_box(fst, pc, Vector3(0.12, 0.76, 0.12), col * 0.85)
+			# Two rails.
+			for rh in [0.30, 0.58]:
+				var rc: Vector3 = base + dir * 1.0 + Vector3(0, rh, 0)
+				var sz := Vector3(2.0, 0.09, 0.06) if dir.x != 0.0 else Vector3(0.06, 0.09, 2.0)
+				_st_box(fst, rc, sz, col)
+	# Wooden signpost by the south fence, like the reference's little
+	# sign beside the path: a post + a tilted board.
+	var sign_c := Vector3(2.0, skirt_top, hd + 1.6)
+	_st_box(fst, sign_c + Vector3(0, 0.45, 0), Vector3(0.12, 0.9, 0.12), wood * 0.85)
+	_st_box(fst, sign_c + Vector3(0, 0.95, 0), Vector3(0.9, 0.5, 0.06), wood)
+	var fence_mat := StandardMaterial3D.new()
+	fence_mat.vertex_color_use_as_albedo = true
+	fence_mat.metallic = 0.0
+	fence_mat.roughness = 0.9
+	var fence_mi := MeshInstance3D.new()
+	fence_mi.mesh = fst.commit()
+	fence_mi.material_override = fence_mat
+	fence_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(fence_mi)
+
+	# --- torches: flanking the entrance gate + all four field corners ---
+	var torches := Node3D.new()
+	add_child(torches)
+	var ent: Vector3 = path_world[0]
+	var torch_spots: Array = [
+		ent + Vector3(0, 0.0, 1.7), ent + Vector3(0, 0.0, -1.7),
+		Vector3(-hw - 1.2, skirt_top, hd + 1.2), Vector3(hw + 1.2, skirt_top, -hd - 1.2),
+		Vector3(-hw - 1.2, skirt_top, -hd - 1.2), Vector3(hw + 1.2, skirt_top, hd + 1.2),
+	]
+	for spot in torch_spots:
+		var post := MeshInstance3D.new()
+		var post_mesh := CylinderMesh.new()
+		post_mesh.top_radius = 0.07
+		post_mesh.bottom_radius = 0.09
+		post_mesh.height = 1.3
+		post_mesh.radial_segments = 8
+		post.mesh = post_mesh
+		post.material_override = Tower.make_material(DesignTokens.TRUNK, 0.0, 0.9)
+		post.position = spot + Vector3(0, 0.65, 0)
+		torches.add_child(post)
+		var flame := MeshInstance3D.new()
+		var flame_mesh := SphereMesh.new()
+		flame_mesh.radius = 0.22
+		flame_mesh.height = 0.55
+		flame.mesh = flame_mesh
+		# MATTE orange, not emissive: the merge puts emissive parts
+		# in the glow group with energy 2.2, which blew the flame
+		# out to a white ball under ACES. Matte orange lit by the
+		# sun reads as flame; a pale-yellow core gives it a hot
+		# center. Both stay in the matte merge group (1 draw call).
+		flame.material_override = Tower.make_material(Color(1.0, 0.45, 0.10), 0.0, 0.4, 0.0)
+		flame.position = spot + Vector3(0, 1.45, 0)
+		flame.scale = Vector3(1.0, 1.3, 1.0)
+		torches.add_child(flame)
+		var flame_core := MeshInstance3D.new()
+		var core_mesh := SphereMesh.new()
+		core_mesh.radius = 0.11
+		core_mesh.height = 0.28
+		flame_core.mesh = core_mesh
+		flame_core.material_override = Tower.make_material(Color(1.0, 0.85, 0.40), 0.0, 0.4, 0.0)
+		flame_core.position = spot + Vector3(0, 1.42, 0)
+		flame_core.scale = Vector3(1.0, 1.3, 1.0)
+		torches.add_child(flame_core)
+	var merged_t: Dictionary = MeshMerge.merge_groups(torches, [], [], Color(1.0, 0.6, 0.2))
+	for key in merged_t:
+		var tmi: MeshInstance3D = merged_t[key]
+		if tmi != null:
+			torches.remove_child(tmi)
+			add_child(tmi)
+	torches.queue_free()
+
+	# --- mushrooms: red caps + cream stems, scattered on the skirt ---
+	var cap_mesh := SphereMesh.new()
+	cap_mesh.radius = 0.28
+	cap_mesh.height = 0.56
+	var stem_mesh := CylinderMesh.new()
+	stem_mesh.top_radius = 0.09
+	stem_mesh.bottom_radius = 0.11
+	stem_mesh.height = 0.28
+	stem_mesh.radial_segments = 8
+	var cap_t: Array[Transform3D] = []
+	var stem_t: Array[Transform3D] = []
+	for i in range(14):
+		var p: Vector3 = _random_meadow_spot(rng, hw, hd, pond_pos)
+		var s: float = rng.randf_range(0.8, 1.5)
+		cap_t.append(Transform3D(Basis().scaled(Vector3(s, s * 0.55, s)), p + Vector3(0, skirt_top + 0.28 * s, 0)))
+		stem_t.append(Transform3D(Basis().scaled(Vector3.ONE * s), p + Vector3(0, skirt_top + 0.14 * s, 0)))
+	_add_multimesh(cap_mesh, DesignTokens.mat(DesignTokens.MUSHROOM_RED, 0.0, 0.7), cap_t)
+	_add_multimesh(stem_mesh, DesignTokens.mat(DesignTokens.MUSHROOM_STEM, 0.0, 0.8), stem_t)
+
+
+## Stream: a real winding brook down the skirt's left edge, flowing
+## out of the pond — NOT stacked blue blocks. One smooth Catmull-Rom
+## spline sampled densely, built as three ribbons on the skirt, clear
+## of the field, never a pad/path:
+##   1. sand banks — a wider soft ribbon underneath, fading to grass
+##      at its edges, so the water sits in a bed, not on flat grass;
+##   2. water — semi-transparent sky blue, deep at the banks, bright
+##      sunlit in the middle, gentle width variation along its length;
+##   3. foam — thin white ribbons hugging both banks + drifting
+##      sparkle dots (animated in _process), so it reads as flowing
+##      water at a glance.
+func _build_stream() -> void:
+	var ctrl: Array = [
+		Vector2(-16.5, -6.0), Vector2(-18.5, -2.5), Vector2(-16.8, 1.0),
+		Vector2(-18.8, 4.5), Vector2(-17.2, 8.0), Vector2(-15.5, 11.5),
+		Vector2(-16.5, 14.5),
+	]
+	# Catmull-Rom sampling: ~10 samples per segment, smooth curves.
+	_stream_pts.clear()
+	for i in range(ctrl.size() - 1):
+		var p0: Vector2 = ctrl[maxi(i - 1, 0)]
+		var p1: Vector2 = ctrl[i]
+		var p2: Vector2 = ctrl[i + 1]
+		var p3: Vector2 = ctrl[mini(i + 2, ctrl.size() - 1)]
+		for k in range(10):
+			var t: float = float(k) / 10.0
+			var t2: float = t * t
+			var t3: float = t2 * t
+			var x: float = 0.5 * ((2.0 * p1.x) + (-p0.x + p2.x) * t + (2.0 * p0.x - 5.0 * p1.x + 4.0 * p2.x - p3.x) * t2 + (-p0.x + 3.0 * p1.x - 3.0 * p2.x + p3.x) * t3)
+			var z: float = 0.5 * ((2.0 * p1.y) + (-p0.y + p2.y) * t + (2.0 * p0.y - 5.0 * p1.y + 4.0 * p2.y - p3.y) * t2 + (-p0.y + 3.0 * p1.y - 3.0 * p2.y + p3.y) * t3)
+			_stream_pts.append(Vector3(x, -0.20, z))
+	_stream_pts.append(Vector3(ctrl[ctrl.size() - 1].x, -0.20, ctrl[ctrl.size() - 1].y))
+	var n: int = _stream_pts.size()
+
+	# Widths along the spline: gentle variation, wider in the middle.
+	# Wide like the reference river (about 2 units across), not a
+	# narrow brook — white water needs room to read.
+	var widths: Array[float] = []
+	for i in range(n):
+		widths.append(0.95 + 0.20 * sin(float(i) * 0.35 + 0.8))
+
+	# --- sand banks (under the water, wider, fading to grass) ---
+	# 5-point cross-section (outer grass -> sand mix -> sand -> mix ->
+	# outer grass): the old 3-point section put a single diagonal
+	# crease across each half of the bank, and the color gradient
+	# kinked along it — the sawtooth the player saw. Four narrow
+	# strips with a smooth gradient have no visible crease. Triangles
+	# are wound clockwise viewed from above (see
+	# _build_soft_ground_plane).
+	var bank := SurfaceTool.new()
+	bank.begin(Mesh.PRIMITIVE_TRIANGLES)
+	bank.set_normal(Vector3.UP)
+	for i in range(n - 1):
+		var w0: float = widths[i] + 0.55
+		var w1: float = widths[i + 1] + 0.55
+		var d0: Vector3 = (_stream_pts[i + 1] - _stream_pts[i]).normalized()
+		var d1: Vector3 = (_stream_pts[mini(i + 2, n - 1)] - _stream_pts[i]).normalized()
+		var n0 := Vector3(-d0.z, 0.0, d0.x)
+		var n1v := Vector3(-d1.z, 0.0, d1.x)
+		var y: float = -0.23
+		var sand := DesignTokens.SAND
+		var grass_edge: Color = DesignTokens.GRASS_OUTER
+		var mix_c: Color = grass_edge.lerp(sand, 0.45)
+		var offs: Array[float] = [-1.0, -0.55, 0.0, 0.55, 1.0]
+		var cols: Array[Color] = [grass_edge, mix_c, sand, mix_c, grass_edge]
+		var a_pts: Array[Vector3] = []
+		var b_pts: Array[Vector3] = []
+		for k in range(5):
+			a_pts.append(Vector3(_stream_pts[i].x + n0.x * offs[k] * w0, y, _stream_pts[i].z + n0.z * offs[k] * w0))
+			b_pts.append(Vector3(_stream_pts[i + 1].x + n1v.x * offs[k] * w1, y, _stream_pts[i + 1].z + n1v.z * offs[k] * w1))
+		for k in range(4):
+			_ribbon_tri(bank, a_pts[k + 1], a_pts[k], b_pts[k], cols[k + 1], cols[k], cols[k])
+			_ribbon_tri(bank, a_pts[k + 1], b_pts[k], b_pts[k + 1], cols[k + 1], cols[k], cols[k + 1])
+	var bank_mat := StandardMaterial3D.new()
+	bank_mat.vertex_color_use_as_albedo = true
+	bank_mat.metallic = 0.0
+	bank_mat.roughness = 0.95
+	bank_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var bank_mi := MeshInstance3D.new()
+	bank_mi.mesh = bank.commit()
+	bank_mi.material_override = bank_mat
+	bank_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(bank_mi)
+
+	# --- water (semi-transparent, deep at banks, bright in middle) ---
+	# Same 5-point cross-section as the banks, so the water's color
+	# gradient is smooth instead of creased along a diagonal.
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in range(pts.size() - 1):
-		var a: Vector2 = pts[i]
-		var b: Vector2 = pts[i + 1]
-		var dir: Vector2 = (b - a).normalized()
-		var perp := Vector2(-dir.y, dir.x) * half_w
+	st.set_normal(Vector3.UP)
+	for i in range(n - 1):
+		var d0: Vector3 = (_stream_pts[i + 1] - _stream_pts[i]).normalized()
+		var d1: Vector3 = (_stream_pts[mini(i + 2, n - 1)] - _stream_pts[i]).normalized()
+		var n0 := Vector3(-d0.z, 0.0, d0.x)
+		var n1v := Vector3(-d1.z, 0.0, d1.x)
 		var y: float = -0.20
-		var sparkle: float = 0.5 + 0.5 * sin(float(i) * 1.7)
-		var mid: Color = DesignTokens.STREAM.lerp(Color(0.65, 0.88, 1.0), 0.45 * sparkle)
-		var edge: Color = DesignTokens.STREAM * 0.75
-		var a_l := Vector3(a.x + perp.x, y, a.y + perp.y)
-		var a_r := Vector3(a.x - perp.x, y, a.y - perp.y)
-		var a_c := Vector3(a.x, y, a.y)
-		var b_l := Vector3(b.x + perp.x, y, b.y + perp.y)
-		var b_r := Vector3(b.x - perp.x, y, b.y - perp.y)
-		var b_c := Vector3(b.x, y, b.y)
-		for tri in [[a_l, a_c, b_c], [a_l, b_c, b_l], [a_c, a_r, b_c], [a_c, b_c, b_r]]:
-			for vtx in tri:
-				st.set_normal(Vector3.UP)
-				# Center verts sparkle, edge verts stay deep.
-				if vtx == a_c or vtx == b_c:
-					st.set_color(mid)
-				else:
-					st.set_color(edge)
-				st.add_vertex(vtx)
+		var sparkle: float = 0.5 + 0.5 * sin(float(i) * 0.9)
+		var mid: Color = DesignTokens.STREAM.lerp(Color(0.65, 0.88, 1.0), 0.5 * sparkle)
+		var edge: Color = DesignTokens.STREAM * 0.6
+		var mid_mix: Color = edge.lerp(mid, 0.55)
+		var offs: Array[float] = [-1.0, -0.55, 0.0, 0.55, 1.0]
+		var cols: Array[Color] = [edge, mid_mix, mid, mid_mix, edge]
+		var a_pts: Array[Vector3] = []
+		var b_pts: Array[Vector3] = []
+		for k in range(5):
+			a_pts.append(Vector3(_stream_pts[i].x + n0.x * offs[k] * widths[i], y, _stream_pts[i].z + n0.z * offs[k] * widths[i]))
+			b_pts.append(Vector3(_stream_pts[i + 1].x + n1v.x * offs[k] * widths[i + 1], y, _stream_pts[i + 1].z + n1v.z * offs[k] * widths[i + 1]))
+		for k in range(4):
+			_ribbon_tri(st, a_pts[k + 1], a_pts[k], b_pts[k], cols[k + 1], cols[k], cols[k])
+			_ribbon_tri(st, a_pts[k + 1], b_pts[k], b_pts[k + 1], cols[k + 1], cols[k], cols[k + 1])
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	mat.metallic = 0.1
-	mat.roughness = 0.15
+	mat.roughness = 0.12
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(1, 1, 1, 0.88)
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
+
+	# --- foam ribbons along both banks (thin white strips) ---
+	var foam := SurfaceTool.new()
+	foam.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(n - 1):
+		var d0: Vector3 = (_stream_pts[i + 1] - _stream_pts[i]).normalized()
+		var d1: Vector3 = (_stream_pts[mini(i + 2, n - 1)] - _stream_pts[i]).normalized()
+		var n0 := Vector3(-d0.z, 0.0, d0.x)
+		var n1v := Vector3(-d1.z, 0.0, d1.x)
+		var y: float = -0.185
+		for side in [1.0, -1.0]:
+			# Wide foam band (the reference river is mostly white
+			# water at the banks): from 0.42 inside the edge to just
+			# inside the water's edge.
+			var w_in0: float = widths[i] - 0.42
+			var w_out0: float = widths[i] - 0.06
+			var w_in1: float = widths[i + 1] - 0.42
+			var w_out1: float = widths[i + 1] - 0.06
+			var a_in := Vector3(_stream_pts[i].x + n0.x * w_in0 * side, y, _stream_pts[i].z + n0.z * w_in0 * side)
+			var a_out := Vector3(_stream_pts[i].x + n0.x * w_out0 * side, y, _stream_pts[i].z + n0.z * w_out0 * side)
+			var b_in := Vector3(_stream_pts[i + 1].x + n1v.x * w_in1 * side, y, _stream_pts[i + 1].z + n1v.z * w_in1 * side)
+			var b_out := Vector3(_stream_pts[i + 1].x + n1v.x * w_out1 * side, y, _stream_pts[i + 1].z + n1v.z * w_out1 * side)
+			foam.set_normal(Vector3.UP)
+			foam.set_color(DesignTokens.FOAM)
+			foam.add_vertex(a_in)
+			foam.set_normal(Vector3.UP)
+			foam.set_color(DesignTokens.FOAM)
+			foam.add_vertex(b_in)
+			foam.set_normal(Vector3.UP)
+			foam.set_color(DesignTokens.FOAM)
+			foam.add_vertex(b_out)
+			foam.set_normal(Vector3.UP)
+			foam.set_color(DesignTokens.FOAM)
+			foam.add_vertex(a_in)
+			foam.set_normal(Vector3.UP)
+			foam.set_color(DesignTokens.FOAM)
+			foam.add_vertex(b_out)
+			foam.set_normal(Vector3.UP)
+			foam.set_color(DesignTokens.FOAM)
+			foam.add_vertex(a_out)
+	# --- center foam streak: a broken white ribbon down the middle
+	# (the reference river is white water through the middle, not
+	# just at the banks). Width pinches to almost nothing and widens
+	# again along the length, so it reads as rapids, not a line. ---
+	for i in range(n - 1):
+		var d0: Vector3 = (_stream_pts[i + 1] - _stream_pts[i]).normalized()
+		var d1: Vector3 = (_stream_pts[mini(i + 2, n - 1)] - _stream_pts[i]).normalized()
+		var n0 := Vector3(-d0.z, 0.0, d0.x)
+		var n1v := Vector3(-d1.z, 0.0, d1.x)
+		var y: float = -0.182
+		var wc0: float = 0.10 + 0.10 * sin(float(i) * 0.7 + 1.0)
+		var wc1: float = 0.10 + 0.10 * sin(float(i + 1) * 0.7 + 1.0)
+		var a_l := Vector3(_stream_pts[i].x - n0.x * wc0, y, _stream_pts[i].z - n0.z * wc0)
+		var a_r := Vector3(_stream_pts[i].x + n0.x * wc0, y, _stream_pts[i].z + n0.z * wc0)
+		var b_l := Vector3(_stream_pts[i + 1].x - n1v.x * wc1, y, _stream_pts[i + 1].z - n1v.z * wc1)
+		var b_r := Vector3(_stream_pts[i + 1].x + n1v.x * wc1, y, _stream_pts[i + 1].z + n1v.z * wc1)
+		foam.set_normal(Vector3.UP)
+		foam.set_color(DesignTokens.FOAM)
+		foam.add_vertex(a_l)
+		foam.set_normal(Vector3.UP)
+		foam.set_color(DesignTokens.FOAM)
+		foam.add_vertex(b_l)
+		foam.set_normal(Vector3.UP)
+		foam.set_color(DesignTokens.FOAM)
+		foam.add_vertex(b_r)
+		foam.set_normal(Vector3.UP)
+		foam.set_color(DesignTokens.FOAM)
+		foam.add_vertex(a_l)
+		foam.set_normal(Vector3.UP)
+		foam.set_color(DesignTokens.FOAM)
+		foam.add_vertex(b_r)
+		foam.set_normal(Vector3.UP)
+		foam.set_color(DesignTokens.FOAM)
+		foam.add_vertex(a_r)
+	var foam_mat := StandardMaterial3D.new()
+	foam_mat.vertex_color_use_as_albedo = true
+	foam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	foam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	foam_mat.albedo_color = Color(1, 1, 1, 0.85)
+	foam_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var foam_mi := MeshInstance3D.new()
+	foam_mi.mesh = foam.commit()
+	foam_mi.material_override = foam_mat
+	foam_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(foam_mi)
+
+	# --- drifting foam sparkles (animated in _process) ---
+	var spark_mesh := SphereMesh.new()
+	spark_mesh.radius = 0.09
+	spark_mesh.height = 0.18
+	var spark_mat := StandardMaterial3D.new()
+	spark_mat.albedo_color = DesignTokens.FOAM
+	spark_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_stream_mm = MultiMesh.new()
+	_stream_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_stream_mm.mesh = spark_mesh
+	_stream_mm.instance_count = 24
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261128
+	for i in range(24):
+		_stream_sparkles.append({
+			"t": rng.randf(),
+			"offset": rng.randf_range(-0.4, 0.4),
+			"speed": rng.randf_range(0.008, 0.02),
+			"phase": rng.randf_range(0.0, TAU),
+		})
+	var spark_mmi := MultiMeshInstance3D.new()
+	spark_mmi.multimesh = _stream_mm
+	spark_mmi.material_override = spark_mat
+	spark_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(spark_mmi)
+
+
+## Per-frame stream sparkle drift: foam dots float downstream along
+## the spline and loop back — cheap (24 instance transforms).
+func _tick_stream(delta: float) -> void:
+	if _stream_mm == null or _stream_pts.is_empty():
+		return
+	for i in range(_stream_sparkles.size()):
+		var s: Dictionary = _stream_sparkles[i]
+		var t: float = float(s["t"]) + float(s["speed"]) * delta
+		if t > 1.0:
+			t -= 1.0
+		s["t"] = t
+		var f: float = t * float(_stream_pts.size() - 1)
+		var idx: int = mini(int(f), _stream_pts.size() - 2)
+		var frac: float = f - float(idx)
+		var p: Vector3 = (_stream_pts[idx] as Vector3).lerp(_stream_pts[idx + 1] as Vector3, frac)
+		var dir: Vector3 = ((_stream_pts[idx + 1] as Vector3) - (_stream_pts[idx] as Vector3)).normalized()
+		var perp := Vector3(-dir.z, 0.0, dir.x)
+		var bob: float = 0.02 * sin(_bfly_time * 2.0 + float(s["phase"]))
+		_stream_mm.set_instance_transform(i, Transform3D(Basis(), p + perp * float(s["offset"]) + Vector3(0, 0.03 + bob, 0)))
 
 
 ## Butterflies: 6 of them, each two flat quads (left/right wing) + a
@@ -814,7 +1294,7 @@ func _build_path_ribbon() -> void:
 		var v: float = clampf(0.92 + 0.08 * sin(float(i) * 0.9 + 0.4) + rng.randf_range(-0.03, 0.03), 0.88, 1.0)
 		var dirt_c := Color(DesignTokens.DIRT.r * v, DesignTokens.DIRT.g * v, DesignTokens.DIRT.b * v)
 		center_cols.append(dirt_c)
-		edge_cols.append(dirt_c.lerp(DesignTokens.GRASS, 0.45))
+		edge_cols.append(dirt_c.lerp(DesignTokens.GRASS, 0.6)) # soft edge
 	# Mitered cross-sections.
 	var lefts: Array[Vector3] = []
 	var centers: Array[Vector3] = []
@@ -960,6 +1440,16 @@ func _build_obstacle(kind: String, pos: Vector3, parent: Node3D) -> void:
 			pit.material_override = Tower.make_material(Color(0.08, 0.07, 0.07), 0.0, 1.0)
 			pit.position = pos + Vector3(0, 0.02, 0)
 			parent.add_child(pit)
+			# Stone rim so the pit reads as a deliberate hole, not a
+			# black rendering blob: a flat torus hugging its edge.
+			var rim: MeshInstance3D = MeshInstance3D.new()
+			var rim_mesh: TorusMesh = TorusMesh.new()
+			rim_mesh.inner_radius = 0.72
+			rim_mesh.outer_radius = 0.98
+			rim.mesh = rim_mesh
+			rim.material_override = Tower.make_material(DesignTokens.STONE_DARK, 0.0, 0.9)
+			rim.position = pos + Vector3(0, 0.06, 0)
+			parent.add_child(rim)
 		_:
 			var block: MeshInstance3D = MeshInstance3D.new()
 			var block_mesh: BoxMesh = BoxMesh.new()
@@ -1277,6 +1767,7 @@ func _show_message(text: String) -> void:
 
 func _process(delta: float) -> void:
 	_tick_butterflies(delta)
+	_tick_stream(delta)
 	if _perf_label != null:
 		var calls: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
 		var fps: int = int(Performance.get_monitor(Performance.TIME_FPS))
