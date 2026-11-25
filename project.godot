@@ -1,0 +1,37 @@
+; Engine configuration file.
+; 태엽과 정령 (Clockwork and Spirits) — Godot 4.4, M0/M1
+; Landscape-first merge tower defense, real 3D (isometric camera).
+
+config_version=5
+
+[application]
+
+config/name="태엽과 정령"
+config/description="Clockwork and Spirits — merge tower defense, real 3D (Godot 4)"
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.4", "GL Compatibility")
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/size/resizable=true
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/handheld/orientation="landscape"
+
+[gui]
+
+theme/default_font="res://fonts/NotoSansKR-Regular.otf"
+theme/default_font_size=16
+
+[input_devices]
+
+pointing/emulate_touch_from_mouse=true
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/default_filters/use_nearest_mipmap_filter=true
+environment/defaults/default_clear_color=Color(0.055, 0.078, 0.125, 1)

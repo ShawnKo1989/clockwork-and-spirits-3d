@@ -1,0 +1,1123 @@
+class_name Battle
+extends Node3D
+## M1 battle scene: Stage 1 only, placeholder art.
+## Real 3D terrain from stages.json: the path is a raised mesh strip,
+## slots are real pad tiles, obstacles are real blocking meshes.
+## Mobs follow the path waypoints and physically cannot drift off it.
+## Placement is raycast -> tile snap. Camera: isometric, pan + zoom.
+
+const TILE: float = 2.0
+const PREP_SECONDS: float = 20.0
+
+var data: DataLoader = null
+var sound: SoundManager = null
+var stage: Dictionary = {}
+var cols: int = 13
+var rows: int = 10
+var path_cells: Array = []
+var path_world: Array = [] # Array[Vector3], y = path height
+var obstacle_cells: Dictionary = {} # Vector2i -> String kind
+var core_cell: Vector2i = Vector2i.ZERO
+
+var mana: int = 90
+var ether: int = 0
+var lives: int = 20
+var wave_index: int = 0
+var phase: String = "prep" # prep | fighting | won | lost
+var prep_time_left: float = PREP_SECONDS
+
+var bench: Array = [] # Array[Dictionary] tower defs
+var field: Dictionary = {} # Vector2i -> Tower
+var enemies: Array = [] # Array[Enemy]
+var spawn_events: Array = [] # {time, enemy_id}
+var spawn_timer: float = 0.0
+var kills: int = 0
+var discovered_recipes: Dictionary = {}
+
+var selected_tower: Tower = null
+var placing_def: Dictionary = {}
+var ghost: Node3D = null
+var ghost_ring: MeshInstance3D = null
+
+var camera: Camera3D = null
+var cam_target: Vector3 = Vector3.ZERO
+var ortho_size: float = 24.0
+
+var speed_level: int = 1
+var _press_pos: Vector2 = Vector2.ZERO
+var _pressing: bool = false
+var _dragging: bool = false
+var _message_timer: float = 0.0
+var _effects: Array = [] # {node, time_left, max_time, from_scale}
+var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+
+# HUD refs
+var _mana_label: Label = null
+var _ether_label: Label = null
+var _wave_label: Label = null
+var _lives_label: Label = null
+var _prep_label: Label = null
+var _message_label: Label = null
+var _summon_button: Button = null
+var _start_button: Button = null
+var _speed_button: Button = null
+var _mute_button: Button = null
+var _bench_box: HBoxContainer = null
+var _select_panel: PanelContainer = null
+var _select_name: Label = null
+var _select_stats: Label = null
+var _fusion_box: VBoxContainer = null
+var _overlay: CenterContainer = null
+var _overlay_title: Label = null
+var _overlay_text: Label = null
+
+
+func _ready() -> void:
+	_rng.randomize()
+	data = DataLoader.new()
+	if not data.load_all():
+		push_error("Battle: failed to load data")
+		return
+	var errors: Array = data.validate()
+	if not errors.is_empty():
+		push_warning("Battle: data validation: %s" % str(errors))
+	mana = int(data.balance.get("startManaStone", 90))
+	lives = int(data.balance.get("startLife", 20))
+	stage = data.stage("stage-1")
+	cols = int(stage.get("cols", 13))
+	rows = int(stage.get("rows", 10))
+	path_cells = DataLoader._stage_path_cells(stage)
+	core_cell = Vector2i(int(stage.get("core", [0, 3])[0]), int(stage.get("core", [0, 3])[1]))
+	for ob in stage.get("obstacles", []):
+		var c: Array = ob.get("cell", [])
+		obstacle_cells[Vector2i(int(c[0]), int(c[1]))] = str(ob.get("kind", "rock"))
+
+	sound = SoundManager.new()
+	add_child(sound)
+
+	_build_lights()
+	_build_terrain()
+	_build_camera()
+	_build_hud()
+	_update_hud()
+	_show_message("스테이지 1 — 푸른 초원. 소환해서 타워를 배치하세요!")
+
+
+# ---------------------------------------------------------------- terrain
+
+func cell_to_world(cell: Vector2i) -> Vector3:
+	var x: float = (float(cell.x) - float(cols) / 2.0 + 0.5) * TILE
+	var z: float = (float(cell.y) - float(rows) / 2.0 + 0.5) * TILE
+	return Vector3(x, 0.0, z)
+
+
+func world_to_cell(pos: Vector3) -> Vector2i:
+	var cx: int = int(floor(pos.x / TILE + float(cols) / 2.0))
+	var cz: int = int(floor(pos.z / TILE + float(rows) / 2.0))
+	return Vector2i(cx, cz)
+
+
+func is_inside(cell: Vector2i) -> bool:
+	return cell.x >= 0 and cell.x < cols and cell.y >= 0 and cell.y < rows
+
+
+func is_path_cell(cell: Vector2i) -> bool:
+	for c in path_cells:
+		if int(c[0]) == cell.x and int(c[1]) == cell.y:
+			return true
+	return false
+
+
+func is_slot_cell(cell: Vector2i) -> bool:
+	return is_inside(cell) and not is_path_cell(cell) and not obstacle_cells.has(cell) and cell != core_cell
+
+
+func _build_lights() -> void:
+	var env: WorldEnvironment = WorldEnvironment.new()
+	var environment: Environment = Environment.new()
+	environment.background_mode = Environment.BG_COLOR
+	environment.background_color = Color(0.055, 0.078, 0.125)
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color(0.55, 0.6, 0.7)
+	environment.ambient_light_energy = 0.9
+	environment.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.environment = environment
+	add_child(env)
+	var sun: DirectionalLight3D = DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-55, -35, 0)
+	sun.light_energy = 1.1
+	sun.shadow_enabled = true
+	add_child(sun)
+
+
+func _build_terrain() -> void:
+	var grass: StandardMaterial3D = Tower.make_material(Color(0.32, 0.55, 0.28), 0.0, 0.95)
+	var dirt: StandardMaterial3D = Tower.make_material(Color(0.55, 0.42, 0.28), 0.0, 0.95)
+	var pad_mat: StandardMaterial3D = Tower.make_material(Color(0.6, 0.58, 0.5), 0.1, 0.9)
+	var dark: StandardMaterial3D = Tower.make_material(Color(0.12, 0.1, 0.12), 0.0, 1.0)
+
+	# Ground slab.
+	var ground: MeshInstance3D = MeshInstance3D.new()
+	var ground_mesh: BoxMesh = BoxMesh.new()
+	ground_mesh.size = Vector3(cols * TILE + 2.0, 0.4, rows * TILE + 2.0)
+	ground.mesh = ground_mesh
+	ground.material_override = grass
+	ground.position = Vector3(0, -0.2, 0)
+	add_child(ground)
+
+	# Path tiles: raised dirt strip — the real path mobs walk.
+	path_world.clear()
+	for c in path_cells:
+		var cell: Vector2i = Vector2i(int(c[0]), int(c[1]))
+		var tile: MeshInstance3D = MeshInstance3D.new()
+		var tile_mesh: BoxMesh = BoxMesh.new()
+		tile_mesh.size = Vector3(TILE * 0.96, 0.14, TILE * 0.96)
+		tile.mesh = tile_mesh
+		tile.material_override = dirt
+		var w: Vector3 = cell_to_world(cell)
+		tile.position = Vector3(w.x, 0.07, w.z)
+		add_child(tile)
+		path_world.append(Vector3(w.x, 0.35, w.z))
+
+	# Slot pads: flat stone discs on every buildable cell.
+	for y in range(rows):
+		for x in range(cols):
+			var cell: Vector2i = Vector2i(x, y)
+			if not is_slot_cell(cell):
+				continue
+			var pad: MeshInstance3D = MeshInstance3D.new()
+			var pad_mesh: CylinderMesh = CylinderMesh.new()
+			pad_mesh.top_radius = 0.62
+			pad_mesh.bottom_radius = 0.62
+			pad_mesh.height = 0.06
+			pad.mesh = pad_mesh
+			pad.material_override = pad_mat
+			var w: Vector3 = cell_to_world(cell)
+			pad.position = Vector3(w.x, 0.03, w.z)
+			add_child(pad)
+
+	# Obstacles: real meshes that block their tile.
+	for cell in obstacle_cells.keys():
+		var kind: String = obstacle_cells[cell]
+		var w: Vector3 = cell_to_world(cell)
+		_build_obstacle(kind, Vector3(w.x, 0.0, w.z))
+
+	# Core: glowing crystal at the path end.
+	var core_pos: Vector3 = cell_to_world(core_cell)
+	var core: MeshInstance3D = MeshInstance3D.new()
+	var core_mesh: CylinderMesh = CylinderMesh.new()
+	core_mesh.top_radius = 0.35
+	core_mesh.bottom_radius = 0.55
+	core_mesh.height = 1.6
+	core.mesh = core_mesh
+	core.material_override = Tower.make_material(Color(0.4, 0.8, 1.0), 0.1, 0.3, 1.8)
+	core.position = Vector3(core_pos.x, 0.8, core_pos.z)
+	add_child(core)
+	var core_ring: MeshInstance3D = MeshInstance3D.new()
+	var core_ring_mesh: TorusMesh = TorusMesh.new()
+	core_ring_mesh.inner_radius = 0.9
+	core_ring_mesh.outer_radius = 1.1
+	core_ring.mesh = core_ring_mesh
+	core_ring.material_override = Tower.make_material(Color(0.4, 0.8, 1.0), 0.0, 0.4, 1.2)
+	core_ring.rotation_degrees = Vector3(90, 0, 0)
+	core_ring.position = Vector3(core_pos.x, 0.1, core_pos.z)
+	add_child(core_ring)
+
+	# Entrance gate at the path start.
+	var ent: Vector3 = path_world[0]
+	for side in [-1.0, 1.0]:
+		var pillar: MeshInstance3D = MeshInstance3D.new()
+		var pillar_mesh: BoxMesh = BoxMesh.new()
+		pillar_mesh.size = Vector3(0.35, 2.2, 0.35)
+		pillar.mesh = pillar_mesh
+		pillar.material_override = Tower.make_material(Color(0.5, 0.45, 0.38), 0.1, 0.9)
+		var perp: Vector3 = Vector3(0, 0, 1)
+		pillar.position = ent + perp * side * 1.1 + Vector3(0, 1.1, 0)
+		add_child(pillar)
+
+
+func _build_obstacle(kind: String, pos: Vector3) -> void:
+	match kind:
+		"tree":
+			var trunk: MeshInstance3D = MeshInstance3D.new()
+			var trunk_mesh: CylinderMesh = CylinderMesh.new()
+			trunk_mesh.top_radius = 0.18
+			trunk_mesh.bottom_radius = 0.25
+			trunk_mesh.height = 0.9
+			trunk.mesh = trunk_mesh
+			trunk.material_override = Tower.make_material(Color(0.4, 0.28, 0.16), 0.0, 0.9)
+			trunk.position = pos + Vector3(0, 0.45, 0)
+			add_child(trunk)
+			var canopy: MeshInstance3D = MeshInstance3D.new()
+			var canopy_mesh: SphereMesh = SphereMesh.new()
+			canopy_mesh.radius = 0.7
+			canopy_mesh.height = 1.4
+			canopy.mesh = canopy_mesh
+			canopy.material_override = Tower.make_material(Color(0.2, 0.45, 0.2), 0.0, 0.9)
+			canopy.position = pos + Vector3(0, 1.3, 0)
+			add_child(canopy)
+		"rock":
+			var rock: MeshInstance3D = MeshInstance3D.new()
+			var rock_mesh: SphereMesh = SphereMesh.new()
+			rock_mesh.radius = 0.65
+			rock_mesh.height = 1.0
+			rock.mesh = rock_mesh
+			rock.material_override = Tower.make_material(Color(0.5, 0.5, 0.52), 0.0, 0.95)
+			rock.position = pos + Vector3(0, 0.4, 0)
+			rock.scale = Vector3(1.2, 0.8, 1.0)
+			add_child(rock)
+		"pit":
+			var pit: MeshInstance3D = MeshInstance3D.new()
+			var pit_mesh: CylinderMesh = CylinderMesh.new()
+			pit_mesh.top_radius = 0.75
+			pit_mesh.bottom_radius = 0.5
+			pit_mesh.height = 0.2
+			pit.mesh = pit_mesh
+			pit.material_override = Tower.make_material(Color(0.08, 0.07, 0.07), 0.0, 1.0)
+			pit.position = pos + Vector3(0, 0.02, 0)
+			add_child(pit)
+		_:
+			var block: MeshInstance3D = MeshInstance3D.new()
+			var block_mesh: BoxMesh = BoxMesh.new()
+			block_mesh.size = Vector3(1.0, 1.0, 1.0)
+			block.mesh = block_mesh
+			block.material_override = Tower.make_material(Color(0.45, 0.42, 0.4), 0.0, 0.9)
+			block.position = pos + Vector3(0, 0.5, 0)
+			add_child(block)
+
+
+# ---------------------------------------------------------------- camera
+
+func _build_camera() -> void:
+	camera = Camera3D.new()
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = ortho_size
+	camera.far = 200.0
+	add_child(camera)
+	# Start framed on the main entrance.
+	var ent: Vector3 = path_world[0]
+	var center: Vector3 = Vector3.ZERO
+	cam_target = ent.lerp(center, 0.35)
+	_update_camera()
+
+
+func _update_camera() -> void:
+	var offset: Vector3 = Vector3(1.0, 1.25, 1.0).normalized() * 40.0
+	camera.global_position = cam_target + offset
+	camera.look_at(cam_target, Vector3.UP)
+	camera.size = ortho_size
+
+
+func _clamp_camera() -> void:
+	var half_w: float = float(cols) * TILE * 0.5 + 4.0
+	var half_h: float = float(rows) * TILE * 0.5 + 4.0
+	cam_target.x = clampf(cam_target.x, -half_w, half_w)
+	cam_target.z = clampf(cam_target.z, -half_h, half_h)
+
+# ---------------------------------------------------------------- HUD
+
+func _make_button(text: String) -> Button:
+	var b: Button = Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	return b
+
+
+func _build_hud() -> void:
+	var layer: CanvasLayer = CanvasLayer.new()
+	add_child(layer)
+
+	# Top bar.
+	var top: PanelContainer = PanelContainer.new()
+	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top.offset_bottom = 44
+	layer.add_child(top)
+	var top_box: HBoxContainer = HBoxContainer.new()
+	top_box.add_theme_constant_override("separation", 18)
+	top.add_child(top_box)
+	_mana_label = Label.new()
+	_ether_label = Label.new()
+	_wave_label = Label.new()
+	_lives_label = Label.new()
+	top_box.add_child(_mana_label)
+	top_box.add_child(_ether_label)
+	top_box.add_child(_wave_label)
+	top_box.add_child(_lives_label)
+	var spacer: Control = Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_box.add_child(spacer)
+	_speed_button = _make_button("속도 x1")
+	_speed_button.pressed.connect(_on_speed_pressed)
+	top_box.add_child(_speed_button)
+	_mute_button = _make_button("🔊 소리")
+	_mute_button.pressed.connect(_on_mute_pressed)
+	top_box.add_child(_mute_button)
+
+	# Message label.
+	_message_label = Label.new()
+	_message_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_message_label.position = Vector2(-300, 54)
+	_message_label.size = Vector2(600, 30)
+	_message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_message_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	_message_label.add_theme_constant_override("shadow_offset_x", 1)
+	_message_label.add_theme_constant_override("shadow_offset_y", 1)
+	layer.add_child(_message_label)
+
+	# Bottom bar: summon / start wave / prep / bench.
+	var bottom: PanelContainer = PanelContainer.new()
+	bottom.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	bottom.offset_top = -64
+	layer.add_child(bottom)
+	var bottom_box: HBoxContainer = HBoxContainer.new()
+	bottom_box.add_theme_constant_override("separation", 10)
+	bottom.add_child(bottom_box)
+	_summon_button = _make_button("소환 (30 마력석)")
+	_summon_button.pressed.connect(_on_summon_pressed)
+	bottom_box.add_child(_summon_button)
+	_start_button = _make_button("웨이브 시작")
+	_start_button.pressed.connect(_on_start_wave_pressed)
+	bottom_box.add_child(_start_button)
+	_prep_label = Label.new()
+	bottom_box.add_child(_prep_label)
+	_bench_box = HBoxContainer.new()
+	_bench_box.add_theme_constant_override("separation", 6)
+	bottom_box.add_child(_bench_box)
+
+	# Selection panel (right side, hidden until a tower is selected).
+	_select_panel = PanelContainer.new()
+	_select_panel.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	_select_panel.offset_left = -260
+	_select_panel.offset_right = -12
+	_select_panel.offset_top = -140
+	_select_panel.offset_bottom = 140
+	_select_panel.visible = false
+	layer.add_child(_select_panel)
+	var sel_box: VBoxContainer = VBoxContainer.new()
+	sel_box.add_theme_constant_override("separation", 8)
+	_select_panel.add_child(sel_box)
+	_select_name = Label.new()
+	_select_name.add_theme_font_size_override("font_size", 18)
+	sel_box.add_child(_select_name)
+	_select_stats = Label.new()
+	sel_box.add_child(_select_stats)
+	_fusion_box = VBoxContainer.new()
+	_fusion_box.add_theme_constant_override("separation", 6)
+	sel_box.add_child(_fusion_box)
+	var sell_btn: Button = _make_button("판매 (+10 마력석)")
+	sell_btn.pressed.connect(_on_sell_pressed)
+	sel_box.add_child(sell_btn)
+	var close_btn: Button = _make_button("닫기")
+	close_btn.pressed.connect(_deselect)
+	sel_box.add_child(close_btn)
+
+	# Win / lose overlay.
+	_overlay = CenterContainer.new()
+	_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_overlay.visible = false
+	layer.add_child(_overlay)
+	var over_panel: PanelContainer = PanelContainer.new()
+	_overlay.add_child(over_panel)
+	var over_box: VBoxContainer = VBoxContainer.new()
+	over_box.add_theme_constant_override("separation", 12)
+	over_panel.add_child(over_box)
+	_overlay_title = Label.new()
+	_overlay_title.add_theme_font_size_override("font_size", 28)
+	_overlay_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	over_box.add_child(_overlay_title)
+	_overlay_text = Label.new()
+	_overlay_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	over_box.add_child(_overlay_text)
+	var restart_btn: Button = _make_button("다시 시작")
+	restart_btn.pressed.connect(func() -> void: get_tree().reload_current_scene())
+	over_box.add_child(restart_btn)
+
+
+func _update_hud() -> void:
+	if _mana_label == null:
+		return
+	_mana_label.text = "마력석 %d" % mana
+	_ether_label.text = "에테르 %d" % ether
+	_wave_label.text = "웨이브 %d / 10" % maxi(wave_index, 1) if wave_index > 0 else "웨이브 - / 10"
+	_lives_label.text = "생명 %d" % lives
+	if phase == "prep":
+		_prep_label.text = "준비 %.0f초" % prep_time_left
+	elif phase == "fighting":
+		_prep_label.text = "전투 중 — 적 %d" % enemies.size()
+	else:
+		_prep_label.text = ""
+	_summon_button.disabled = mana < int(data.balance.get("summonCost", 30)) or phase == "won" or phase == "lost"
+	_start_button.disabled = phase != "prep"
+	_start_button.text = "웨이브 시작" if phase == "prep" else ("전투 중" if phase == "fighting" else "—")
+
+
+func _refresh_bench() -> void:
+	if _bench_box == null:
+		return
+	for child in _bench_box.get_children():
+		child.queue_free()
+	for i in range(bench.size()):
+		var tdef: Dictionary = bench[i]
+		var b: Button = _make_button("%s (T%d)" % [str(tdef.get("name", "?")), int(tdef.get("tier", 1))])
+		var idx: int = i
+		b.pressed.connect(func() -> void: _on_bench_pressed(idx))
+		_bench_box.add_child(b)
+	if bench.is_empty():
+		var hint: Label = Label.new()
+		hint.text = "대기석 비어 있음 — 소환하세요"
+		_bench_box.add_child(hint)
+
+
+func _show_message(text: String) -> void:
+	if _message_label == null:
+		return
+	_message_label.text = text
+	_message_timer = 2.5
+
+
+# ---------------------------------------------------------------- game flow
+
+func _process(delta: float) -> void:
+	if phase == "won" or phase == "lost":
+		_tick_effects(delta)
+		return
+	if _message_timer > 0.0:
+		_message_timer -= delta
+		if _message_timer <= 0.0 and _message_label != null:
+			_message_label.text = ""
+	if phase == "prep":
+		prep_time_left -= delta
+		if prep_time_left <= 0.0:
+			start_wave(0)
+		_update_hud()
+	elif phase == "fighting":
+		_tick_spawns(delta)
+		_tick_combat(delta)
+		_update_hud()
+		if spawn_events.is_empty() and enemies.is_empty():
+			_wave_cleared()
+	_tick_effects(delta)
+
+
+func _tick_effects(delta: float) -> void:
+	for i in range(_effects.size() - 1, -1, -1):
+		var e: Dictionary = _effects[i]
+		e["time_left"] = float(e["time_left"]) - delta
+		var node: Node3D = e["node"]
+		if not is_instance_valid(node):
+			_effects.remove_at(i)
+			continue
+		var frac: float = clampf(float(e["time_left"]) / float(e["max_time"]), 0.0, 1.0)
+		node.scale = Vector3.ONE * (float(e["from_scale"]) + (1.0 - frac) * 1.6)
+		if e.has("mat"):
+			var mat: StandardMaterial3D = e["mat"]
+			var c: Color = mat.albedo_color
+			c.a = frac * 0.85
+			mat.albedo_color = c
+		if float(e["time_left"]) <= 0.0:
+			node.queue_free()
+			_effects.remove_at(i)
+
+
+func _tick_spawns(delta: float) -> void:
+	spawn_timer += delta
+	while not spawn_events.is_empty() and float(spawn_events[0]["time"]) <= spawn_timer:
+		var ev: Dictionary = spawn_events.pop_front()
+		_spawn_enemy(str(ev["enemyId"]))
+
+
+func _spawn_enemy(enemy_id: String) -> void:
+	var edef: Dictionary = data.enemy(enemy_id)
+	if edef.is_empty():
+		return
+	var hp_scale: float = pow(float(data.balance.get("enemyHpScalePerWave", 1.31)), float(wave_index - 1))
+	var enemy: Enemy = Enemy.new()
+	enemy.setup(edef, path_world, hp_scale)
+	enemy.died.connect(_on_enemy_died)
+	add_child(enemy)
+	enemy.position = path_world[0]
+	enemies.append(enemy)
+	if bool(edef.get("isBoss", false)):
+		sound.play("boss_spawn")
+		_show_message("보스 등장! %s" % str(edef.get("name", "")))
+
+
+func start_wave(early_bonus: int = -1) -> void:
+	if phase != "prep":
+		return
+	var bonus: int = 0
+	if early_bonus < 0:
+		# Auto-start at timer end: no bonus. Manual start: early bonus.
+		bonus = 0
+	else:
+		bonus = early_bonus
+	if bonus > 0:
+		mana += bonus
+		_show_message("조기 시작 보너스 +%d 마력석" % bonus)
+	wave_index += 1
+	phase = "fighting"
+	spawn_timer = 0.0
+	spawn_events.clear()
+	var wdefs: Array = data.waves_for_stage("stage-1")
+	var wdef: Dictionary = {}
+	for w in wdefs:
+		if int(w.get("waveIndex", 0)) == wave_index:
+			wdef = w
+			break
+	for group in wdef.get("spawns", []):
+		var delay: float = float(group.get("delay", 0.0))
+		var interval: float = float(group.get("interval", 1.0))
+		for i in range(int(group.get("count", 0))):
+			spawn_events.append({"time": delay + float(i) * interval, "enemyId": str(group.get("enemyId", ""))})
+	spawn_events.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["time"]) < float(b["time"]))
+	sound.play("wave_start")
+	_update_hud()
+
+
+func _wave_cleared() -> void:
+	var bonus: int = int(data.balance.get("clearBonusBase", 14)) + int(data.balance.get("clearBonusPerWave", 2)) * wave_index
+	mana += bonus
+	sound.play("wave_clear")
+	if wave_index >= 10:
+		phase = "won"
+		sound.play("stage_clear")
+		_show_overlay(true, "스테이지 클리어!", "10웨이브를 모두 막아냈습니다. 보너스 +%d 마력석" % bonus)
+	else:
+		phase = "prep"
+		prep_time_left = PREP_SECONDS
+		_show_message("웨이브 %d 클리어! 보너스 +%d 마력석" % [wave_index, bonus])
+	_update_hud()
+
+
+func _show_overlay(won: bool, title: String, text: String) -> void:
+	_overlay_title.text = title
+	_overlay_text.text = text
+	_overlay.visible = true
+
+
+func _on_enemy_died(enemy: Enemy) -> void:
+	enemies.erase(enemy)
+	kills += 1
+	var reward: int = int(enemy.def.get("reward", 1))
+	var ether_reward: int = int(enemy.def.get("etherReward", 0))
+	mana += reward
+	ether += ether_reward
+	sound.play_death(bool(enemy.def.get("isBoss", false)), bool(enemy.def.get("flying", false)), str(enemy.def.get("archetype", "basic")))
+	_spawn_hit_effect(enemy.global_position + Vector3(0, 0.6, 0), Color(1.0, 0.6, 0.2), 1.0 if not bool(enemy.def.get("isBoss", false)) else 2.2)
+	# Split trait: spawn 2 basic slimes at the same path position.
+	if "split" in enemy.def.get("traits", []) and not bool(enemy.def.get("isBoss", false)):
+		for i in range(2):
+			var edef: Dictionary = data.enemy("e-s1-basic")
+			var hp_scale: float = pow(float(data.balance.get("enemyHpScalePerWave", 1.31)), float(wave_index - 1))
+			var child: Enemy = Enemy.new()
+			child.setup(edef, path_world, hp_scale)
+			child.distance = enemy.distance
+			child.died.connect(_on_enemy_died)
+			add_child(child)
+			child.position = enemy.position
+			enemies.append(child)
+	_update_hud()
+
+
+func _on_enemy_reached_core(enemy: Enemy) -> void:
+	enemies.erase(enemy)
+	var loss: int = 5 if bool(enemy.def.get("isBoss", false)) else 1
+	lives -= loss
+	sound.play("life_lost")
+	_show_message("핵이 공격받았다! 생명 -%d" % loss)
+	enemy.queue_free()
+	if lives <= 0:
+		lives = 0
+		phase = "lost"
+		sound.play("stage_fail")
+		_show_overlay(false, "스테이지 실패", "핵이 함락되었습니다. 웨이브 %d에서 패배" % wave_index)
+	_update_hud()
+
+
+# ---------------------------------------------------------------- combat
+
+func _support_multipliers(tower: Tower) -> Vector2:
+	# Returns (attack_speed_mult, damage_mult) from nearby support towers.
+	var aspd: float = 1.0
+	var dmg: float = 1.0
+	var tpos: Vector3 = tower.global_position
+	for cell in field.keys():
+		var other: Tower = field[cell]
+		if other == tower:
+			continue
+		if str(other.def.get("damageType", "")) != "none":
+			continue
+		var dist_tiles: float = tpos.distance_to(other.global_position) / TILE
+		if dist_tiles <= float(other.def.get("range", 2.0)):
+			aspd += float(other.def.get("buffAttackSpeed", 0.0))
+			dmg += float(other.def.get("buffDamage", 0.0))
+	return Vector2(aspd, dmg)
+
+
+func _tick_combat(delta: float) -> void:
+	# Move enemies, check core arrival.
+	for i in range(enemies.size() - 1, -1, -1):
+		var e: Enemy = enemies[i]
+		if not is_instance_valid(e):
+			enemies.remove_at(i)
+			continue
+		if e.reached_core:
+			_on_enemy_reached_core(e)
+			continue
+	# Towers fire.
+	for cell in field.keys():
+		var tower: Tower = field[cell]
+		if not is_instance_valid(tower):
+			continue
+		var atk_speed: float = float(tower.def.get("attackSpeed", 0.0))
+		if atk_speed <= 0.0:
+			continue
+		tower.cooldown -= delta
+		var target: Enemy = _find_target(tower)
+		if target != null:
+			tower.aim_at(target.global_position)
+			if tower.cooldown <= 0.0:
+				var mult: Vector2 = _support_multipliers(tower)
+				tower.cooldown = 1.0 / (atk_speed * mult.x)
+				_fire_tower(tower, target, mult.y)
+
+
+func _find_target(tower: Tower) -> Enemy:
+	var best: Enemy = null
+	var best_progress: float = -1.0
+	var range_tiles: float = float(tower.def.get("range", 3.0))
+	for e in enemies:
+		if not is_instance_valid(e) or not e.alive:
+			continue
+		var dist_tiles: float = tower.global_position.distance_to(e.global_position) / TILE
+		if dist_tiles > range_tiles:
+			continue
+		if e.distance > best_progress:
+			best_progress = e.distance
+			best = e
+	return best
+
+
+func _fire_tower(tower: Tower, target: Enemy, damage_mult: float) -> void:
+	tower.flash()
+	sound.play_attack(str(tower.def.get("damageType", "physical")))
+	var chain: int = int(tower.def.get("chainTargets", 0))
+	if chain > 0:
+		# Chain lightning: instant hits on the target + nearest others.
+		var hits: Array = [target]
+		var others: Array = []
+		for e in enemies:
+			if e != target and is_instance_valid(e) and e.alive:
+				others.append(e)
+		others.sort_custom(func(a: Enemy, b: Enemy) -> bool: return target.global_position.distance_to(a.global_position) < target.global_position.distance_to(b.global_position))
+		for i in range(mini(chain, others.size())):
+			hits.append(others[i])
+		for h in hits:
+			_apply_hit(h, tower, damage_mult, h != target)
+		_spawn_hit_effect(target.global_position + Vector3(0, 0.8, 0), Color(1.0, 0.85, 0.3), 0.9)
+		return
+	var proj: Projectile = Projectile.new()
+	proj.setup(tower.muzzle_world_position(), target, float(tower.def.get("damage", 0)) * damage_mult, str(tower.def.get("damageType", "physical")), tower.def, self)
+	add_child(proj)
+
+
+func _apply_hit(enemy: Enemy, tower: Tower, damage_mult: float, chained: bool) -> void:
+	var base: float = float(tower.def.get("damage", 0)) * damage_mult
+	if chained:
+		base *= 0.5
+	enemy.take_damage(base, str(tower.def.get("damageType", "physical")), tower.def)
+
+
+func _on_projectile_hit(proj: Projectile, target: Enemy) -> void:
+	if not is_instance_valid(target) or not target.alive:
+		return
+	var tower_def: Dictionary = proj.attacker_def
+	var dmg: float = proj.damage
+	# Recompute with the projectile's stored damage (already includes mult).
+	target.take_damage(dmg, proj.damage_type, tower_def)
+	var color: Color = Color(1, 0.9, 0.4)
+	match proj.damage_type:
+		"fire":
+			color = Color(1.0, 0.45, 0.15)
+		"frost":
+			color = Color(0.45, 0.75, 1.0)
+		"spark":
+			color = Color(1.0, 0.85, 0.25)
+	_spawn_hit_effect(target.global_position + Vector3(0, 0.7, 0), color, 0.55)
+
+
+func _spawn_hit_effect(pos: Vector3, color: Color, size: float) -> void:
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = Color(color.r, color.g, color.b, 0.85)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.emission_enabled = true
+	mat.emission = color
+	mat.emission_energy_multiplier = 2.0
+	var mesh: MeshInstance3D = MeshInstance3D.new()
+	var sphere: SphereMesh = SphereMesh.new()
+	sphere.radius = 0.3 * size
+	sphere.height = 0.6 * size
+	mesh.mesh = sphere
+	mesh.material_override = mat
+	mesh.position = pos
+	add_child(mesh)
+	_effects.append({"node": mesh, "time_left": 0.25, "max_time": 0.25, "from_scale": 1.0, "mat": mat})
+
+
+# ---------------------------------------------------------------- summon / bench / placement
+
+func _on_summon_pressed() -> void:
+	var cost: int = int(data.balance.get("summonCost", 30))
+	if mana < cost:
+		_show_message("마력석이 부족합니다")
+		return
+	mana -= cost
+	var ids: Array = data.tier1_ids()
+	var picked: String = ids[_rng.randi_range(0, ids.size() - 1)]
+	bench.append(data.tower(picked))
+	sound.play("summon")
+	_show_message("소환! %s (대기석으로)" % str(data.tower(picked).get("name", "?")))
+	_refresh_bench()
+	_update_hud()
+
+
+func _on_bench_pressed(idx: int) -> void:
+	if idx < 0 or idx >= bench.size():
+		return
+	if not placing_def.is_empty() and placing_def == bench[idx]:
+		_cancel_placing()
+		return
+	placing_def = bench[idx]
+	_deselect()
+	_show_message("%s 배치 중 — 빈 패드를 클릭하세요" % str(placing_def.get("name", "?")))
+	_show_ghost()
+
+
+func _cancel_placing() -> void:
+	placing_def = {}
+	_hide_ghost()
+
+
+func _show_ghost() -> void:
+	_hide_ghost()
+	ghost = Node3D.new()
+	var cyl: MeshInstance3D = MeshInstance3D.new()
+	var mesh: CylinderMesh = CylinderMesh.new()
+	mesh.top_radius = 0.7
+	mesh.bottom_radius = 0.8
+	mesh.height = 1.0
+	cyl.mesh = mesh
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = Color(0.4, 0.9, 0.4, 0.45)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cyl.material_override = mat
+	ghost.add_child(cyl)
+	add_child(ghost)
+
+
+func _hide_ghost() -> void:
+	if ghost != null and is_instance_valid(ghost):
+		ghost.queue_free()
+	ghost = null
+
+
+func _place_tower_at(cell: Vector2i) -> bool:
+	if placing_def.is_empty():
+		return false
+	if not is_slot_cell(cell) or field.has(cell):
+		_show_message("여기에는 지을 수 없습니다")
+		return false
+	var tower: Tower = Tower.new()
+	tower.setup(placing_def, cell)
+	add_child(tower)
+	tower.position = cell_to_world(cell)
+	field[cell] = tower
+	bench.erase(placing_def)
+	_cancel_placing()
+	sound.play("click")
+	_refresh_bench()
+	_update_hud()
+	return true
+
+
+# ---------------------------------------------------------------- selection / fusion / sell
+
+func _select_tower(tower: Tower) -> void:
+	_deselect()
+	selected_tower = tower
+	tower.set_selected(true)
+	_refresh_selection()
+	_select_panel.visible = true
+
+
+func _deselect() -> void:
+	if selected_tower != null and is_instance_valid(selected_tower):
+		selected_tower.set_selected(false)
+	selected_tower = null
+	if _select_panel != null:
+		_select_panel.visible = false
+
+
+func _refresh_selection() -> void:
+	if selected_tower == null or _select_name == null:
+		return
+	var tdef: Dictionary = selected_tower.def
+	_select_name.text = "%s (T%d)" % [str(tdef.get("name", "?")), int(tdef.get("tier", 1))]
+	_select_stats.text = "공격력 %s · 공격속도 %s · 사거리 %s\n속성 %s · 역할 %s" % [
+		str(tdef.get("damage", "-")), str(tdef.get("attackSpeed", "-")),
+		str(tdef.get("range", "-")), str(tdef.get("damageType", "-")),
+		str(tdef.get("role", "-")),
+	]
+	for child in _fusion_box.get_children():
+		child.queue_free()
+	var anchor_id: String = str(tdef.get("id", ""))
+	var any_recipe: bool = false
+	for recipe in data.recipes_with_ingredient(anchor_id):
+		any_recipe = true
+		var result_def: Dictionary = data.tower(str(recipe.get("resultId", "")))
+		var needs: Array = []
+		for ing in recipe.get("ingredients", []):
+			var need_id: String = str(ing.get("towerId", ""))
+			var need_count: int = int(ing.get("count", 1))
+			if need_id == anchor_id:
+				need_count -= 1
+			if need_count > 0:
+				needs.append({"id": need_id, "count": need_count})
+		var available: bool = _can_fuse(needs)
+		var label_text: String = "융합 → %s" % str(result_def.get("name", "?"))
+		if not needs.is_empty():
+			var parts: Array = []
+			for n in needs:
+				parts.append("%s x%d" % [str(data.tower(n["id"]).get("name", n["id"])), int(n["count"])])
+			label_text += " (필요: %s)" % ", ".join(parts)
+		if not available:
+			label_text += " — 재료 부족"
+		var b: Button = _make_button(label_text)
+		b.disabled = not available
+		var rec: Dictionary = recipe
+		b.pressed.connect(func() -> void: _fuse_selected(rec))
+		_fusion_box.add_child(b)
+	if not any_recipe:
+		var none_label: Label = Label.new()
+		none_label.text = "이 타워로는 융합할 수 없습니다"
+		_fusion_box.add_child(none_label)
+
+
+func _count_available(tower_id: String) -> int:
+	var count: int = 0
+	for tdef in bench:
+		if str(tdef.get("id", "")) == tower_id:
+			count += 1
+	for cell in field.keys():
+		var t: Tower = field[cell]
+		if t != selected_tower and is_instance_valid(t) and str(t.def.get("id", "")) == tower_id:
+			count += 1
+	return count
+
+
+func _can_fuse(needs: Array) -> bool:
+	for n in needs:
+		if _count_available(str(n["id"])) < int(n["count"]):
+			return false
+	return true
+
+
+func _fuse_selected(recipe: Dictionary) -> void:
+	if selected_tower == null:
+		return
+	var anchor_id: String = str(selected_tower.def.get("id", ""))
+	var needs: Array = []
+	for ing in recipe.get("ingredients", []):
+		var need_id: String = str(ing.get("towerId", ""))
+		var need_count: int = int(ing.get("count", 1))
+		if need_id == anchor_id:
+			need_count -= 1
+		if need_count > 0:
+			needs.append({"id": need_id, "count": need_count})
+	if not _can_fuse(needs):
+		_show_message("재료가 부족합니다")
+		return
+	# Consume partners: bench first, then field.
+	for n in needs:
+		var remaining: int = int(n["count"])
+		for i in range(bench.size() - 1, -1, -1):
+			if remaining <= 0:
+				break
+			if str(bench[i].get("id", "")) == str(n["id"]):
+				bench.remove_at(i)
+				remaining -= 1
+		if remaining > 0:
+			for cell in field.keys():
+				if remaining <= 0:
+					break
+				var t: Tower = field[cell]
+				if t != selected_tower and is_instance_valid(t) and str(t.def.get("id", "")) == str(n["id"]):
+					field.erase(cell)
+					t.queue_free()
+					remaining -= 1
+	# Upgrade the anchor in place.
+	var result_def: Dictionary = data.tower(str(recipe.get("resultId", "")))
+	var cell: Vector2i = selected_tower.slot
+	var pos: Vector3 = selected_tower.global_position
+	selected_tower.queue_free()
+	field.erase(cell)
+	var upgraded: Tower = Tower.new()
+	upgraded.setup(result_def, cell)
+	add_child(upgraded)
+	upgraded.position = pos
+	field[cell] = upgraded
+	discovered_recipes[str(recipe.get("resultId", ""))] = true
+	sound.play("fusion")
+	_spawn_hit_effect(pos + Vector3(0, 1.0, 0), Color(1.0, 0.85, 0.3), 1.4)
+	_show_message("융합 성공! %s" % str(result_def.get("name", "?")))
+	_select_tower(upgraded)
+	_refresh_bench()
+	_update_hud()
+
+
+func _on_sell_pressed() -> void:
+	if selected_tower == null:
+		return
+	var cell: Vector2i = selected_tower.slot
+	field.erase(cell)
+	selected_tower.queue_free()
+	mana += int(data.balance.get("sellRefund", 10))
+	_deselect()
+	sound.play("click")
+	_show_message("판매 완료 (+%d 마력석)" % int(data.balance.get("sellRefund", 10)))
+	_update_hud()
+
+
+# ---------------------------------------------------------------- input
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event
+		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
+			ortho_size = clampf(ortho_size - 2.0, 12.0, 40.0)
+			_update_camera()
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
+			ortho_size = clampf(ortho_size + 2.0, 12.0, 40.0)
+			_update_camera()
+		elif mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed:
+				_pressing = true
+				_dragging = false
+				_press_pos = mb.position
+			else:
+				if _pressing and not _dragging:
+					_on_click(mb.position)
+				_pressing = false
+				_dragging = false
+	elif event is InputEventMouseMotion:
+		var mm: InputEventMouseMotion = event
+		if _pressing:
+			if mm.position.distance_to(_press_pos) > 8.0:
+				_dragging = true
+			if _dragging:
+				# Pan the camera with the drag.
+				var dx: float = -mm.relative.x
+				var dy: float = -mm.relative.y
+				var scale_f: float = ortho_size / 720.0
+				var right: Vector3 = camera.global_transform.basis.x
+				var up: Vector3 = camera.global_transform.basis.y
+				var move: Vector3 = (right * dx + up * dy) * scale_f
+				move.y = 0.0
+				cam_target += move
+				_clamp_camera()
+				_update_camera()
+		_update_ghost_hover(mm.position)
+
+
+func _ray_to_ground(screen_pos: Vector2) -> Vector3:
+	var origin: Vector3 = camera.project_ray_origin(screen_pos)
+	var dir: Vector3 = camera.project_ray_normal(screen_pos)
+	if absf(dir.y) < 0.0001:
+		return Vector3.INF
+	var t: float = -origin.y / dir.y
+	if t < 0.0:
+		return Vector3.INF
+	return origin + dir * t
+
+
+func _update_ghost_hover(screen_pos: Vector2) -> void:
+	if ghost == null or placing_def.is_empty():
+		return
+	var ground: Vector3 = _ray_to_ground(screen_pos)
+	if ground == Vector3.INF:
+		ghost.visible = false
+		return
+	ghost.visible = true
+	var cell: Vector2i = world_to_cell(ground)
+	if is_slot_cell(cell) and not field.has(cell):
+		ghost.global_position = cell_to_world(cell)
+	else:
+		ghost.global_position = Vector3(ground.x, 0.0, ground.z)
+
+
+func _on_click(screen_pos: Vector2) -> void:
+	if phase == "won" or phase == "lost":
+		return
+	var ground: Vector3 = _ray_to_ground(screen_pos)
+	if ground == Vector3.INF:
+		return
+	var cell: Vector2i = world_to_cell(ground)
+	# Clicked a placed tower? Select it.
+	for key in field.keys():
+		var t: Tower = field[key]
+		if is_instance_valid(t) and t.global_position.distance_to(ground) < 1.1:
+			if not placing_def.is_empty():
+				return
+			_select_tower(t)
+			sound.play("click")
+			return
+	if not placing_def.is_empty():
+		_place_tower_at(cell)
+		return
+	# Clicked empty ground: deselect.
+	_deselect()
+
+
+func _on_speed_pressed() -> void:
+	speed_level = speed_level % 3 + 1
+	Engine.time_scale = float(speed_level)
+	_speed_button.text = "속도 x%d" % speed_level
+
+
+func _on_mute_pressed() -> void:
+	sound.set_muted(not sound.muted)
+	_mute_button.text = "🔇 음소거" if sound.muted else "🔊 소리"
+
+
+func _on_start_wave_pressed() -> void:
+	if phase != "prep":
+		return
+	var bonus: int = mini(8, 2 * int(prep_time_left / 5.0))
+	start_wave(bonus)
+
+
+# ---------------------------------------------------------------- headless smoke-test helpers
+
+## Fast-forwards the battle for testing: places starter towers and
+## auto-starts waves. Returns a stats dictionary.
+func debug_simulate() -> Dictionary:
+	# Place 3 summoned towers on the first free slots.
+	for i in range(3):
+		if mana < int(data.balance.get("summonCost", 30)):
+			break
+		_on_summon_pressed()
+		if bench.is_empty():
+			break
+		placing_def = bench[0]
+		for y in range(rows):
+			var placed: bool = false
+			for x in range(cols):
+				var cell: Vector2i = Vector2i(x, y)
+				if is_slot_cell(cell) and not field.has(cell):
+					_place_tower_at(cell)
+					placed = true
+					break
+			if placed:
+				break
+		_cancel_placing()
+	return {"mana": mana, "bench": bench.size(), "field": field.size(), "wave": wave_index, "phase": phase}

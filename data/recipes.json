@@ -1,0 +1,691 @@
+{
+  "version": 2,
+  "recipes": [
+    {
+      "resultId": "2-A",
+      "ingredients": [
+        {
+          "towerId": "1-A",
+          "count": 2
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "2-B",
+      "ingredients": [
+        {
+          "towerId": "1-A",
+          "count": 1
+        },
+        {
+          "towerId": "1-D",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "2-C",
+      "ingredients": [
+        {
+          "towerId": "1-A",
+          "count": 1
+        },
+        {
+          "towerId": "1-E",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "2-D",
+      "ingredients": [
+        {
+          "towerId": "1-B",
+          "count": 2
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "2-E",
+      "ingredients": [
+        {
+          "towerId": "1-B",
+          "count": 1
+        },
+        {
+          "towerId": "1-F",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "2-F",
+      "ingredients": [
+        {
+          "towerId": "1-B",
+          "count": 1
+        },
+        {
+          "towerId": "1-D",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "2-G",
+      "ingredients": [
+        {
+          "towerId": "1-C",
+          "count": 2
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "2-H",
+      "ingredients": [
+        {
+          "towerId": "1-C",
+          "count": 1
+        },
+        {
+          "towerId": "1-E",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "2-I",
+      "ingredients": [
+        {
+          "towerId": "1-C",
+          "count": 1
+        },
+        {
+          "towerId": "1-F",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "3-A",
+      "ingredients": [
+        {
+          "towerId": "2-A",
+          "count": 1
+        },
+        {
+          "towerId": "2-D",
+          "count": 1
+        },
+        {
+          "towerId": "1-A",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "3-B",
+      "ingredients": [
+        {
+          "towerId": "2-B",
+          "count": 1
+        },
+        {
+          "towerId": "2-F",
+          "count": 1
+        },
+        {
+          "towerId": "1-D",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "3-C",
+      "ingredients": [
+        {
+          "towerId": "2-C",
+          "count": 1
+        },
+        {
+          "towerId": "2-H",
+          "count": 1
+        },
+        {
+          "towerId": "1-E",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "3-D",
+      "ingredients": [
+        {
+          "towerId": "2-E",
+          "count": 1
+        },
+        {
+          "towerId": "2-I",
+          "count": 1
+        },
+        {
+          "towerId": "1-F",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "3-E",
+      "ingredients": [
+        {
+          "towerId": "2-G",
+          "count": 1
+        },
+        {
+          "towerId": "2-H",
+          "count": 1
+        },
+        {
+          "towerId": "1-C",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "3-F",
+      "ingredients": [
+        {
+          "towerId": "2-D",
+          "count": 1
+        },
+        {
+          "towerId": "2-H",
+          "count": 1
+        },
+        {
+          "towerId": "1-E",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "3-G",
+      "ingredients": [
+        {
+          "towerId": "2-B",
+          "count": 1
+        },
+        {
+          "towerId": "2-C",
+          "count": 1
+        },
+        {
+          "towerId": "1-C",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "3-H",
+      "ingredients": [
+        {
+          "towerId": "2-I",
+          "count": 1
+        },
+        {
+          "towerId": "2-C",
+          "count": 1
+        },
+        {
+          "towerId": "1-F",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "4-A",
+      "ingredients": [
+        {
+          "towerId": "3-A",
+          "count": 1
+        },
+        {
+          "towerId": "2-D",
+          "count": 1
+        },
+        {
+          "towerId": "1-C",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "4-B",
+      "ingredients": [
+        {
+          "towerId": "3-B",
+          "count": 1
+        },
+        {
+          "towerId": "3-D",
+          "count": 1
+        },
+        {
+          "towerId": "1-D",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "4-C",
+      "ingredients": [
+        {
+          "towerId": "3-C",
+          "count": 1
+        },
+        {
+          "towerId": "3-E",
+          "count": 1
+        },
+        {
+          "towerId": "1-E",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "4-D",
+      "ingredients": [
+        {
+          "towerId": "3-A",
+          "count": 1
+        },
+        {
+          "towerId": "3-E",
+          "count": 1
+        },
+        {
+          "towerId": "2-A",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "4-E",
+      "ingredients": [
+        {
+          "towerId": "3-B",
+          "count": 1
+        },
+        {
+          "towerId": "3-C",
+          "count": 1
+        },
+        {
+          "towerId": "1-F",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "4-F",
+      "ingredients": [
+        {
+          "towerId": "3-F",
+          "count": 1
+        },
+        {
+          "towerId": "2-E",
+          "count": 1
+        },
+        {
+          "towerId": "1-C",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "4-G",
+      "ingredients": [
+        {
+          "towerId": "3-G",
+          "count": 1
+        },
+        {
+          "towerId": "3-B",
+          "count": 1
+        },
+        {
+          "towerId": "1-A",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "4-H",
+      "ingredients": [
+        {
+          "towerId": "3-H",
+          "count": 1
+        },
+        {
+          "towerId": "3-D",
+          "count": 1
+        },
+        {
+          "towerId": "1-E",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "5-A",
+      "ingredients": [
+        {
+          "towerId": "4-A",
+          "count": 1
+        },
+        {
+          "towerId": "4-D",
+          "count": 1
+        },
+        {
+          "towerId": "3-A",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "5-B",
+      "ingredients": [
+        {
+          "towerId": "4-B",
+          "count": 1
+        },
+        {
+          "towerId": "4-E",
+          "count": 1
+        },
+        {
+          "towerId": "3-B",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "5-C",
+      "ingredients": [
+        {
+          "towerId": "4-C",
+          "count": 1
+        },
+        {
+          "towerId": "4-E",
+          "count": 1
+        },
+        {
+          "towerId": "4-F",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "5-D",
+      "ingredients": [
+        {
+          "towerId": "4-D",
+          "count": 1
+        },
+        {
+          "towerId": "4-C",
+          "count": 1
+        },
+        {
+          "towerId": "3-E",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "5-E",
+      "ingredients": [
+        {
+          "towerId": "4-G",
+          "count": 1
+        },
+        {
+          "towerId": "4-H",
+          "count": 1
+        },
+        {
+          "towerId": "3-G",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "5-F",
+      "ingredients": [
+        {
+          "towerId": "4-F",
+          "count": 1
+        },
+        {
+          "towerId": "4-H",
+          "count": 1
+        },
+        {
+          "towerId": "3-F",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "6-A",
+      "ingredients": [
+        {
+          "towerId": "5-A",
+          "count": 1
+        },
+        {
+          "towerId": "5-D",
+          "count": 1
+        },
+        {
+          "towerId": "4-A",
+          "count": 1
+        },
+        {
+          "towerId": "1-F",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "6-B",
+      "ingredients": [
+        {
+          "towerId": "5-B",
+          "count": 1
+        },
+        {
+          "towerId": "5-A",
+          "count": 1
+        },
+        {
+          "towerId": "4-B",
+          "count": 1
+        },
+        {
+          "towerId": "1-D",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "6-C",
+      "ingredients": [
+        {
+          "towerId": "5-C",
+          "count": 1
+        },
+        {
+          "towerId": "5-D",
+          "count": 1
+        },
+        {
+          "towerId": "4-C",
+          "count": 1
+        },
+        {
+          "towerId": "1-E",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "6-D",
+      "ingredients": [
+        {
+          "towerId": "5-D",
+          "count": 1
+        },
+        {
+          "towerId": "5-B",
+          "count": 1
+        },
+        {
+          "towerId": "5-C",
+          "count": 1
+        },
+        {
+          "towerId": "1-C",
+          "count": 1
+        }
+      ],
+      "isHidden": false
+    },
+    {
+      "resultId": "H-1",
+      "ingredients": [
+        {
+          "towerId": "1-A",
+          "count": 1
+        },
+        {
+          "towerId": "2-A",
+          "count": 1
+        },
+        {
+          "towerId": "3-A",
+          "count": 1
+        },
+        {
+          "towerId": "4-D",
+          "count": 1
+        }
+      ],
+      "isHidden": true
+    },
+    {
+      "resultId": "H-2",
+      "ingredients": [
+        {
+          "towerId": "1-B",
+          "count": 1
+        },
+        {
+          "towerId": "2-H",
+          "count": 1
+        },
+        {
+          "towerId": "4-E",
+          "count": 1
+        },
+        {
+          "towerId": "1-C",
+          "count": 1
+        }
+      ],
+      "isHidden": true
+    },
+    {
+      "resultId": "H-3",
+      "ingredients": [
+        {
+          "towerId": "1-D",
+          "count": 1
+        },
+        {
+          "towerId": "1-E",
+          "count": 1
+        },
+        {
+          "towerId": "1-F",
+          "count": 1
+        },
+        {
+          "towerId": "3-E",
+          "count": 1
+        }
+      ],
+      "isHidden": true
+    },
+    {
+      "resultId": "H-4",
+      "ingredients": [
+        {
+          "towerId": "1-C",
+          "count": 1
+        },
+        {
+          "towerId": "3-G",
+          "count": 1
+        },
+        {
+          "towerId": "5-D",
+          "count": 1
+        },
+        {
+          "towerId": "1-E",
+          "count": 1
+        }
+      ],
+      "isHidden": true
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+# .godot/ is the editor import cache — regenerates on open.
+.godot/
+# Godot 4 import metadata is kept (needed for reproducible imports).
+# OS/editor junk
+.DS_Store
+Thumbs.db
+*.tmp
