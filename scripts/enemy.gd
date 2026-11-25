@@ -36,10 +36,30 @@ var _body_mat: StandardMaterial3D = null
 var _body_base_y: float = 1.0 # basic slime is pre-squashed (0.75)
 var _wing_l: MeshInstance3D = null
 var _wing_r: MeshInstance3D = null
-var _hp_bg: Sprite3D = null
 var _hp_fg: Sprite3D = null
+var _hp_mat: ShaderMaterial = null
 
 static var _white_tex: Texture2D = null
+static var _hp_shader_res: Shader = null
+
+
+## One-quad HP bar shader: a single Sprite3D draws both the dark
+## background and the red fill (split by UV.x < frac), so each enemy's
+## HP bar costs 1 draw call instead of 2.
+static func _hp_shader() -> Shader:
+	if _hp_shader_res == null:
+		var sh := Shader.new()
+		sh.code = """shader_type spatial;
+render_mode unshaded, cull_disabled;
+uniform float frac : hint_range(0.0, 1.0) = 1.0;
+uniform vec4 col_fg : source_color = vec4(1.0, 0.32, 0.32, 0.95);
+uniform vec4 col_bg : source_color = vec4(0.1, 0.1, 0.1, 0.9);
+void fragment() {
+	ALBEDO = UV.x < frac ? col_fg.rgb : col_bg.rgb;
+}
+"""
+		_hp_shader_res = sh
+	return _hp_shader_res
 
 
 static func white_texture() -> Texture2D:
@@ -257,7 +277,17 @@ func _build_model() -> void:
 		# archetype color.
 		if archetype != "special":
 			_body.material_override = _body_mat
+		# Only bosses cast shadows (1 draw in the shadow pass); small
+		# mobs do not — their shadows cost more than they add.
+		_body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if bool(def.get("isBoss", false)) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(_body)
+
+	# Draw-call optimization: merge the small static detail parts
+	# (ears, legs, snout, tusks, spikes, cap, dots, crown, eyes,
+	# leaf) into at most two meshes (matte + ether-glow). The body
+	# stays separate (squash animation + hit flash) and the wings
+	# stay separate (flap animation).
+	var _merged: Dictionary = MeshMerge.merge_groups(self, [_body, _wing_l, _wing_r], [], DesignTokens.ETHER)
 
 	# Name label (bosses only, to keep the field clean).
 	if bool(def.get("isBoss", false)):
@@ -280,25 +310,24 @@ func _make_wing(s: float, side: float) -> MeshInstance3D:
 	wing_mesh.size = Vector3(0.7 * s, 0.04 * s, 0.4 * s)
 	wing.mesh = wing_mesh
 	wing.material_override = Tower.make_material(Color(0.55, 0.5, 0.75, 0.85), 0.0, 0.7)
+	wing.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	wing.position = Vector3(0.55 * side * s, 0.95 * s, 0)
 	add_child(wing)
 	return wing
 
 
 func _build_hp_bar() -> void:
-	_hp_bg = Sprite3D.new()
-	_hp_bg.texture = white_texture()
-	_hp_bg.modulate = Color(0.1, 0.1, 0.1, 0.9)
-	_hp_bg.pixel_size = 0.01
-	_hp_bg.position = Vector3(0, 1.7, 0)
-	_hp_bg.scale = Vector3(1.2, 0.12, 1)
-	add_child(_hp_bg)
+	# One quad, one draw call: the shader splits it into dark
+	# background + red fill by UV.x (see _hp_shader).
 	_hp_fg = Sprite3D.new()
 	_hp_fg.texture = white_texture()
-	_hp_fg.modulate = Color(1.0, 0.322, 0.322, 0.95) # danger fill (ch. 12)
 	_hp_fg.pixel_size = 0.01
 	_hp_fg.position = Vector3(0, 1.7, 0.01)
 	_hp_fg.scale = Vector3(1.2, 0.12, 1)
+	var sm := ShaderMaterial.new()
+	sm.shader = _hp_shader()
+	_hp_fg.material_override = sm
+	_hp_mat = sm
 	add_child(_hp_fg)
 	if bool(def.get("isBoss", false)):
 		# Boss danger ring at the base — bosses read first (ch. 3).
@@ -308,6 +337,7 @@ func _build_hp_bar() -> void:
 		boss_ring_mesh.outer_radius = 1.0
 		boss_ring.mesh = boss_ring_mesh
 		boss_ring.material_override = Tower.make_material(DesignTokens.DANGER, 0.0, 0.5, 0.8)
+		boss_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		boss_ring.rotation_degrees = Vector3(90, 0, 0)
 		boss_ring.scale = Vector3(1.0, 1.0, 0.5)
 		boss_ring.position = Vector3(0, 0.06, 0)
@@ -371,12 +401,9 @@ func _process(delta: float) -> void:
 		_flash_time -= delta
 		if _flash_time <= 0.0 and _body_mat != null:
 			_body_mat.emission_enabled = false
-	# HP bar.
-	if _hp_fg != null:
-		var frac: float = clampf(hp / max_hp, 0.0, 1.0)
-		_hp_fg.scale = Vector3(1.2 * frac, 0.12, 1)
-		_hp_fg.position.x = -0.6 * (1.0 - frac)
-		_hp_fg.modulate = Color(1.0, 0.322, 0.322, 0.95) # danger fill (ch. 12)
+	# HP bar (shader split: dark background + danger-red fill).
+	if _hp_mat != null:
+		_hp_mat.set_shader_parameter("frac", clampf(hp / max_hp, 0.0, 1.0))
 
 
 func _pos_at(dist: float) -> Vector3:

@@ -35,7 +35,9 @@ func setup(tdef: Dictionary) -> void:
 	cam.fov = 32.0
 	cam.current = true
 	vp.add_child(cam)
-	cam.look_at(Vector3(0, 0.85, 0), Vector3.UP)
+	# setup() runs before this preview enters the tree, so use
+	# look_at_from_position() (plain look_at() errors outside the tree).
+	cam.look_at_from_position(Vector3(2.6, 2.3, 2.6), Vector3(0, 0.85, 0), Vector3.UP)
 	_tower = Tower.new()
 	vp.add_child(_tower)
 	_tower.setup(tdef, Vector2i(-1, -1))

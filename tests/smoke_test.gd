@@ -10,6 +10,7 @@ var _failures: Array = []
 var _step: int = 0
 var _battle: Battle = null
 var _frames: int = 0
+var _max_draw: int = 0
 
 
 func _check(cond: bool, label: String) -> void:
@@ -87,6 +88,7 @@ func _process(_delta: float) -> void:
 			_frames += 1
 			if _frames % 30 == 0:
 				_check_path_drift()
+				_sample_draw_calls()
 			if _battle.phase != "fighting":
 				Engine.time_scale = 1.0
 				_check(_battle.phase == "prep", "wave 1 cleared, back to prep (phase=%s, wave=%d, lives=%d, kills=%d)" % [_battle.phase, _battle.wave_index, _battle.lives, _battle.kills])
@@ -140,10 +142,13 @@ func _process(_delta: float) -> void:
 			_frames += 1
 			if _frames % 30 == 0:
 				_check_path_drift()
+				_sample_draw_calls()
 			if _battle.phase != "fighting":
 				Engine.time_scale = 1.0
 				_check(_battle.wave_index == 2, "wave 2 cleared (wave=%d, lives=%d, kills=%d)" % [_battle.wave_index, _battle.lives, _battle.kills])
 				_check(_battle.lives == 20, "no lives lost through wave 2 (lives=%d)" % _battle.lives)
+				_check(_max_draw < 200, "sampled live draw calls < 200 (max %d)" % _max_draw)
+				_busy_snapshot()
 				_finish()
 			elif _frames > 60 * 180:
 				Engine.time_scale = 1.0
@@ -169,3 +174,37 @@ func _check_path_drift() -> void:
 			_failures.append("enemy drifted %.2f off path" % best)
 			print("[FAIL] enemy drifted %.2f off path" % best)
 			return
+
+
+## Tracks the worst static draw-call estimate seen while waves run.
+func _sample_draw_calls() -> void:
+	var est: Dictionary = _battle.estimate_draw_calls()
+	_max_draw = maxi(_max_draw, int(est["total"]))
+
+
+## Busy-combat projection: 12 towers on the field + 20 live enemies.
+## The M1 pass criterion is <200 draw calls in Stage 1 combat.
+func _busy_snapshot() -> void:
+	var b: Battle = _battle
+	while b.field.size() < 12:
+		b.bench.append(b.data.tower("1-A"))
+		b.placing_def = b.bench[b.bench.size() - 1]
+		var done: bool = false
+		for y in range(b.rows):
+			for x in range(b.cols):
+				var cell: Vector2i = Vector2i(x, y)
+				if b.is_slot_cell(cell) and not b.field.has(cell):
+					if b._place_tower_at(cell):
+						done = true
+						break
+			if done:
+				break
+		b._cancel_placing()
+		if not done:
+			break
+	for i in range(20):
+		b._spawn_enemy("e-s1-basic")
+	var est: Dictionary = b.estimate_draw_calls()
+	print("[drawcalls] busy snapshot (towers=%d enemies=%d): base=%d shadow=%d total~%d" % [b.field.size(), b.enemies.size(), int(est["base"]), int(est["shadow"]), int(est["total"])])
+	_check(int(est["total"]) < 200, "busy-scene estimate < 200 (got %d)" % int(est["total"]))
+	print("[drawcalls] sampled live max during waves 1-2: %d" % _max_draw)

@@ -30,6 +30,7 @@ func setup(from_pos: Vector3, target_enemy: Enemy, dmg: float, dtype: String, at
 	sphere.height = 0.32
 	mesh.mesh = sphere
 	mesh.material_override = Tower.make_material(color, 0.0, 0.3, 2.5)
+	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Streak: elongated along the flight axis (guide ch. 13 — a line +
 	# a core point). Same single mesh, no extra draw calls.
 	mesh.scale = Vector3(0.7, 0.7, 2.4)

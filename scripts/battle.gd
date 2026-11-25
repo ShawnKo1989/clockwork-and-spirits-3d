@@ -45,6 +45,7 @@ var selected_tower: Tower = null
 var placing_def: Dictionary = {}
 var ghost: Node3D = null
 var ghost_ring: MeshInstance3D = null
+var _pad_mesh: MeshInstance3D = null # merged slot pads (hidden unless placing)
 
 var camera: Camera3D = null
 var cam_target: Vector3 = Vector3.ZERO
@@ -181,14 +182,14 @@ func _build_terrain() -> void:
 	# dirt path, wood slot borders. Brightness hierarchy (ch. 3): the
 	# field stays the darkest layer so towers and enemies read first.
 	var grass: StandardMaterial3D = Tower.make_material(DesignTokens.GRASS, 0.0, 0.95)
-	var pad_mat: StandardMaterial3D = Tower.make_material(DesignTokens.PAD_WOOD, 0.1, 0.9)
 
-	# Ground slab.
+	# Ground slab (never casts shadows — it is the shadow receiver).
 	var ground: MeshInstance3D = MeshInstance3D.new()
 	var ground_mesh: BoxMesh = BoxMesh.new()
 	ground_mesh.size = Vector3(cols * TILE + 2.0, 0.4, rows * TILE + 2.0)
 	ground.mesh = ground_mesh
 	ground.material_override = grass
+	ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	ground.position = Vector3(0, -0.2, 0)
 	add_child(ground)
 
@@ -203,28 +204,60 @@ func _build_terrain() -> void:
 		path_world.append(Vector3(w.x, 0.35, w.z))
 	_build_path_ribbon()
 
-	# Slot pads: flat stone discs on every buildable cell.
+	# Slot pads: ONE merged flat-disc mesh for every buildable cell
+	# (was 76 separate cylinders = 228 draw calls + 228 shadow draws).
+	# Hidden by default — the field reads as a normal map, not a
+	# checkerboard. Shown only while placing a tower
+	# (see _update_pad_visibility).
+	_pad_mesh = MeshInstance3D.new()
+	var pst := SurfaceTool.new()
+	pst.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var pad_segments := 12
 	for y in range(rows):
 		for x in range(cols):
 			var cell: Vector2i = Vector2i(x, y)
 			if not is_slot_cell(cell):
 				continue
-			var pad: MeshInstance3D = MeshInstance3D.new()
-			var pad_mesh: CylinderMesh = CylinderMesh.new()
-			pad_mesh.top_radius = 0.62
-			pad_mesh.bottom_radius = 0.62
-			pad_mesh.height = 0.06
-			pad.mesh = pad_mesh
-			pad.material_override = pad_mat
 			var w: Vector3 = cell_to_world(cell)
-			pad.position = Vector3(w.x, 0.03, w.z)
-			add_child(pad)
+			var center := Vector3(w.x, 0.03, w.z)
+			# Subtle per-pad brightness variation so the merged mesh
+			# does not read as one flat sheet.
+			var v: float = 0.94 + 0.06 * sin(float(x * 7 + y * 13) * 1.7)
+			var col := Color(DesignTokens.PAD_WOOD.r * v, DesignTokens.PAD_WOOD.g * v, DesignTokens.PAD_WOOD.b * v)
+			for i in range(pad_segments):
+				var a0: float = TAU * float(i) / float(pad_segments)
+				var a1: float = TAU * float(i + 1) / float(pad_segments)
+				var p0 := center + Vector3(cos(a0) * 0.62, 0, sin(a0) * 0.62)
+				var p1 := center + Vector3(cos(a1) * 0.62, 0, sin(a1) * 0.62)
+				pst.set_normal(Vector3.UP)
+				pst.set_color(col)
+				pst.add_vertex(center)
+				pst.set_normal(Vector3.UP)
+				pst.set_color(col)
+				pst.add_vertex(p1)
+				pst.set_normal(Vector3.UP)
+				pst.set_color(col)
+				pst.add_vertex(p0)
+	var pad_mat2 := StandardMaterial3D.new()
+	pad_mat2.vertex_color_use_as_albedo = true
+	pad_mat2.metallic = 0.1
+	pad_mat2.roughness = 0.9
+	pad_mat2.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_pad_mesh.mesh = pst.commit()
+	_pad_mesh.material_override = pad_mat2
+	_pad_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_pad_mesh.visible = false
+	add_child(_pad_mesh)
 
-	# Obstacles: real meshes that block their tile.
+	# Obstacles + core + entrance pillars: built into a temp container
+	# and merged into at most two meshes (matte + ether glow), so the
+	# whole static dressing costs 2 draw calls instead of ~18.
+	var statics := Node3D.new()
+	add_child(statics)
 	for cell in obstacle_cells.keys():
 		var kind: String = obstacle_cells[cell]
-		var w: Vector3 = cell_to_world(cell)
-		_build_obstacle(kind, Vector3(w.x, 0.0, w.z))
+		var w2: Vector3 = cell_to_world(cell)
+		_build_obstacle(kind, Vector3(w2.x, 0.0, w2.z), statics)
 
 	# Core: glowing crystal at the path end.
 	var core_pos: Vector3 = cell_to_world(core_cell)
@@ -236,7 +269,7 @@ func _build_terrain() -> void:
 	core.mesh = core_mesh
 	core.material_override = Tower.make_material(DesignTokens.ETHER, 0.1, 0.3, 1.8)
 	core.position = Vector3(core_pos.x, 0.8, core_pos.z)
-	add_child(core)
+	statics.add_child(core)
 	var core_ring: MeshInstance3D = MeshInstance3D.new()
 	var core_ring_mesh: TorusMesh = TorusMesh.new()
 	core_ring_mesh.inner_radius = 0.9
@@ -245,7 +278,7 @@ func _build_terrain() -> void:
 	core_ring.material_override = Tower.make_material(DesignTokens.ETHER, 0.0, 0.4, 1.2)
 	core_ring.rotation_degrees = Vector3(90, 0, 0)
 	core_ring.position = Vector3(core_pos.x, 0.1, core_pos.z)
-	add_child(core_ring)
+	statics.add_child(core_ring)
 
 	# Entrance gate at the path start.
 	var ent: Vector3 = path_world[0]
@@ -257,7 +290,14 @@ func _build_terrain() -> void:
 		pillar.material_override = Tower.make_material(DesignTokens.BRASS, 0.7, 0.4) # brass gate posts
 		var perp: Vector3 = Vector3(0, 0, 1)
 		pillar.position = ent + perp * side * 1.1 + Vector3(0, 1.1, 0)
-		add_child(pillar)
+		statics.add_child(pillar)
+	var merged_statics: Dictionary = MeshMerge.merge_groups(statics, [], [], DesignTokens.ETHER)
+	for key in merged_statics:
+		var smi: MeshInstance3D = merged_statics[key]
+		if smi != null:
+			statics.remove_child(smi)
+			add_child(smi)
+	statics.queue_free()
 
 
 func _build_scenery() -> void:
@@ -277,6 +317,7 @@ func _build_scenery() -> void:
 	skirt_mesh.size = Vector3(180.0, 0.4, 140.0)
 	skirt.mesh = skirt_mesh
 	skirt.material_override = Tower.make_material(DesignTokens.GRASS_OUTER, 0.0, 0.95)
+	skirt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	skirt.position = Vector3(0, -0.46, 0)
 	add_child(skirt)
 
@@ -298,10 +339,9 @@ func _build_scenery() -> void:
 	# Tree line: one MultiMesh of trunks + one of canopies, sharing the
 	# same per-tree transform, ringing the field just outside the play
 	# area (radius 24-29, so no tree ever sits on a slot or the path).
-	var trunk_mesh: CylinderMesh = CylinderMesh.new()
-	trunk_mesh.top_radius = 0.18
-	trunk_mesh.bottom_radius = 0.25
-	trunk_mesh.height = 0.9
+	# Trunks are boxes (1 surface) rather than cylinders (3 surfaces).
+	var trunk_mesh: BoxMesh = BoxMesh.new()
+	trunk_mesh.size = Vector3(0.4, 0.9, 0.4)
 	var canopy_mesh: SphereMesh = SphereMesh.new()
 	canopy_mesh.radius = 0.7
 	canopy_mesh.height = 1.4
@@ -419,6 +459,7 @@ func _build_path_ribbon() -> void:
 	var ribbon := MeshInstance3D.new()
 	ribbon.mesh = st.commit()
 	ribbon.material_override = ribbon_mat
+	ribbon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(ribbon)
 
 
@@ -441,10 +482,11 @@ func _add_multimesh(mesh: Mesh, material: Material, transforms: Array[Transform3
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
 	mmi.material_override = material
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mmi)
 
 
-func _build_obstacle(kind: String, pos: Vector3) -> void:
+func _build_obstacle(kind: String, pos: Vector3, parent: Node3D) -> void:
 	match kind:
 		"tree":
 			var trunk: MeshInstance3D = MeshInstance3D.new()
@@ -455,7 +497,7 @@ func _build_obstacle(kind: String, pos: Vector3) -> void:
 			trunk.mesh = trunk_mesh
 			trunk.material_override = Tower.make_material(DesignTokens.TRUNK, 0.0, 0.9)
 			trunk.position = pos + Vector3(0, 0.45, 0)
-			add_child(trunk)
+			parent.add_child(trunk)
 			var canopy: MeshInstance3D = MeshInstance3D.new()
 			var canopy_mesh: SphereMesh = SphereMesh.new()
 			canopy_mesh.radius = 0.7
@@ -463,7 +505,7 @@ func _build_obstacle(kind: String, pos: Vector3) -> void:
 			canopy.mesh = canopy_mesh
 			canopy.material_override = Tower.make_material(DesignTokens.CANOPY, 0.0, 0.9)
 			canopy.position = pos + Vector3(0, 1.3, 0)
-			add_child(canopy)
+			parent.add_child(canopy)
 		"rock":
 			var rock: MeshInstance3D = MeshInstance3D.new()
 			var rock_mesh: SphereMesh = SphereMesh.new()
@@ -473,7 +515,7 @@ func _build_obstacle(kind: String, pos: Vector3) -> void:
 			rock.material_override = Tower.make_material(DesignTokens.ROCK, 0.0, 0.95)
 			rock.position = pos + Vector3(0, 0.4, 0)
 			rock.scale = Vector3(1.2, 0.8, 1.0)
-			add_child(rock)
+			parent.add_child(rock)
 		"pit":
 			var pit: MeshInstance3D = MeshInstance3D.new()
 			var pit_mesh: CylinderMesh = CylinderMesh.new()
@@ -483,7 +525,7 @@ func _build_obstacle(kind: String, pos: Vector3) -> void:
 			pit.mesh = pit_mesh
 			pit.material_override = Tower.make_material(Color(0.08, 0.07, 0.07), 0.0, 1.0)
 			pit.position = pos + Vector3(0, 0.02, 0)
-			add_child(pit)
+			parent.add_child(pit)
 		_:
 			var block: MeshInstance3D = MeshInstance3D.new()
 			var block_mesh: BoxMesh = BoxMesh.new()
@@ -491,7 +533,7 @@ func _build_obstacle(kind: String, pos: Vector3) -> void:
 			block.mesh = block_mesh
 			block.material_override = Tower.make_material(DesignTokens.STONE_DARK, 0.0, 0.9)
 			block.position = pos + Vector3(0, 0.5, 0)
-			add_child(block)
+			parent.add_child(block)
 
 
 # ---------------------------------------------------------------- camera
@@ -1054,6 +1096,7 @@ func _spawn_hit_effect(pos: Vector3, color: Color, size: float) -> void:
 	sphere.height = 0.6 * size
 	mesh.mesh = sphere
 	mesh.material_override = mat
+	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mesh.position = pos
 	add_child(mesh)
 	_effects.append({"node": mesh, "time_left": 0.25, "max_time": 0.25, "from_scale": 1.0, "mat": mat})
@@ -1086,11 +1129,13 @@ func _on_bench_pressed(idx: int) -> void:
 	_deselect()
 	_show_message("%s 배치 중 — 빈 패드를 클릭하세요" % str(placing_def.get("name", "?")))
 	_show_ghost()
+	_update_pad_visibility()
 
 
 func _cancel_placing() -> void:
 	placing_def = {}
 	_hide_ghost()
+	_update_pad_visibility()
 
 
 func _show_ghost() -> void:
@@ -1106,8 +1151,16 @@ func _show_ghost() -> void:
 	mat.albedo_color = Color(DesignTokens.ETHER, 0.45) # ether ghost
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	cyl.material_override = mat
+	cyl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	ghost.add_child(cyl)
 	add_child(ghost)
+
+
+func _update_pad_visibility() -> void:
+	# Slot pads are hidden by default (the field reads as a normal
+	# map, not a checkerboard) and appear only while placing a tower.
+	if _pad_mesh != null:
+		_pad_mesh.visible = not placing_def.is_empty()
 
 
 func _hide_ghost() -> void:
@@ -1399,6 +1452,48 @@ func _on_start_wave_pressed() -> void:
 
 ## Fast-forwards the battle for testing: places starter towers and
 ## auto-starts waves. Returns a stats dictionary.
+## Static draw-call estimate for the M1 <200 budget, mirroring what
+## the perf overlay's RENDER_TOTAL_DRAW_CALLS_IN_FRAME counts: one
+## draw per visible mesh surface, plus one more per surface for every
+## shadow-casting mesh (the sun's shadow pass re-draws casters).
+## Excludes bench-preview SubViewports (their own viewports) and the
+## 2D HUD CanvasLayer, so the live overlay reads a little higher.
+## Returns {"base": n, "shadow": n, "total": n}.
+func estimate_draw_calls() -> Dictionary:
+	var base: int = 0
+	var shadow: int = 0
+	var stack: Array = [self]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is SubViewport:
+			continue
+		if n is MeshInstance3D:
+			var mi := n as MeshInstance3D
+			if mi.visible and mi.mesh != null:
+				var surfaces: int = mi.mesh.get_surface_count()
+				base += surfaces
+				if mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+					shadow += surfaces
+		elif n is MultiMeshInstance3D:
+			var mmi := n as MultiMeshInstance3D
+			if mmi.visible and mmi.multimesh != null and mmi.multimesh.mesh != null:
+				# A MultiMesh draws all its instances in ONE instanced
+				# draw call per surface — do NOT multiply by instance_count.
+				var s2: int = mmi.multimesh.mesh.get_surface_count()
+				base += s2
+				if mmi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+					shadow += s2
+		elif n is Sprite3D:
+			if (n as Sprite3D).visible:
+				base += 1
+		elif n is Label3D:
+			if (n as Label3D).visible:
+				base += 1
+		for c in n.get_children():
+			stack.append(c)
+	return {"base": base, "shadow": shadow, "total": base + shadow}
+
+
 func debug_simulate() -> Dictionary:
 	# Place 3 summoned towers on the first free slots.
 	for i in range(3):

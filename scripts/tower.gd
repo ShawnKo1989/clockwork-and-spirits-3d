@@ -214,6 +214,16 @@ func _build_model() -> void:
 	_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	add_child(_label)
 
+	# Draw-call optimization: merge the model's many small parts into
+	# at most two meshes per section (matte + glow, vertex colors).
+	# The head stays its own node (it rotates to aim, and support
+	# towers pulse it); flash mesh, selection ring and name label stay
+	# separate. Only the base matte mesh casts a shadow (1 draw).
+	var base_merged: Dictionary = MeshMerge.merge_groups(self, [_flash_mesh, _select_ring], [head], element)
+	if base_merged["matte"] != null:
+		(base_merged["matte"] as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var _head_merged: Dictionary = MeshMerge.merge_groups(head, [_flash_mesh], [], element)
+
 
 func hide_label() -> void:
 	if _label != null:
