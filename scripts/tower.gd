@@ -242,11 +242,11 @@ func _build_1a(s: float, element: Color) -> void:
 	_mi(_cyl(0.56 * s, 0.56 * s, 0.06), make_material(DesignTokens.BRASS_DARK, 0.6, 0.5), Vector3(0, 0.32 * s, 0))
 	_mi(_cyl(0.50 * s, 0.50 * s, 0.06), make_material(DesignTokens.BRASS_DARK, 0.6, 0.5), Vector3(0, 0.88 * s, 0))
 	# Rivets around the lower band.
-	for i in range(6):
-		var a: float = TAU * float(i) / 6.0
+	for i in range(4):
+		var a: float = TAU * float(i) / 4.0
 		_mi(_sph(0.045 * s), brass, Vector3(cos(a) * 0.55 * s, 0.32 * s, sin(a) * 0.55 * s))
 	# Side gear (art: big gear on the body flank).
-	_gear(0.26 * s, 8, 0.08, brass, Vector3(0.52 * s, 0.6 * s, 0.1 * s))
+	_gear(0.26 * s, 6, 0.08, brass, Vector3(0.52 * s, 0.6 * s, 0.1 * s))
 	# Brass spring coil on top of the body.
 	_coil(4, 0.32 * s, 0.05, 1.02 * s, 0.09 * s, brass)
 	# Head: top disc + side cannon barrel.
@@ -264,7 +264,7 @@ func _build_1b(s: float, _element: Color) -> void:
 	var wood_dark := make_material(Color(0.30, 0.20, 0.11), 0.05, 0.9)
 	var brass := make_material(DesignTokens.BRASS, 0.8, 0.35)
 	# Big gear base (flat).
-	_gear(0.62 * s, 10, 0.1, brass, Vector3(0, 0.22 * s, 0), self, false)
+	_gear(0.62 * s, 8, 0.1, brass, Vector3(0, 0.22 * s, 0), self, false)
 	_mi(_box(Vector3(0.42 * s, 1.0 * s, 0.42 * s)), wood, Vector3(0, 0.78 * s, 0))
 	_mi(_box(Vector3(0.5 * s, 0.25 * s, 0.5 * s)), wood_dark, Vector3(0, 0.35 * s, 0))
 	_mi(_cyl(0.27 * s, 0.27 * s, 0.07), brass, Vector3(0, 0.5 * s, 0))
@@ -380,7 +380,7 @@ func _build_2a(s: float, element: Color) -> void:
 	var rust := make_material(Color(0.42, 0.40, 0.38), 0.25, 0.85)
 	var brass := make_material(DesignTokens.BRASS, 0.8, 0.35)
 	_body_column(rust, s)
-	_gear(0.3 * s, 8, 0.09, brass, Vector3(0.55 * s, 0.6 * s, 0.1 * s))
+	_gear(0.3 * s, 6, 0.09, brass, Vector3(0.55 * s, 0.6 * s, 0.1 * s))
 	_coil(2, 0.3 * s, 0.05, 1.05 * s, 0.09 * s, brass)
 	var h := _new_head(1.35 * s)
 	for x in [-0.16, 0.16]:

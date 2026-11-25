@@ -33,6 +33,9 @@ var _bob_phase: float = 0.0
 var _flash_time: float = 0.0
 var _body: MeshInstance3D = null
 var _body_mat: StandardMaterial3D = null
+var _body_base_y: float = 1.0 # basic slime is pre-squashed (0.75)
+var _wing_l: MeshInstance3D = null
+var _wing_r: MeshInstance3D = null
 var _hp_bg: Sprite3D = null
 var _hp_fg: Sprite3D = null
 
@@ -67,10 +70,13 @@ func setup(enemy_def: Dictionary, waypoints: Array, hp_scale: float) -> void:
 
 
 func _build_model() -> void:
+	# Distinct silhouette per archetype (no more identical blobs):
+	# basic = slime with eyes + leaf, fast = rabbit with long ears,
+	# tank = boar with snout + tusks + legs, special = mushroom with
+	# glow dots (flying ones get flapping wings), boss = bigger +
+	# crown + spikes. Guide ch. 12: dark, matte, no metallic gloss.
 	var archetype: String = str(def.get("archetype", "basic"))
 	var scale_f: float = 1.6 if bool(def.get("isBoss", false)) else 1.0
-	# Guide ch. 12: enemies are dark, spiky, no metallic gloss — the
-	# opposite impression of the allies' brass + glow.
 	var color: Color = DesignTokens.ENEMY_BASIC
 	match archetype:
 		"fast":
@@ -81,68 +87,176 @@ func _build_model() -> void:
 			color = DesignTokens.ENEMY_SPECIAL
 		"boss":
 			color = DesignTokens.ENEMY_BOSS
+	var s: float = scale_f
+	var dark := Tower.make_material(Color(0.12, 0.12, 0.10), 0.0, 0.85)
 
 	_body_mat = Tower.make_material(color, 0.0, 0.85)
 	_body = MeshInstance3D.new()
 
-	if archetype == "tank":
-		var box: BoxMesh = BoxMesh.new()
-		box.size = Vector3(1.1, 0.8, 1.4) * scale_f
-		_body.mesh = box
-		_body.position = Vector3(0, 0.5 * scale_f, 0)
-		# Snout.
-		var snout: MeshInstance3D = MeshInstance3D.new()
-		var snout_mesh: BoxMesh = BoxMesh.new()
-		snout_mesh.size = Vector3(0.4, 0.3, 0.3) * scale_f
-		snout.mesh = snout_mesh
-		snout.material_override = Tower.make_material(Color(0.25, 0.22, 0.19), 0.0, 0.85)
-		snout.position = Vector3(0, 0.45 * scale_f, 0.8 * scale_f)
-		add_child(snout)
-	elif archetype == "special":
-		var cap: MeshInstance3D = MeshInstance3D.new()
-		var cap_mesh: SphereMesh = SphereMesh.new()
-		cap_mesh.radius = 0.55 * scale_f
-		cap_mesh.height = 0.7 * scale_f
-		cap.mesh = cap_mesh
-		cap.material_override = _body_mat
-		cap.position = Vector3(0, 0.75 * scale_f, 0)
-		add_child(cap)
-		var stem_mesh: CylinderMesh = CylinderMesh.new()
-		stem_mesh.top_radius = 0.22 * scale_f
-		stem_mesh.bottom_radius = 0.3 * scale_f
-		stem_mesh.height = 0.6 * scale_f
-		_body.mesh = stem_mesh
-		_body.material_override = Tower.make_material(Color(0.45, 0.42, 0.36), 0.0, 0.85)
-		_body.position = Vector3(0, 0.3 * scale_f, 0)
-	else:
-		var sphere: SphereMesh = SphereMesh.new()
-		sphere.radius = 0.55 * scale_f
-		sphere.height = 1.1 * scale_f
-		_body.mesh = sphere
-		_body.position = Vector3(0, 0.55 * scale_f, 0)
-		if archetype == "fast":
-			# Rabbit ears.
+	match archetype:
+		"fast":
+			# Rabbit: round body + long ears + tail + leg stubs.
+			var sphere := SphereMesh.new()
+			sphere.radius = 0.5 * s
+			sphere.height = 1.0 * s
+			_body.mesh = sphere
+			_body.position = Vector3(0, 0.55 * s, 0)
 			for side in [-1.0, 1.0]:
-				var ear: MeshInstance3D = MeshInstance3D.new()
-				var ear_mesh: BoxMesh = BoxMesh.new()
-				ear_mesh.size = Vector3(0.12, 0.5, 0.12)
+				var ear := MeshInstance3D.new()
+				var ear_mesh := BoxMesh.new()
+				ear_mesh.size = Vector3(0.12 * s, 0.55 * s, 0.12 * s)
 				ear.mesh = ear_mesh
 				ear.material_override = _body_mat
-				ear.position = Vector3(0.2 * side, 1.25, 0)
+				ear.position = Vector3(0.2 * side * s, 1.25 * s, 0)
+				ear.rotation_degrees = Vector3(0, 0, -8.0 * side)
 				add_child(ear)
-		if bool(def.get("isBoss", false)):
-			var crown: MeshInstance3D = MeshInstance3D.new()
-			var crown_mesh: CylinderMesh = CylinderMesh.new()
-			crown_mesh.top_radius = 0.45
-			crown_mesh.bottom_radius = 0.55
-			crown_mesh.height = 0.35
+				var leg := MeshInstance3D.new()
+				var leg_mesh := BoxMesh.new()
+				leg_mesh.size = Vector3(0.16 * s, 0.25 * s, 0.3 * s)
+				leg.mesh = leg_mesh
+				leg.material_override = _body_mat
+				leg.position = Vector3(0.25 * side * s, 0.12 * s, 0.15 * s)
+				add_child(leg)
+			var tail := MeshInstance3D.new()
+			var tail_mesh := SphereMesh.new()
+			tail_mesh.radius = 0.16 * s
+			tail_mesh.height = 0.32 * s
+			tail.mesh = tail_mesh
+			tail.material_override = Tower.make_material(Color(0.85, 0.82, 0.75), 0.0, 0.9)
+			tail.position = Vector3(0, 0.6 * s, -0.5 * s)
+			add_child(tail)
+		"tank":
+			# Boar: heavy box body + snout + tusks + legs + back spikes.
+			var box := BoxMesh.new()
+			box.size = Vector3(1.1, 0.8, 1.4) * s
+			_body.mesh = box
+			_body.position = Vector3(0, 0.55 * s, 0)
+			var snout := MeshInstance3D.new()
+			var snout_mesh := BoxMesh.new()
+			snout_mesh.size = Vector3(0.42, 0.3, 0.32) * s
+			snout.mesh = snout_mesh
+			snout.material_override = Tower.make_material(Color(0.25, 0.22, 0.19), 0.0, 0.85)
+			snout.position = Vector3(0, 0.5 * s, 0.8 * s)
+			add_child(snout)
+			for side in [-1.0, 1.0]:
+				var tusk := MeshInstance3D.new()
+				var tusk_mesh := BoxMesh.new()
+				tusk_mesh.size = Vector3(0.08 * s, 0.08 * s, 0.3 * s)
+				tusk.mesh = tusk_mesh
+				tusk.material_override = Tower.make_material(Color(0.9, 0.88, 0.8), 0.0, 0.6)
+				tusk.position = Vector3(0.2 * side * s, 0.38 * s, 0.95 * s)
+				tusk.rotation_degrees = Vector3(0, -12.0 * side, 0)
+				add_child(tusk)
+				for fz in [-0.45, 0.45]:
+					var leg := MeshInstance3D.new()
+					var leg_mesh := BoxMesh.new()
+					leg_mesh.size = Vector3(0.22 * s, 0.3 * s, 0.22 * s)
+					leg.mesh = leg_mesh
+					leg.material_override = dark
+					leg.position = Vector3(0.38 * side * s, 0.15 * s, fz * s)
+					add_child(leg)
+			for i in range(3):
+				var spike := MeshInstance3D.new()
+				var spike_mesh := CylinderMesh.new()
+				spike_mesh.top_radius = 0.0
+				spike_mesh.bottom_radius = 0.09 * s
+				spike_mesh.height = 0.3 * s
+				spike_mesh.radial_segments = 4
+				spike.mesh = spike_mesh
+				spike.material_override = dark
+				spike.position = Vector3(0, 1.05 * s, (-0.4 + 0.4 * float(i)) * s)
+				add_child(spike)
+		"special":
+			# Mushroom: stem + cap + glow dots; flying ones get wings.
+			var cap := MeshInstance3D.new()
+			var cap_mesh := SphereMesh.new()
+			cap_mesh.radius = 0.55 * s
+			cap_mesh.height = 0.7 * s
+			cap.mesh = cap_mesh
+			cap.material_override = _body_mat
+			cap.scale = Vector3(1.0, 0.62, 1.0)
+			cap.position = Vector3(0, 0.85 * s, 0)
+			add_child(cap)
+			var stem_mesh := CylinderMesh.new()
+			stem_mesh.top_radius = 0.22 * s
+			stem_mesh.bottom_radius = 0.3 * s
+			stem_mesh.height = 0.6 * s
+			_body.mesh = stem_mesh
+			_body.material_override = Tower.make_material(Color(0.45, 0.42, 0.36), 0.0, 0.85)
+			_body.position = Vector3(0, 0.3 * s, 0)
+			for i in range(3):
+				var a: float = TAU * float(i) / 3.0
+				var dot := MeshInstance3D.new()
+				var dot_mesh := SphereMesh.new()
+				dot_mesh.radius = 0.07 * s
+				dot_mesh.height = 0.14 * s
+				dot.mesh = dot_mesh
+				dot.material_override = Tower.make_material(DesignTokens.ETHER, 0.0, 0.4, 1.6)
+				dot.position = Vector3(cos(a) * 0.4 * s, 1.05 * s, sin(a) * 0.4 * s)
+				add_child(dot)
+			if bool(def.get("flying", false)):
+				_wing_l = _make_wing(s, -1.0)
+				_wing_r = _make_wing(s, 1.0)
+		"boss":
+			# Boss: big dark sphere + spikes + gold crown + danger ring.
+			var sphere := SphereMesh.new()
+			sphere.radius = 0.62 * s
+			sphere.height = 1.24 * s
+			_body.mesh = sphere
+			_body.position = Vector3(0, 0.62 * s, 0)
+			for i in range(5):
+				var a: float = TAU * float(i) / 5.0
+				var spike := MeshInstance3D.new()
+				var spike_mesh := CylinderMesh.new()
+				spike_mesh.top_radius = 0.0
+				spike_mesh.bottom_radius = 0.1 * s
+				spike_mesh.height = 0.45 * s
+				spike_mesh.radial_segments = 4
+				spike.mesh = spike_mesh
+				spike.material_override = dark
+				spike.position = Vector3(cos(a) * 0.5 * s, 1.05 * s, sin(a) * 0.5 * s)
+				add_child(spike)
+			var crown := MeshInstance3D.new()
+			var crown_mesh := CylinderMesh.new()
+			crown_mesh.top_radius = 0.45 * s
+			crown_mesh.bottom_radius = 0.55 * s
+			crown_mesh.height = 0.35 * s
 			crown.mesh = crown_mesh
 			crown.material_override = Tower.make_material(DesignTokens.TIER_4, 0.8, 0.3, 0.6)
-			crown.position = Vector3(0, 1.35, 0)
+			crown.position = Vector3(0, 1.45 * s, 0)
 			add_child(crown)
+		_:
+			# Basic slime: squashed blob + eyes + leaf sprout.
+			var sphere := SphereMesh.new()
+			sphere.radius = 0.55 * s
+			sphere.height = 0.8 * s
+			_body.mesh = sphere
+			_body.scale = Vector3(1.0, 0.75, 1.0)
+			_body_base_y = 0.75
+			_body.position = Vector3(0, 0.45 * s, 0)
+			for side in [-1.0, 1.0]:
+				var eye := MeshInstance3D.new()
+				var eye_mesh := SphereMesh.new()
+				eye_mesh.radius = 0.09 * s
+				eye_mesh.height = 0.18 * s
+				eye.mesh = eye_mesh
+				eye.material_override = Tower.make_material(Color(0.95, 0.95, 0.9), 0.0, 0.4)
+				eye.position = Vector3(0.18 * side * s, 0.6 * s, 0.48 * s)
+				add_child(eye)
+			var leaf := MeshInstance3D.new()
+			var leaf_mesh := BoxMesh.new()
+			leaf_mesh.size = Vector3(0.3 * s, 0.04 * s, 0.16 * s)
+			leaf.mesh = leaf_mesh
+			leaf.material_override = Tower.make_material(Color(0.35, 0.65, 0.25), 0.0, 0.85)
+			leaf.position = Vector3(0.1 * s, 0.85 * s, 0)
+			leaf.rotation_degrees = Vector3(0, 0, 25)
+			add_child(leaf)
 
 	if _body.mesh != null:
-		_body.material_override = _body_mat
+		# Special keeps its own stem material (cream); others take the
+		# archetype color.
+		if archetype != "special":
+			_body.material_override = _body_mat
 		add_child(_body)
 
 	# Name label (bosses only, to keep the field clean).
@@ -155,9 +269,20 @@ func _build_model() -> void:
 		label.modulate = Color(DesignTokens.BRASS_LIGHT, 0.95)
 		label.outline_size = 14
 		label.outline_modulate = Color(0, 0, 0, 0.9)
-		label.position = Vector3(0, 2.4, 0)
+		label.position = Vector3(0, 2.4 * s, 0)
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		add_child(label)
+
+
+func _make_wing(s: float, side: float) -> MeshInstance3D:
+	var wing := MeshInstance3D.new()
+	var wing_mesh := BoxMesh.new()
+	wing_mesh.size = Vector3(0.7 * s, 0.04 * s, 0.4 * s)
+	wing.mesh = wing_mesh
+	wing.material_override = Tower.make_material(Color(0.55, 0.5, 0.75, 0.85), 0.0, 0.7)
+	wing.position = Vector3(0.55 * side * s, 0.95 * s, 0)
+	add_child(wing)
+	return wing
 
 
 func _build_hp_bar() -> void:
@@ -235,8 +360,13 @@ func _process(delta: float) -> void:
 	if dir.length() > 0.01:
 		rotation.y = atan2(dir.x, dir.z)
 	if _body != null:
-		var squash: float = 1.0 + 0.08 * sin(_bob_phase * 2.0)
+		var squash: float = (1.0 + 0.08 * sin(_bob_phase * 2.0)) * _body_base_y
 		_body.scale = Vector3(1.0, squash, 1.0)
+	# Flying mobs flap their wings.
+	if _wing_l != null and _wing_r != null:
+		var flap: float = 0.35 + 0.45 * sin(_bob_phase * 1.5)
+		_wing_l.rotation.z = flap
+		_wing_r.rotation.z = -flap
 	if _flash_time > 0.0:
 		_flash_time -= delta
 		if _flash_time <= 0.0 and _body_mat != null:

@@ -624,9 +624,10 @@ func _build_hud() -> void:
 	layer.add_child(_perf_label)
 
 	# Bottom bar: summon / start wave / prep / bench.
+	# Height 118: room for the 84px 3D bench previews + name buttons.
 	var bottom: PanelContainer = PanelContainer.new()
 	bottom.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	bottom.offset_top = -64
+	bottom.offset_top = -118
 	bottom.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 0))
 	layer.add_child(bottom)
 	var bottom_box: HBoxContainer = HBoxContainer.new()
@@ -740,14 +741,25 @@ func _refresh_bench() -> void:
 		child.queue_free()
 	for i in range(bench.size()):
 		var tdef: Dictionary = bench[i]
-		var b: Button = _make_button("%s (T%d)" % [str(tdef.get("name", "?")), int(tdef.get("tier", 1))])
+		var idx: int = i
+		# Bench item: live 3D model preview on top, name button below.
+		# The model is the identity — same builder as the field tower.
+		var item := VBoxContainer.new()
+		item.add_theme_constant_override("separation", 2)
+		var preview := BenchPreview.new()
+		preview.setup(tdef)
+		preview.gui_input.connect(func(ev: InputEvent) -> void:
+			if ev is InputEventMouseButton and ev.pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+				_on_bench_pressed(idx))
+		item.add_child(preview)
+		var b: Button = _make_button(str(tdef.get("name", "?")))
 		# Bench button border reads the tower's tier color (ch. 11).
 		DesignTokens.style_button(b, DesignTokens.SURFACE,
 			DesignTokens.tier_color(int(tdef.get("tier", 1)), str(tdef.get("id", ""))),
 			DesignTokens.TEXT_PRIMARY, DesignTokens.SURFACE_RAISED, DesignTokens.BG_FIELD)
-		var idx: int = i
 		b.pressed.connect(func() -> void: _on_bench_pressed(idx))
-		_bench_box.add_child(b)
+		item.add_child(b)
+		_bench_box.add_child(item)
 	if bench.is_empty():
 		var hint: Label = _make_label()
 		hint.text = "대기석 비어 있음 — 소환하세요"

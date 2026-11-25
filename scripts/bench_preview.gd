@@ -1,0 +1,50 @@
+class_name BenchPreview
+extends SubViewportContainer
+## Live 3D preview of a tower for the bench: the SAME Tower builder
+## as the field, in its own small viewport, slowly rotating — so the
+## bench tower and the field tower are recognizably the same model.
+## No text: the model IS the identity (the name sits below it).
+
+var _tower: Tower = null
+var _spin: float = 0.0
+
+
+func setup(tdef: Dictionary) -> void:
+	custom_minimum_size = Vector2(96, 84)
+	var vp := SubViewport.new()
+	vp.size = Vector2i(96, 84)
+	vp.own_world_3d = true
+	vp.transparent_bg = true
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(vp)
+	# Ambient light so the model never renders pitch black on one side.
+	var env := WorldEnvironment.new()
+	var e := Environment.new()
+	e.background_mode = Environment.BG_CLEAR_COLOR
+	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	e.ambient_light_color = Color(0.72, 0.74, 0.8)
+	e.ambient_light_energy = 1.0
+	env.environment = e
+	vp.add_child(env)
+	var light := DirectionalLight3D.new()
+	light.rotation_degrees = Vector3(-50, -30, 0)
+	light.light_energy = 1.1
+	vp.add_child(light)
+	var cam := Camera3D.new()
+	cam.position = Vector3(2.6, 2.3, 2.6)
+	cam.fov = 32.0
+	cam.current = true
+	vp.add_child(cam)
+	cam.look_at(Vector3(0, 0.85, 0), Vector3.UP)
+	_tower = Tower.new()
+	vp.add_child(_tower)
+	_tower.setup(tdef, Vector2i(-1, -1))
+	_tower.hide_label()
+	_tower.set_selected(false)
+
+
+func _process(delta: float) -> void:
+	# Slow turntable so the silhouette reads from every angle.
+	if _tower != null:
+		_spin += delta * 0.5
+		_tower.rotation.y = _spin
