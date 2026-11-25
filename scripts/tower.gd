@@ -1,9 +1,15 @@
 class_name Tower
 extends Node3D
-## Placeholder low-poly tower built from primitives (M1).
-## Final art will replace these with glTF models; the interface stays:
-## `def` (tower JSON), `slot` (grid cell), `head` rotates to aim,
-## `flash()` shows the muzzle flash, `set_selected()` shows the ring.
+## Multi-part procedural tower models (M1 art pass).
+## Each tower id has a DISTINCT readable silhouette built from the 2D
+## mockup illustrations (assets t-*.webp): rust clockwork with spring +
+## gears, wooden totem, mana crystal cluster, fire brazier, frost
+## crystals, spark coil, and tier-2 variants of the same parts.
+## No Blender in this VM and blender.org is proxy-blocked, so the
+## models are code-built from primitives with shared materials —
+## reproducible as text, no binary assets. Final glTF art is M4.
+## Interface stays: `def`, `slot`, `head` rotates to aim, `flash()`,
+## `set_selected()`, `hide_label()` (bench preview mode).
 
 # Korean name-label font (Label3D with null font falls back to the
 # built-in Latin-only font -> tofu boxes; assign Noto Sans KR explicitly).
@@ -18,10 +24,21 @@ var _flash_timer: float = 0.0
 var _flash_mesh: MeshInstance3D = null
 var _select_ring: MeshInstance3D = null
 var _bob_phase: float = 0.0
+var _muzzle_offset: Vector3 = Vector3(0, 0, 0.95)
+var _label: Label3D = null
+
+# Shared material cache: one material per color/params instead of a
+# fresh StandardMaterial3D per part (keeps state changes down).
+static var _mat_cache: Dictionary = {}
 
 
 static func make_material(color: Color, metallic: float = 0.35, roughness: float = 0.55, emission: float = 0.0) -> StandardMaterial3D:
-	return DesignTokens.mat(color, metallic, roughness, emission)
+	var key: String = "%s|%.2f|%.2f|%.2f" % [color.to_html(), metallic, roughness, emission]
+	if _mat_cache.has(key):
+		return _mat_cache[key] as StandardMaterial3D
+	var m: StandardMaterial3D = DesignTokens.mat(color, metallic, roughness, emission)
+	_mat_cache[key] = m
+	return m
 
 
 func setup(tower_def: Dictionary, cell: Vector2i) -> void:
@@ -30,121 +47,153 @@ func setup(tower_def: Dictionary, cell: Vector2i) -> void:
 	_build_model()
 
 
+# ---- part helpers ----
+
+func _mi(mesh: Mesh, mat: Material, pos: Vector3, parent: Node3D = null) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.position = pos
+	(parent if parent != null else self).add_child(mi)
+	return mi
+
+
+func _cyl(r_top: float, r_bot: float, h: float, seg: int = 12) -> CylinderMesh:
+	var m := CylinderMesh.new()
+	m.top_radius = r_top
+	m.bottom_radius = r_bot
+	m.height = h
+	m.radial_segments = seg
+	return m
+
+
+func _box(size: Vector3) -> BoxMesh:
+	var m := BoxMesh.new()
+	m.size = size
+	return m
+
+
+func _sph(r: float) -> SphereMesh:
+	var m := SphereMesh.new()
+	m.radius = r
+	m.height = r * 2.0
+	return m
+
+
+func _torus(inner: float, outer: float) -> TorusMesh:
+	var m := TorusMesh.new()
+	m.inner_radius = inner
+	m.outer_radius = outer
+	return m
+
+
+func _cone(r: float, h: float, seg: int = 12) -> CylinderMesh:
+	return _cyl(0.0, r, h, seg)
+
+
+func _shard(r: float, h: float) -> CylinderMesh:
+	# Crystal shard: 5-sided tapered prism.
+	return _cyl(r * 0.12, r, h, 5)
+
+
+func _gear(radius: float, teeth: int, thick: float, mat: Material, pos: Vector3, parent: Node3D = null, facing_x: bool = true) -> Node3D:
+	var g := Node3D.new()
+	g.position = pos
+	(parent if parent != null else self).add_child(g)
+	var hub := MeshInstance3D.new()
+	hub.mesh = _cyl(radius, radius, thick, 12)
+	hub.material_override = mat
+	g.add_child(hub)
+	for i in range(teeth):
+		var a: float = TAU * float(i) / float(teeth)
+		var tooth := MeshInstance3D.new()
+		tooth.mesh = _box(Vector3(radius * 0.28, thick * 0.9, radius * 0.22))
+		tooth.material_override = mat
+		tooth.position = Vector3(cos(a) * radius * 1.05, 0, sin(a) * radius * 1.05)
+		tooth.rotation.y = -a
+		g.add_child(tooth)
+	var pin := MeshInstance3D.new()
+	pin.mesh = _cyl(radius * 0.3, radius * 0.3, thick * 1.6, 8)
+	pin.material_override = mat
+	g.add_child(pin)
+	if facing_x:
+		g.rotation_degrees = Vector3(0, 0, 90)
+	return g
+
+
+func _coil(rings: int, radius: float, tube: float, y0: float, step: float, mat: Material, parent: Node3D = null) -> void:
+	for i in range(rings):
+		var t := _mi(_torus(radius - tube, radius + tube), mat, Vector3(0, y0 + step * float(i), 0), parent)
+		t.rotation_degrees = Vector3(90, 0, 0)
+
+
+# ---- model build ----
+
 func _build_model() -> void:
 	var tier: int = int(def.get("tier", 1))
 	var tower_id: String = str(def.get("id", ""))
 	var damage_type: String = str(def.get("damageType", "physical"))
-	var faction: String = str(def.get("faction", "clockwork"))
 	var element: Color = DataLoader.color_from_hex(str(def.get("color", "#8E99A4")))
 	var tier_col: Color = DesignTokens.tier_color(tier, tower_id)
-	var scale_f: float = 1.0 + 0.14 * float(tier - 1)
+	var s: float = 1.0 + 0.14 * float(tier - 1)
 
 	# Stone base pad (dark warm stone; the tier rings sit on it).
-	var base: MeshInstance3D = MeshInstance3D.new()
-	var base_mesh: CylinderMesh = CylinderMesh.new()
-	base_mesh.top_radius = 0.72
-	base_mesh.bottom_radius = 0.8
-	base_mesh.height = 0.18
-	base.mesh = base_mesh
-	base.material_override = make_material(DesignTokens.STONE_DARK, 0.1, 0.9)
-	base.position = Vector3(0, 0.09, 0)
-	add_child(base)
+	_mi(_cyl(0.72, 0.8, 0.18), make_material(DesignTokens.STONE_DARK, 0.1, 0.9), Vector3(0, 0.09, 0))
 
 	# Tier rings on the base (guide ch. 11: ring count = tier - 1,
 	# ring color = tier color). 1-tier has no rings — it reads as
 	# rusted iron instead. Ring radius scales with the tier so the
 	# rings stay outside the (also tier-scaled) body.
 	for i in range(maxi(tier - 1, 0)):
-		var ring: MeshInstance3D = MeshInstance3D.new()
-		var ring_mesh: CylinderMesh = CylinderMesh.new()
-		ring_mesh.top_radius = 0.74 * scale_f
-		ring_mesh.bottom_radius = 0.74 * scale_f
-		ring_mesh.height = 0.05
-		ring.mesh = ring_mesh
-		ring.material_override = make_material(tier_col, 0.6, 0.4, 0.4 if tier >= 5 else 0.0)
-		ring.position = Vector3(0, 0.2 + 0.07 * i, 0)
-		add_child(ring)
+		_mi(_cyl(0.74 * s, 0.74 * s, 0.05), make_material(tier_col, 0.6, 0.4, 0.4 if tier >= 5 else 0.0), Vector3(0, 0.2 + 0.07 * float(i), 0))
 
-	# Body column. Clockwork towers wear their tier's material
-	# (rust -> copper -> brass -> gold -> ether -> myth, ch. 2/11);
-	# spirit towers keep a dark vessel so the glowing element core
-	# reads first (ch. 3: spirit = light, vessel = brass).
-	var body_mat: StandardMaterial3D
-	if damage_type == "physical" and faction == "clockwork":
-		body_mat = DesignTokens.tier_body_material(tier, tower_id)
-	else:
-		# Spirit / elemental / support: dark vessel, the element glow
-		# on the head carries the identity (ch. 3).
-		body_mat = make_material(Color(0.16, 0.18, 0.22), 0.4, 0.6)
-	var body: MeshInstance3D = MeshInstance3D.new()
-	var body_mesh: CylinderMesh = CylinderMesh.new()
-	body_mesh.top_radius = 0.42 * scale_f
-	body_mesh.bottom_radius = 0.55 * scale_f
-	body_mesh.height = 0.85 * scale_f
-	body.mesh = body_mesh
-	body.material_override = body_mat
-	body.position = Vector3(0, 0.6 * scale_f, 0)
-	add_child(body)
+	match tower_id:
+		"1-A":
+			_build_1a(s, element)
+		"1-B":
+			_build_1b(s, element)
+		"1-C":
+			_build_1c(s, element)
+		"1-D":
+			_build_1d(s, element)
+		"1-E":
+			_build_1e(s, element)
+		"1-F":
+			_build_1f(s, element)
+		"2-A":
+			_build_2a(s, element)
+		"2-B":
+			_build_2b(s, element)
+		"2-C":
+			_build_2c(s, element)
+		"2-D":
+			_build_2d(s, element)
+		"2-E":
+			_build_2e(s, element)
+		"2-F":
+			_build_2f(s, element)
+		"2-G":
+			_build_2g(s, element)
+		"2-H":
+			_build_2h(s, element)
+		"2-I":
+			_build_2i(s, element)
+		_:
+			_build_generic(s, element, damage_type, tower_id, tier)
 
-	# Rotating turret head (aims at the target = attack motion).
-	head = Node3D.new()
-	head.position = Vector3(0, 1.1 * scale_f, 0)
-	add_child(head)
-
-	if damage_type == "none":
-		# Support tower: glowing crystal core, no barrel.
-		var core: MeshInstance3D = MeshInstance3D.new()
-		var core_mesh: SphereMesh = SphereMesh.new()
-		core_mesh.radius = 0.34 * scale_f
-		core_mesh.height = 0.68 * scale_f
-		core.mesh = core_mesh
-		core.material_override = make_material(element, 0.1, 0.3, 1.6)
-		head.add_child(core)
-		var halo: MeshInstance3D = MeshInstance3D.new()
-		var halo_mesh: TorusMesh = TorusMesh.new()
-		halo_mesh.inner_radius = 0.42 * scale_f
-		halo_mesh.outer_radius = 0.52 * scale_f
-		halo.mesh = halo_mesh
-		halo.material_override = make_material(element, 0.2, 0.4, 0.8)
-		halo.rotation_degrees = Vector3(90, 0, 0)
-		head.add_child(halo)
-	else:
-		# Barrel (aims) + glowing tip.
-		var barrel: MeshInstance3D = MeshInstance3D.new()
-		var barrel_mesh: BoxMesh = BoxMesh.new()
-		barrel_mesh.size = Vector3(0.22 * scale_f, 0.22 * scale_f, 0.85 * scale_f)
-		barrel.mesh = barrel_mesh
-		barrel.material_override = body_mat
-		barrel.position = Vector3(0, 0, 0.35 * scale_f)
-		head.add_child(barrel)
-		var tip: MeshInstance3D = MeshInstance3D.new()
-		var tip_mesh: SphereMesh = SphereMesh.new()
-		tip_mesh.radius = 0.16 * scale_f
-		tip_mesh.height = 0.32 * scale_f
-		tip.mesh = tip_mesh
-		tip.material_override = make_material(element, 0.1, 0.3, 2.0)
-		tip.position = Vector3(0, 0, 0.8 * scale_f)
-		head.add_child(tip)
-
-	# Muzzle flash (hidden until fired).
+	# Muzzle flash (hidden until fired), at the builder's muzzle offset.
 	muzzle = Node3D.new()
-	muzzle.position = Vector3(0, 0, 0.95 * scale_f)
+	muzzle.position = _muzzle_offset
 	head.add_child(muzzle)
 	_flash_mesh = MeshInstance3D.new()
-	var flash_mesh: SphereMesh = SphereMesh.new()
-	flash_mesh.radius = 0.22
-	flash_mesh.height = 0.44
-	_flash_mesh.mesh = flash_mesh
+	_flash_mesh.mesh = _sph(0.22)
 	_flash_mesh.material_override = make_material(element, 0.0, 0.4, 3.0) # element color flash
 	_flash_mesh.visible = false
 	muzzle.add_child(_flash_mesh)
 
 	# Selection ring (elliptical on the ground plane, shown when selected).
 	_select_ring = MeshInstance3D.new()
-	var ring_mesh2: TorusMesh = TorusMesh.new()
-	ring_mesh2.inner_radius = 0.8
-	ring_mesh2.outer_radius = 0.95
-	_select_ring.mesh = ring_mesh2
+	_select_ring.mesh = _torus(0.8, 0.95)
 	_select_ring.material_override = make_material(DesignTokens.ETHER, 0.0, 0.5, 1.2) # selection reads ether (ch. 11)
 	_select_ring.rotation_degrees = Vector3(90, 0, 0)
 	_select_ring.scale = Vector3(1.0, 1.0, 0.5)
@@ -153,17 +202,328 @@ func _build_model() -> void:
 	add_child(_select_ring)
 
 	# Name label above the tower (small, subtle — no tier text badges).
-	var label: Label3D = Label3D.new()
-	label.font = FONT_KR
-	label.text = str(def.get("name", ""))
-	label.font_size = 64
-	label.pixel_size = 0.012
-	label.modulate = Color(0.949, 0.937, 0.902, 0.9) # textPrimary
-	label.outline_size = 12
-	label.outline_modulate = Color(0, 0, 0, 0.9)
-	label.position = Vector3(0, 1.9 * scale_f, 0)
-	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	add_child(label)
+	_label = Label3D.new()
+	_label.font = FONT_KR
+	_label.text = str(def.get("name", ""))
+	_label.font_size = 64
+	_label.pixel_size = 0.012
+	_label.modulate = Color(0.949, 0.937, 0.902, 0.9) # textPrimary
+	_label.outline_size = 12
+	_label.outline_modulate = Color(0, 0, 0, 0.9)
+	_label.position = Vector3(0, 1.9 * s, 0)
+	_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	add_child(_label)
+
+
+func hide_label() -> void:
+	if _label != null:
+		_label.visible = false
+
+
+func _new_head(y: float) -> Node3D:
+	head = Node3D.new()
+	head.position = Vector3(0, y, 0)
+	add_child(head)
+	return head
+
+
+func _body_column(mat: Material, s: float, h: float = 0.85, y: float = 0.6) -> void:
+	_mi(_cyl(0.42 * s, 0.55 * s, h * s), mat, Vector3(0, y * s, 0))
+
+
+# ---- tier 1 (reference: mockup illustrations t-*.webp) ----
+
+func _build_1a(s: float, element: Color) -> void:
+	# 녹슨 태엽: rusted cylinder + rivet bands + side gear + brass
+	# spring coil + top disc + side cannon barrel (art: t-rust.webp).
+	var rust := make_material(Color(0.42, 0.40, 0.38), 0.25, 0.85)
+	var brass := make_material(DesignTokens.BRASS, 0.8, 0.35)
+	_body_column(rust, s)
+	_mi(_cyl(0.56 * s, 0.56 * s, 0.06), make_material(DesignTokens.BRASS_DARK, 0.6, 0.5), Vector3(0, 0.32 * s, 0))
+	_mi(_cyl(0.50 * s, 0.50 * s, 0.06), make_material(DesignTokens.BRASS_DARK, 0.6, 0.5), Vector3(0, 0.88 * s, 0))
+	# Rivets around the lower band.
+	for i in range(6):
+		var a: float = TAU * float(i) / 6.0
+		_mi(_sph(0.045 * s), brass, Vector3(cos(a) * 0.55 * s, 0.32 * s, sin(a) * 0.55 * s))
+	# Side gear (art: big gear on the body flank).
+	_gear(0.26 * s, 8, 0.08, brass, Vector3(0.52 * s, 0.6 * s, 0.1 * s))
+	# Brass spring coil on top of the body.
+	_coil(4, 0.32 * s, 0.05, 1.02 * s, 0.09 * s, brass)
+	# Head: top disc + side cannon barrel.
+	var h := _new_head(1.45 * s)
+	_mi(_cyl(0.45 * s, 0.45 * s, 0.06), rust, Vector3(0, -0.08 * s, 0), h)
+	_mi(_box(Vector3(0.22 * s, 0.22 * s, 0.85 * s)), rust, Vector3(0, 0.02 * s, 0.35 * s), h)
+	_mi(_sph(0.16 * s), make_material(element, 0.1, 0.3, 2.0), Vector3(0, 0.02 * s, 0.8 * s), h)
+	_muzzle_offset = Vector3(0, 0.02 * s, 0.95 * s)
+
+
+func _build_1b(s: float, _element: Color) -> void:
+	# 고대 목각: tall carved wooden totem on a big gear base, gold
+	# bands, face on the head (art: t-wood.webp).
+	var wood := make_material(Color(0.45, 0.32, 0.18), 0.05, 0.9)
+	var wood_dark := make_material(Color(0.30, 0.20, 0.11), 0.05, 0.9)
+	var brass := make_material(DesignTokens.BRASS, 0.8, 0.35)
+	# Big gear base (flat).
+	_gear(0.62 * s, 10, 0.1, brass, Vector3(0, 0.22 * s, 0), self, false)
+	_mi(_box(Vector3(0.42 * s, 1.0 * s, 0.42 * s)), wood, Vector3(0, 0.78 * s, 0))
+	_mi(_box(Vector3(0.5 * s, 0.25 * s, 0.5 * s)), wood_dark, Vector3(0, 0.35 * s, 0))
+	_mi(_cyl(0.27 * s, 0.27 * s, 0.07), brass, Vector3(0, 0.5 * s, 0))
+	_mi(_cyl(0.27 * s, 0.27 * s, 0.07), brass, Vector3(0, 1.08 * s, 0))
+	# Head: totem head block + carved face (brow, eyes, nose, mouth).
+	var h := _new_head(1.3 * s)
+	_mi(_box(Vector3(0.42 * s, 0.38 * s, 0.42 * s)), wood, Vector3(0, 0.05 * s, 0), h)
+	_mi(_box(Vector3(0.3 * s, 0.07 * s, 0.06)), wood_dark, Vector3(0, 0.2 * s, 0.22 * s), h)
+	_mi(_box(Vector3(0.07 * s, 0.1 * s, 0.04)), wood_dark, Vector3(-0.09 * s, 0.12 * s, 0.23 * s), h)
+	_mi(_box(Vector3(0.07 * s, 0.1 * s, 0.04)), wood_dark, Vector3(0.09 * s, 0.12 * s, 0.23 * s), h)
+	_mi(_box(Vector3(0.06 * s, 0.16 * s, 0.05)), wood_dark, Vector3(0, 0.02 * s, 0.23 * s), h)
+	_mi(_box(Vector3(0.16 * s, 0.05 * s, 0.04)), wood_dark, Vector3(0, -0.1 * s, 0.23 * s), h)
+	_muzzle_offset = Vector3(0, 0.05 * s, 0.55 * s)
+
+
+func _build_1c(s: float, element: Color) -> void:
+	# 마력 수정: purple crystal cluster on a stone/brass base with
+	# gears (art: t-crystal.webp). Support tower: no barrel.
+	var stone := make_material(Color(0.55, 0.55, 0.58), 0.1, 0.9)
+	var brass := make_material(DesignTokens.BRASS, 0.8, 0.35)
+	var cry := make_material(Color(0.62, 0.35, 0.95), 0.1, 0.3, 1.4)
+	_mi(_box(Vector3(1.05 * s, 0.28 * s, 1.05 * s)), stone, Vector3(0, 0.14 * s, 0))
+	for cx in [-0.42, 0.42]:
+		for cz in [-0.42, 0.42]:
+			_mi(_cyl(0.09 * s, 0.09 * s, 0.3 * s, 6), brass, Vector3(cx * s, 0.3 * s, cz * s))
+	var front_gear := _gear(0.2 * s, 7, 0.07, brass, Vector3(0, 0.32 * s, 0.55 * s), self, false)
+	front_gear.rotation_degrees = Vector3(90, 0, 0) # face forward (+z)
+	# Head: crystal cluster (5 shards, tallest in the middle).
+	var h := _new_head(0.42 * s)
+	var shards: Array = [
+		[Vector3(0, 0.55, 0), 0.22, 1.15, 0.0],
+		[Vector3(-0.3, 0.4, 0.12), 0.17, 0.85, 12.0],
+		[Vector3(0.3, 0.42, 0.1), 0.17, 0.9, -12.0],
+		[Vector3(0.1, 0.35, -0.28), 0.14, 0.7, 8.0],
+		[Vector3(-0.12, 0.32, -0.26), 0.13, 0.62, -8.0],
+	]
+	for sd in shards:
+		var sh := _mi(_shard(float(sd[1]) * s, float(sd[2]) * s), cry, (sd[0] as Vector3) * s, h)
+		sh.rotation_degrees = Vector3(float(sd[3]), 0, float(sd[3]) * 0.5)
+	_muzzle_offset = Vector3(0, 1.1 * s, 0)
+
+
+func _build_1d(s: float, element: Color) -> void:
+	# 불씨 정령: golden brazier bowl + flame swirl, dragon-handle
+	# horns (art: t-fire.webp).
+	var stone := make_material(DesignTokens.STONE_DARK, 0.1, 0.9)
+	var brass := make_material(DesignTokens.BRASS, 0.8, 0.35)
+	var flame := make_material(Color(1.0, 0.48, 0.16), 0.0, 0.4, 2.2)
+	var flame_core := make_material(Color(1.0, 0.85, 0.3), 0.0, 0.4, 2.8)
+	_mi(_cyl(0.6 * s, 0.68 * s, 0.3 * s), stone, Vector3(0, 0.15 * s, 0))
+	_mi(_torus(0.5 * s, 0.6 * s), brass, Vector3(0, 0.32 * s, 0)).rotation_degrees = Vector3(90, 0, 0)
+	_mi(_cyl(0.55 * s, 0.34 * s, 0.35 * s), brass, Vector3(0, 0.5 * s, 0))
+	_mi(_torus(0.48 * s, 0.58 * s), make_material(DesignTokens.BRASS_DARK, 0.7, 0.4), Vector3(0, 0.68 * s, 0)).rotation_degrees = Vector3(90, 0, 0)
+	# Dragon-handle horns on both sides.
+	for side in [-1.0, 1.0]:
+		var horn := _mi(_cone(0.09 * s, 0.3 * s, 6), brass, Vector3(0.62 * side * s, 0.62 * s, 0))
+		horn.rotation_degrees = Vector3(0, 0, -35.0 * side)
+	# Head: flame swirl (3 stacked cones + bright core).
+	var h := _new_head(0.7 * s)
+	_mi(_cone(0.3 * s, 0.7 * s), flame, Vector3(0, 0.35 * s, 0), h)
+	_mi(_cone(0.2 * s, 0.5 * s), flame, Vector3(0, 0.7 * s, 0), h)
+	_mi(_sph(0.12 * s), flame_core, Vector3(0, 0.95 * s, 0), h)
+	_muzzle_offset = Vector3(0, 1.0 * s, 0)
+
+
+func _build_1e(s: float, element: Color) -> void:
+	# 서리 정령: frosty stone pedestal + floating ice cluster + mist
+	# ring (art: t-frost.webp). Support tower: no barrel.
+	var frost_stone := make_material(Color(0.62, 0.68, 0.72), 0.05, 0.9)
+	var ice := make_material(Color(0.55, 0.82, 1.0), 0.05, 0.25, 1.0)
+	var mist := make_material(Color(0.75, 0.88, 0.95, 0.4), 0.0, 0.6, 0.3)
+	_mi(_box(Vector3(0.9 * s, 0.5 * s, 0.9 * s)), frost_stone, Vector3(0, 0.25 * s, 0))
+	_mi(_box(Vector3(0.96 * s, 0.07 * s, 0.96 * s)), make_material(Color(0.85, 0.92, 0.97), 0.0, 0.5), Vector3(0, 0.52 * s, 0))
+	_mi(_torus(0.55 * s, 0.75 * s), mist, Vector3(0, 0.1 * s, 0)).rotation_degrees = Vector3(90, 0, 0)
+	# Head: floating ice cluster (5 shards, tallest in the middle).
+	var h := _new_head(0.8 * s)
+	var shards: Array = [
+		[Vector3(0, 0.5, 0), 0.2, 1.05, 0.0],
+		[Vector3(-0.28, 0.35, 0.1), 0.15, 0.75, 14.0],
+		[Vector3(0.28, 0.38, 0.08), 0.15, 0.8, -14.0],
+		[Vector3(0.08, 0.3, -0.26), 0.12, 0.6, 10.0],
+		[Vector3(-0.1, 0.28, -0.24), 0.11, 0.55, -10.0],
+	]
+	for sd in shards:
+		var sh := _mi(_shard(float(sd[1]) * s, float(sd[2]) * s), ice, (sd[0] as Vector3) * s, h)
+		sh.rotation_degrees = Vector3(float(sd[3]), 0, float(sd[3]) * 0.5)
+	_muzzle_offset = Vector3(0, 0.95 * s, 0)
+
+
+func _build_1f(s: float, _element: Color) -> void:
+	# 스파크 정령: copper coil rings + big yellow lightning bolt
+	# (art: t-spark.webp).
+	var copper := make_material(DesignTokens.COPPER, 0.8, 0.35)
+	var bolt := make_material(Color(1.0, 0.85, 0.24), 0.1, 0.3, 2.6)
+	_coil(3, 0.5 * s, 0.07, 0.25 * s, 0.2 * s, copper)
+	_mi(_cyl(0.1 * s, 0.1 * s, 0.8 * s, 8), make_material(DesignTokens.BRASS, 0.8, 0.35), Vector3(0, 0.5 * s, 0))
+	# Head: zigzag lightning bolt (3 boxes) + tip spark.
+	var h := _new_head(1.0 * s)
+	var b1 := _mi(_box(Vector3(0.14 * s, 0.7 * s, 0.06 * s)), bolt, Vector3(0.1 * s, 0.35 * s, 0), h)
+	b1.rotation_degrees = Vector3(0, 0, 25)
+	var b2 := _mi(_box(Vector3(0.14 * s, 0.6 * s, 0.06 * s)), bolt, Vector3(-0.08 * s, 0.85 * s, 0), h)
+	b2.rotation_degrees = Vector3(0, 0, -30)
+	var b3 := _mi(_box(Vector3(0.12 * s, 0.5 * s, 0.06 * s)), bolt, Vector3(0.05 * s, 1.25 * s, 0), h)
+	b3.rotation_degrees = Vector3(0, 0, 20)
+	_mi(_sph(0.1 * s), bolt, Vector3(0.1 * s, 1.5 * s, 0), h)
+	_muzzle_offset = Vector3(0, 1.5 * s, 0)
+
+
+# ---- tier 2 (variants of the tier-1 part builders) ----
+
+func _build_2a(s: float, element: Color) -> void:
+	# 태엽 연사포: rust body + double barrel.
+	var rust := make_material(Color(0.42, 0.40, 0.38), 0.25, 0.85)
+	var brass := make_material(DesignTokens.BRASS, 0.8, 0.35)
+	_body_column(rust, s)
+	_gear(0.3 * s, 8, 0.09, brass, Vector3(0.55 * s, 0.6 * s, 0.1 * s))
+	_coil(2, 0.3 * s, 0.05, 1.05 * s, 0.09 * s, brass)
+	var h := _new_head(1.35 * s)
+	for x in [-0.16, 0.16]:
+		_mi(_box(Vector3(0.18 * s, 0.18 * s, 0.9 * s)), rust, Vector3(x * s, 0, 0.35 * s), h)
+		_mi(_sph(0.12 * s), make_material(element, 0.1, 0.3, 2.0), Vector3(x * s, 0, 0.82 * s), h)
+	_muzzle_offset = Vector3(0, 0, 0.95 * s)
+
+
+func _build_2b(s: float, _element: Color) -> void:
+	# 화염 방사기: copper body + wide nozzle cone + flame tip.
+	var copper := make_material(DesignTokens.COPPER, 0.75, 0.45)
+	var flame := make_material(Color(1.0, 0.48, 0.16), 0.0, 0.4, 2.2)
+	_body_column(copper, s)
+	_mi(_cyl(0.5 * s, 0.5 * s, 0.06), make_material(DesignTokens.BRASS_DARK, 0.6, 0.5), Vector3(0, 0.9 * s, 0))
+	var h := _new_head(1.1 * s)
+	var nozzle := _mi(_cyl(0.34 * s, 0.16 * s, 0.7 * s), copper, Vector3(0, 0, 0.4 * s), h)
+	nozzle.rotation_degrees = Vector3(90, 0, 0)
+	_mi(_cone(0.16 * s, 0.4 * s), flame, Vector3(0, 0, 0.85 * s), h).rotation_degrees = Vector3(90, 0, 0)
+	_muzzle_offset = Vector3(0, 0, 0.95 * s)
+
+
+func _build_2c(s: float, _element: Color) -> void:
+	# 냉각 분사기: brass body + nozzle + frost shard on top.
+	var brass := make_material(DesignTokens.BRASS, 0.8, 0.35)
+	var ice := make_material(Color(0.55, 0.82, 1.0), 0.05, 0.25, 1.0)
+	_body_column(brass, s)
+	var h := _new_head(1.1 * s)
+	var nozzle := _mi(_cyl(0.2 * s, 0.12 * s, 0.7 * s), brass, Vector3(0, 0, 0.4 * s), h)
+	nozzle.rotation_degrees = Vector3(90, 0, 0)
+	var sh := _mi(_shard(0.16 * s, 0.5 * s), ice, Vector3(0, 0.35 * s, 0.1 * s), h)
+	sh.rotation_degrees = Vector3(15, 0, 0)
+	_muzzle_offset = Vector3(0, 0.1 * s, 0.85 * s)
+
+
+func _build_2d(s: float, _element: Color) -> void:
+	# 목각 수호병: totem + round shield + spear.
+	var wood := make_material(Color(0.45, 0.32, 0.18), 0.05, 0.9)
+	var brass := make_material(DesignTokens.BRASS, 0.8, 0.35)
+	_mi(_box(Vector3(0.44 * s, 1.0 * s, 0.44 * s)), wood, Vector3(0, 0.78 * s, 0))
+	_mi(_cyl(0.28 * s, 0.28 * s, 0.07), brass, Vector3(0, 1.08 * s, 0))
+	var shield := _mi(_cyl(0.42 * s, 0.42 * s, 0.06), brass, Vector3(0, 0.75 * s, 0.28 * s))
+	shield.rotation_degrees = Vector3(90, 0, 0)
+	_mi(_cyl(0.12 * s, 0.12 * s, 0.06), make_material(DesignTokens.BRASS_DARK, 0.6, 0.5), Vector3(0, 0.75 * s, 0.33 * s)).rotation_degrees = Vector3(90, 0, 0)
+	_mi(_cyl(0.05 * s, 0.05 * s, 1.3 * s, 6), wood, Vector3(0.5 * s, 0.8 * s, -0.1 * s))
+	var h := _new_head(1.3 * s)
+	_mi(_box(Vector3(0.4 * s, 0.34 * s, 0.4 * s)), wood, Vector3(0, 0.05 * s, 0), h)
+	_mi(_cone(0.08 * s, 0.25 * s, 4), brass, Vector3(0, 0.32 * s, 0), h)
+	_muzzle_offset = Vector3(0, 0.05 * s, 0.55 * s)
+
+
+func _build_2e(s: float, _element: Color) -> void:
+	# 전격 철퇴병: iron body + spiked mace head + spark tip.
+	var iron := make_material(Color(0.35, 0.36, 0.4), 0.5, 0.5)
+	var bolt := make_material(Color(1.0, 0.85, 0.24), 0.1, 0.3, 2.4)
+	_body_column(iron, s)
+	var h := _new_head(1.1 * s)
+	_mi(_cyl(0.07 * s, 0.07 * s, 0.8 * s, 6), iron, Vector3(0, 0, 0.35 * s), h).rotation_degrees = Vector3(90, 0, 0)
+	_mi(_sph(0.24 * s), iron, Vector3(0, 0, 0.8 * s), h)
+	for i in range(6):
+		var a: float = TAU * float(i) / 6.0
+		var spike := _mi(_cone(0.06 * s, 0.22 * s, 4), iron, Vector3(cos(a) * 0.24 * s, 0, 0.8 * s + sin(a) * 0.24 * s), h)
+		spike.rotation_degrees = Vector3(90.0 * sin(a), 0, -90.0 * cos(a))
+	_mi(_sph(0.1 * s), bolt, Vector3(0, 0.28 * s, 0.8 * s), h)
+	_muzzle_offset = Vector3(0, 0, 0.95 * s)
+
+
+func _build_2f(s: float, _element: Color) -> void:
+	# 마그마 토템: stone totem + lava pool disc + glowing cracks.
+	var stone := make_material(Color(0.3, 0.28, 0.26), 0.1, 0.9)
+	var lava := make_material(Color(1.0, 0.35, 0.1), 0.0, 0.4, 2.0)
+	_mi(_box(Vector3(0.5 * s, 1.0 * s, 0.5 * s)), stone, Vector3(0, 0.75 * s, 0))
+	for i in range(3):
+		var crack := _mi(_box(Vector3(0.06 * s, 0.5 * s, 0.02)), lava, Vector3(-0.15 * s + 0.15 * s * float(i), 0.75 * s, 0.26 * s))
+		crack.rotation_degrees = Vector3(0, 0, 12.0 * float(i - 1))
+	var h := _new_head(1.3 * s)
+	_mi(_cyl(0.42 * s, 0.42 * s, 0.08), lava, Vector3(0, 0.05 * s, 0), h)
+	_mi(_cone(0.2 * s, 0.4 * s, 6), stone, Vector3(0, 0.3 * s, 0), h)
+	_muzzle_offset = Vector3(0, 0.3 * s, 0)
+
+
+func _build_2g(s: float, element: Color) -> void:
+	# 마력 증폭탑: crystal base + tall shard + halo rings.
+	var cry := make_material(Color(0.62, 0.35, 0.95), 0.1, 0.3, 1.4)
+	_mi(_box(Vector3(1.0 * s, 0.25 * s, 1.0 * s)), make_material(Color(0.55, 0.55, 0.58), 0.1, 0.9), Vector3(0, 0.12 * s, 0))
+	var h := _new_head(0.4 * s)
+	_mi(_shard(0.24 * s, 1.3 * s), cry, Vector3(0, 0.65 * s, 0), h)
+	_mi(_shard(0.14 * s, 0.8 * s), cry, Vector3(-0.3 * s, 0.4 * s, 0.12 * s), h)
+	_mi(_shard(0.14 * s, 0.85 * s), cry, Vector3(0.3 * s, 0.42 * s, 0.1 * s), h)
+	var halo1 := _mi(_torus(0.5 * s, 0.58 * s), make_material(element, 0.2, 0.4, 0.8), Vector3(0, 0.6 * s, 0), h)
+	halo1.rotation_degrees = Vector3(90, 0, 0)
+	var halo2 := _mi(_torus(0.62 * s, 0.7 * s), make_material(element, 0.2, 0.4, 0.6), Vector3(0, 0.9 * s, 0), h)
+	halo2.rotation_degrees = Vector3(90, 0, 0)
+	_muzzle_offset = Vector3(0, 1.3 * s, 0)
+
+
+func _build_2h(s: float, _element: Color) -> void:
+	# 빙결 수정탑: frost pedestal + big ice cluster + snow cap.
+	var ice := make_material(Color(0.55, 0.82, 1.0), 0.05, 0.25, 1.0)
+	_mi(_box(Vector3(0.95 * s, 0.55 * s, 0.95 * s)), make_material(Color(0.62, 0.68, 0.72), 0.05, 0.9), Vector3(0, 0.27 * s, 0))
+	_mi(_cyl(0.5 * s, 0.5 * s, 0.06), make_material(Color(0.9, 0.94, 0.98), 0.0, 0.5), Vector3(0, 0.56 * s, 0))
+	var h := _new_head(0.6 * s)
+	_mi(_shard(0.22 * s, 1.2 * s), ice, Vector3(0, 0.6 * s, 0), h)
+	_mi(_shard(0.15 * s, 0.85 * s), ice, Vector3(-0.3 * s, 0.42 * s, 0.1 * s), h)
+	_mi(_shard(0.15 * s, 0.9 * s), ice, Vector3(0.3 * s, 0.45 * s, 0.08 * s), h)
+	_muzzle_offset = Vector3(0, 1.2 * s, 0)
+
+
+func _build_2i(s: float, _element: Color) -> void:
+	# 과충전 피뢰침: tall copper coil + rod + bolt + spark orbs.
+	var copper := make_material(DesignTokens.COPPER, 0.8, 0.35)
+	var bolt := make_material(Color(1.0, 0.85, 0.24), 0.1, 0.3, 2.6)
+	_coil(4, 0.45 * s, 0.06, 0.25 * s, 0.2 * s, copper)
+	_mi(_cyl(0.08 * s, 0.08 * s, 1.2 * s, 6), make_material(DesignTokens.BRASS, 0.8, 0.35), Vector3(0, 0.9 * s, 0))
+	var h := _new_head(1.5 * s)
+	var b1 := _mi(_box(Vector3(0.12 * s, 0.55 * s, 0.05 * s)), bolt, Vector3(0.08 * s, 0.28 * s, 0), h)
+	b1.rotation_degrees = Vector3(0, 0, 25)
+	var b2 := _mi(_box(Vector3(0.12 * s, 0.45 * s, 0.05 * s)), bolt, Vector3(-0.06 * s, 0.68 * s, 0), h)
+	b2.rotation_degrees = Vector3(0, 0, -30)
+	for i in range(3):
+		var a: float = TAU * float(i) / 3.0
+		_mi(_sph(0.07 * s), bolt, Vector3(cos(a) * 0.4 * s, 0.4 * s, sin(a) * 0.4 * s), h)
+	_muzzle_offset = Vector3(0, 0.9 * s, 0)
+
+
+# ---- generic fallback (tier 3+, hidden): tier material body + barrel ----
+
+func _build_generic(s: float, element: Color, damage_type: String, tower_id: String, tier: int) -> void:
+	var body_mat: StandardMaterial3D
+	if damage_type == "physical":
+		body_mat = DesignTokens.tier_body_material(tier, tower_id)
+	else:
+		body_mat = make_material(Color(0.16, 0.18, 0.22), 0.4, 0.6)
+	_body_column(body_mat, s)
+	var h := _new_head(1.1 * s)
+	if damage_type == "none":
+		_mi(_sph(0.34 * s), make_material(element, 0.1, 0.3, 1.6), Vector3(0, 0, 0), h)
+		var halo := _mi(_torus(0.42 * s, 0.52 * s), make_material(element, 0.2, 0.4, 0.8), Vector3(0, 0, 0), h)
+		halo.rotation_degrees = Vector3(90, 0, 0)
+		_muzzle_offset = Vector3(0, 0.4 * s, 0)
+	else:
+		_mi(_box(Vector3(0.22 * s, 0.22 * s, 0.85 * s)), body_mat, Vector3(0, 0, 0.35 * s), h)
+		_mi(_sph(0.16 * s), make_material(element, 0.1, 0.3, 2.0), Vector3(0, 0, 0.8 * s), h)
+		_muzzle_offset = Vector3(0, 0, 0.95 * s)
 
 
 func aim_at(world_pos: Vector3) -> void:
@@ -195,8 +555,8 @@ func _process(delta: float) -> void:
 			_flash_mesh.visible = false
 	# Support towers gently pulse their core.
 	if str(def.get("damageType", "")) == "none" and head != null:
-		var s: float = 1.0 + 0.06 * sin(_bob_phase * 2.0)
-		head.scale = Vector3(s, s, s)
+		var p: float = 1.0 + 0.06 * sin(_bob_phase * 2.0)
+		head.scale = Vector3(p, p, p)
 
 
 func muzzle_world_position() -> Vector3:

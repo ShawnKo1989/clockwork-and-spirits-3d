@@ -61,6 +61,12 @@ const DISABLED_BG := Color(0.165, 0.212, 0.282) # #2A3648
 # ---- Stage 1 terrain (ch. 14: 푸른 초원, bgField + light green tint,
 # dirt path, wood slot borders) ----
 const GRASS := Color(0.230, 0.440, 0.220)
+# ---- Stage 1 surroundings (ch. 14): the field sits in a meadow, not a
+# void — deeper grass skirt, hazy far hills, tree line, soft clouds. ----
+const GRASS_OUTER := Color(0.145, 0.320, 0.160)
+const HILL := Color(0.200, 0.360, 0.235)
+const CLOUD := Color(0.920, 0.950, 0.970)
+const FOG_SAGE := Color(0.600, 0.680, 0.620)
 const DIRT := Color(0.520, 0.380, 0.220)
 const PAD_WOOD := Color(0.550, 0.440, 0.280)
 const TRUNK := Color(0.420, 0.290, 0.160)

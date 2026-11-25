@@ -108,6 +108,7 @@ func _ready() -> void:
 
 	_build_lights()
 	_build_terrain()
+	_build_scenery()
 	_build_camera()
 	_build_hud()
 	_update_hud()
@@ -154,6 +155,16 @@ func _build_lights() -> void:
 	environment.ambient_light_color = Color(0.45, 0.52, 0.62)
 	environment.ambient_light_energy = 0.85
 	environment.tonemap_mode = Environment.TONE_MAPPER_ACES
+	# Distance fog: the far hills and the skirt's edge fade into a soft
+	# sage haze, so the field never meets a hard void. Depth mode, and
+	# the begin (65) sits beyond the farthest field corner from the
+	# camera (~57), so the play field itself is never fogged.
+	environment.fog_enabled = true
+	environment.fog_mode = Environment.FOG_MODE_DEPTH
+	environment.fog_light_color = DesignTokens.FOG_SAGE
+	environment.fog_depth_begin = 65.0
+	environment.fog_depth_end = 150.0
+	environment.fog_depth_curve = 1.0
 	env.environment = environment
 	add_child(env)
 	# Warm brass sun (guide ch. 3: warm metal against cold ether light).
@@ -170,7 +181,6 @@ func _build_terrain() -> void:
 	# dirt path, wood slot borders. Brightness hierarchy (ch. 3): the
 	# field stays the darkest layer so towers and enemies read first.
 	var grass: StandardMaterial3D = Tower.make_material(DesignTokens.GRASS, 0.0, 0.95)
-	var dirt: StandardMaterial3D = Tower.make_material(DesignTokens.DIRT, 0.0, 0.95)
 	var pad_mat: StandardMaterial3D = Tower.make_material(DesignTokens.PAD_WOOD, 0.1, 0.9)
 
 	# Ground slab.
@@ -182,19 +192,16 @@ func _build_terrain() -> void:
 	ground.position = Vector3(0, -0.2, 0)
 	add_child(ground)
 
-	# Path tiles: raised dirt strip — the real path mobs walk.
+	# Path: a continuous dirt ribbon (not discrete square tiles), so the
+	# road reads as one natural road. Same route/cells as before —
+	# path_world waypoints are unchanged, so mobs and gameplay are
+	# untouched; only the visuals change.
 	path_world.clear()
 	for c in path_cells:
 		var cell: Vector2i = Vector2i(int(c[0]), int(c[1]))
-		var tile: MeshInstance3D = MeshInstance3D.new()
-		var tile_mesh: BoxMesh = BoxMesh.new()
-		tile_mesh.size = Vector3(TILE * 0.96, 0.14, TILE * 0.96)
-		tile.mesh = tile_mesh
-		tile.material_override = dirt
 		var w: Vector3 = cell_to_world(cell)
-		tile.position = Vector3(w.x, 0.07, w.z)
-		add_child(tile)
 		path_world.append(Vector3(w.x, 0.35, w.z))
+	_build_path_ribbon()
 
 	# Slot pads: flat stone discs on every buildable cell.
 	for y in range(rows):
@@ -251,6 +258,190 @@ func _build_terrain() -> void:
 		var perp: Vector3 = Vector3(0, 0, 1)
 		pillar.position = ent + perp * side * 1.1 + Vector3(0, 1.1, 0)
 		add_child(pillar)
+
+
+func _build_scenery() -> void:
+	# The play field is a raised meadow platform sitting in a wider
+	# landscape — no dark void outside the grid (Stage 1, guide ch. 14).
+	# Cheap by design: 5 extra draw calls total (1 skirt + 1 hills +
+	# 2 tree-line + 1 clouds, all single meshes / MultiMesh).
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261125
+
+	# Outer ground skirt: a much larger, deeper-green slab whose top
+	# sits just below the field slab, so the field reads as a raised
+	# terrace and the horizon fades into fog instead of a hard edge.
+	# 180x140 covers the view even at max zoom-out (ortho 40) + pan.
+	var skirt: MeshInstance3D = MeshInstance3D.new()
+	var skirt_mesh: BoxMesh = BoxMesh.new()
+	skirt_mesh.size = Vector3(180.0, 0.4, 140.0)
+	skirt.mesh = skirt_mesh
+	skirt.material_override = Tower.make_material(DesignTokens.GRASS_OUTER, 0.0, 0.95)
+	skirt.position = Vector3(0, -0.46, 0)
+	add_child(skirt)
+
+	# Far hills: one MultiMesh of flattened spheres ringing the field.
+	var hill_mesh: SphereMesh = SphereMesh.new()
+	hill_mesh.radius = 1.0
+	hill_mesh.height = 2.0
+	var hill_transforms: Array[Transform3D] = []
+	for i in range(10):
+		var a: float = TAU * float(i) / 10.0 + rng.randf_range(-0.18, 0.18)
+		var r: float = rng.randf_range(36.0, 50.0)
+		var hr: float = rng.randf_range(7.0, 12.0)
+		var hh: float = rng.randf_range(2.5, 5.0)
+		hill_transforms.append(Transform3D(
+			Basis().scaled(Vector3(hr, hh, hr * rng.randf_range(0.7, 1.0))),
+			Vector3(cos(a) * r, -0.2, sin(a) * r)))
+	_add_multimesh(hill_mesh, DesignTokens.mat(DesignTokens.HILL, 0.0, 0.95), hill_transforms)
+
+	# Tree line: one MultiMesh of trunks + one of canopies, sharing the
+	# same per-tree transform, ringing the field just outside the play
+	# area (radius 24-29, so no tree ever sits on a slot or the path).
+	var trunk_mesh: CylinderMesh = CylinderMesh.new()
+	trunk_mesh.top_radius = 0.18
+	trunk_mesh.bottom_radius = 0.25
+	trunk_mesh.height = 0.9
+	var canopy_mesh: SphereMesh = SphereMesh.new()
+	canopy_mesh.radius = 0.7
+	canopy_mesh.height = 1.4
+	var trunk_transforms: Array[Transform3D] = []
+	var canopy_transforms: Array[Transform3D] = []
+	for i in range(26):
+		var a: float = TAU * float(i) / 26.0 + rng.randf_range(-0.09, 0.09)
+		var r: float = rng.randf_range(24.0, 29.0)
+		var s: float = rng.randf_range(0.8, 1.4)
+		var pos := Vector3(cos(a) * r, 0.0, sin(a) * r)
+		trunk_transforms.append(Transform3D(Basis().scaled(Vector3.ONE * s), pos + Vector3(0, 0.45 * s, 0)))
+		canopy_transforms.append(Transform3D(Basis().scaled(Vector3.ONE * s), pos + Vector3(0, 1.3 * s, 0)))
+	_add_multimesh(trunk_mesh, DesignTokens.mat(DesignTokens.TRUNK, 0.0, 0.9), trunk_transforms)
+	_add_multimesh(canopy_mesh, DesignTokens.mat(DesignTokens.CANOPY, 0.0, 0.9), canopy_transforms)
+
+	# Clouds: a few big soft flattened spheres, high up and kept to the
+	# far half of the scene (opposite the camera), so they never drift
+	# between the camera and the field. Unshaded so they read as sky.
+	var cloud_mesh: SphereMesh = SphereMesh.new()
+	cloud_mesh.radius = 1.0
+	cloud_mesh.height = 2.0
+	var cloud_mat: StandardMaterial3D = StandardMaterial3D.new()
+	cloud_mat.albedo_color = Color(DesignTokens.CLOUD, 0.85)
+	cloud_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cloud_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var cloud_transforms: Array[Transform3D] = []
+	for i in range(6):
+		var pos := Vector3(rng.randf_range(-48.0, 0.0), rng.randf_range(26.0, 34.0), rng.randf_range(-48.0, 0.0))
+		var sc := Vector3(rng.randf_range(5.0, 8.0), rng.randf_range(1.4, 2.0), rng.randf_range(3.0, 4.5))
+		cloud_transforms.append(Transform3D(Basis().scaled(sc), pos))
+	_add_multimesh(cloud_mesh, cloud_mat, cloud_transforms)
+
+
+func _build_path_ribbon() -> void:
+	# Continuous ribbon along the path centerline: 3 vertices per point
+	# (left edge / center / right edge), mitered joins at the 90-degree
+	# turns, subtle width variation, vertex-color dirt variation along
+	# its length, and edges tinted toward grass so the road blends
+	# softly into the meadow. Rounded end caps at both ends. One mesh,
+	# one draw call — and it replaces 49 separate tile meshes.
+	var pts: Array[Vector3] = []
+	for w in path_world:
+		pts.append(Vector3(w.x, 0.12, w.z))
+	var n: int = pts.size()
+	if n < 2:
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261126
+	# Per-point colors: dirt with subtle length variation; edges are
+	# tinted toward grass for a soft blend.
+	var center_cols: Array[Color] = []
+	var edge_cols: Array[Color] = []
+	for i in n:
+		var v: float = clampf(0.92 + 0.08 * sin(float(i) * 0.9 + 0.4) + rng.randf_range(-0.03, 0.03), 0.88, 1.0)
+		var dirt_c := Color(DesignTokens.DIRT.r * v, DesignTokens.DIRT.g * v, DesignTokens.DIRT.b * v)
+		center_cols.append(dirt_c)
+		edge_cols.append(dirt_c.lerp(DesignTokens.GRASS, 0.45))
+	# Mitered cross-sections.
+	var lefts: Array[Vector3] = []
+	var centers: Array[Vector3] = []
+	var rights: Array[Vector3] = []
+	for i in n:
+		var dir_in: Vector3
+		var dir_out: Vector3
+		if i == 0:
+			dir_in = (pts[1] - pts[0]).normalized()
+			dir_out = dir_in
+		elif i == n - 1:
+			dir_out = (pts[n - 1] - pts[n - 2]).normalized()
+			dir_in = dir_out
+		else:
+			dir_in = (pts[i] - pts[i - 1]).normalized()
+			dir_out = (pts[i + 1] - pts[i]).normalized()
+		var n_in := Vector3(-dir_in.z, 0.0, dir_in.x)
+		var n_out := Vector3(-dir_out.z, 0.0, dir_out.x)
+		var miter: Vector3 = (n_in + n_out).normalized()
+		var mscale: float = clampf(1.0 / maxf(0.5, miter.dot(n_out)), 1.0, 2.0)
+		var half_w: float = 0.95 * (1.0 + 0.05 * sin(float(i) * 1.3 + 0.7)) * mscale
+		centers.append(pts[i])
+		lefts.append(pts[i] + miter * half_w)
+		rights.append(pts[i] - miter * half_w)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3.UP)
+	for i in range(n - 1):
+		# Left quad (edge-center strip).
+		_ribbon_tri(st, lefts[i], centers[i], lefts[i + 1], edge_cols[i], center_cols[i], edge_cols[i + 1])
+		_ribbon_tri(st, centers[i], centers[i + 1], lefts[i + 1], center_cols[i], center_cols[i + 1], edge_cols[i + 1])
+		# Right quad (center-edge strip).
+		_ribbon_tri(st, centers[i], rights[i], centers[i + 1], center_cols[i], edge_cols[i], center_cols[i + 1])
+		_ribbon_tri(st, rights[i], rights[i + 1], centers[i + 1], edge_cols[i], edge_cols[i + 1], center_cols[i + 1])
+	# Rounded end caps: half-disc fans at the entrance and the core.
+	var cap_steps := 6
+	for end in [0, 1]:
+		var ci: int = 0 if end == 0 else n - 1
+		var dir: Vector3
+		if end == 0:
+			dir = (pts[1] - pts[0]).normalized()
+		else:
+			dir = (pts[n - 1] - pts[n - 2]).normalized()
+		var outward: Vector3 = -dir if end == 0 else dir
+		var perp := Vector3(-dir.z, 0.0, dir.x)
+		var radius: float = 0.95 * (1.0 + 0.05 * sin(float(ci) * 1.3 + 0.7))
+		var arc: Array[Vector3] = []
+		for k in range(cap_steps + 1):
+			var a: float = -PI * 0.5 + PI * float(k) / float(cap_steps)
+			arc.append(centers[ci] + outward * cos(a) * radius + perp * sin(a) * radius)
+		for k in range(cap_steps):
+			_ribbon_tri(st, centers[ci], arc[k], arc[k + 1], center_cols[ci], edge_cols[ci], edge_cols[ci])
+	var ribbon_mat := StandardMaterial3D.new()
+	ribbon_mat.vertex_color_use_as_albedo = true
+	ribbon_mat.metallic = 0.0
+	ribbon_mat.roughness = 0.95
+	ribbon_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var ribbon := MeshInstance3D.new()
+	ribbon.mesh = st.commit()
+	ribbon.material_override = ribbon_mat
+	add_child(ribbon)
+
+
+func _ribbon_tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, ca: Color, cb: Color, cc: Color) -> void:
+	st.set_color(ca)
+	st.add_vertex(a)
+	st.set_color(cb)
+	st.add_vertex(b)
+	st.set_color(cc)
+	st.add_vertex(c)
+
+
+func _add_multimesh(mesh: Mesh, material: Material, transforms: Array[Transform3D]) -> void:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = transforms.size()
+	for i in transforms.size():
+		mm.set_instance_transform(i, transforms[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = material
+	add_child(mmi)
 
 
 func _build_obstacle(kind: String, pos: Vector3) -> void:
