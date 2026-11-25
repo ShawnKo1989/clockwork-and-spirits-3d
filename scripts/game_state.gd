@@ -19,6 +19,7 @@ var bead_updated_at: int = 0 # unix seconds, last time the bead count was settle
 var cleared_stages: Array = [] # stage ids like "stage-1"
 var checkpoint: Dictionary = {} # empty = none; see set_checkpoint() for shape
 var discovered_recipes: Dictionary = {} # resultId -> true
+var obtained_towers: Dictionary = {} # towerId -> true (summoned or fused at least once)
 var selected_stage: String = "stage-1"
 var start_with_carryover: bool = false
 
@@ -34,6 +35,7 @@ func load_save() -> void:
 	cleared_stages = []
 	checkpoint = {}
 	discovered_recipes = {}
+	obtained_towers = {}
 	selected_stage = "stage-1"
 	start_with_carryover = false
 	if not FileAccess.file_exists(SAVE_PATH):
@@ -57,6 +59,11 @@ func load_save() -> void:
 	if dr is Dictionary:
 		for k in dr.keys():
 			discovered_recipes[str(k)] = true
+	obtained_towers = {}
+	var ot: Variant = d.get("obtained_towers", {})
+	if ot is Dictionary:
+		for k in ot.keys():
+			obtained_towers[str(k)] = true
 	selected_stage = str(d.get("selected_stage", "stage-1"))
 
 
@@ -69,6 +76,7 @@ func save_game() -> void:
 		"cleared_stages": cleared_stages,
 		"checkpoint": checkpoint,
 		"discovered_recipes": discovered_recipes,
+		"obtained_towers": obtained_towers,
 		"selected_stage": selected_stage,
 	}
 	var f: FileAccess = FileAccess.open(SAVE_PATH, FileAccess.WRITE)
@@ -192,3 +200,13 @@ func set_checkpoint(cleared_stage_id: String, field_ids: Array, bench_ids: Array
 func unlock_recipe(result_id: String) -> void:
 	discovered_recipes[result_id] = true
 	save_game()
+
+
+## Gallery unlock: a tower is revealed once the player has obtained it
+## at least once (summoned to the bench or fused). Called from battle.
+func mark_tower_obtained(tower_id: String) -> void:
+	if tower_id.is_empty():
+		return
+	if not obtained_towers.has(tower_id):
+		obtained_towers[tower_id] = true
+		save_game()

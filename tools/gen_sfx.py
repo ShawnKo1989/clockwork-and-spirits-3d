@@ -9,8 +9,10 @@ import wave
 import numpy as np
 
 SR = 22050
+# Godot project layout: the sounds live in <project>/audio/ (loaded as
+# res://audio/*.wav). The Flutter-era "../assets/audio" path is stale.
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                   "..", "assets", "audio")
+                   "..", "audio")
 
 
 def _env(n, attack=0.005, decay=None):
@@ -89,6 +91,21 @@ def _arp(notes, note_dur=0.09, decay=0.25, gain=0.4):
     return out
 
 
+def _laugh():
+    """Mischievous chuckle: four short downward-swept 'heh' bursts,
+    each with a breathy second harmonic, spaced ~0.13s apart."""
+    out = np.zeros(int(SR * 0.9))
+    for gap, f0, f1, dur in [(0.0, 330, 190, 0.10), (0.13, 310, 180, 0.10),
+                             (0.26, 290, 170, 0.10), (0.39, 260, 150, 0.14)]:
+        burst = _tone([f0], dur, decay=0.05, gain=0.5, sweep_to=f1)
+        burst = burst + _tone([f0 * 2], dur, decay=0.05, gain=0.15,
+                              sweep_to=f1 * 2)
+        s = int(gap * SR)
+        n = min(len(burst), len(out) - s)
+        out[s:s + n] += burst[:n]
+    return out
+
+
 def build():
     os.makedirs(OUT, exist_ok=True)
     # --- tower attacks ---
@@ -154,6 +171,11 @@ def build():
          , np.concatenate([np.zeros(int(0.12 * SR)),
                             _tone([2500], 0.15, decay=0.07, gain=0.3)])
          , _tone([180], 0.2, decay=0.1, gain=0.3))
+    # Mischievous merchant chuckle ("heh-heh-heh-heh"): four short
+    # downward-swept bursts with a breathy second harmonic. Synthesized
+    # tones, NOT a recorded human laugh — it reads as a chuckle, and
+    # the real laugh is a later art pass if the user wants one.
+    _save("merchant_laugh", _laugh())
     _save("click", _tone([1200], 0.07, decay=0.02, gain=0.35))
     _save("life_lost",
           _tone([220, 233], 0.5, decay=0.25, gain=0.5, sweep_to=110))

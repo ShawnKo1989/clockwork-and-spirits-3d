@@ -240,6 +240,39 @@ func _process(_delta: float) -> void:
 					ids_unique = false
 				seen_ids[iid] = true
 			_check(ids_unique, "field towers have unique non-zero instance_ids (%d towers)" % b.field.size())
+			# --- 3D NPCs: well (permanent, always usable) + merchant (slides) ---
+			_check(b._well_node != null and b._well_node.visible, "well 3D object exists in the map")
+			_check(b._well_panel != null and not b._well_panel.visible, "well panel starts closed (never auto-opens)")
+			# Click the well (project its world pos to screen, feed _on_click).
+			var well_screen: Vector2 = b.camera.unproject_position(b._well_pos)
+			b._on_click(well_screen)
+			_check(b._well_panel.visible, "clicking the well opens the betting panel")
+			b._on_click(well_screen)
+			_check(not b._well_panel.visible, "clicking the well again closes the panel")
+			# Well usable during combat too (not prep-gated, never pauses).
+			b.phase = "fighting"
+			b.mana = 100
+			b._on_well_bet(10)
+			_check(b.mana == 90 or b.mana == 110 or b.mana == 120 or b.mana == 160, "well bet works during combat (mana=%d)" % b.mana)
+			b.phase = "prep"
+			# Merchant: force appearance (threshold 1 always rolls >= 1).
+			b.merchant_threshold = 1
+			b._roll_merchant()
+			_check(b.merchant_available, "merchant roll with threshold 1 appears")
+			_check(b._merchant_state == 1, "merchant starts sliding in (state=%d)" % b._merchant_state)
+			_check(b._merchant_panel != null and not b._merchant_panel.visible, "merchant panel does NOT auto-open on arrival")
+			_check(b.sound.has_stream("merchant_laugh"), "merchant laugh SFX loaded")
+			b._tick_merchant(2.0)
+			_check(b._merchant_state == 2, "merchant slide-in completes (state=%d)" % b._merchant_state)
+			var merch_screen: Vector2 = b.camera.unproject_position(b._merchant_root.position)
+			b._on_click(merch_screen)
+			_check(b._merchant_panel.visible, "clicking the merchant opens the shop")
+			b._merchant_panel.visible = false
+			# Merchant leaves (slides out) when the next wave starts.
+			b.start_wave(0)
+			_check(b._merchant_state == 3, "merchant slides out on wave start (state=%d)" % b._merchant_state)
+			b._tick_merchant(2.0)
+			_check(b._merchant_state == 0 and not b._merchant_root.visible, "merchant gone after slide-out")
 			_busy_snapshot()
 			_finish()
 

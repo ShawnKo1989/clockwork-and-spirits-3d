@@ -60,6 +60,24 @@ var merchant_threshold: int = 4
 var merchant_available: bool = false
 var merchant_purchases: int = 0
 var boss_scrolls: int = 0
+# --- 3D presentation (2026-11-25): the well is a permanent object in
+# the map; the merchant is a 3D character that slides in/out. Neither
+# ever opens its panel by itself — only a player click/touch does.
+var _well_pos: Vector3 = Vector3(-16.5, -0.25, -12.5) # skirt, SW of the entrance pond
+var _well_node: Node3D = null
+var _merchant_root: Node3D = null # slide-animated root (hidden while away)
+var _merchant_body: Node3D = null # bobbing child (slide moves the root)
+var _merchant_state: int = 0 # 0 hidden, 1 sliding in, 2 present, 3 sliding out
+var _merchant_t: float = 0.0
+var _merchant_from: Vector3 = Vector3.ZERO
+var _merchant_to: Vector3 = Vector3.ZERO
+var _merchant_bob_t: float = 0.0
+const MERCHANT_SLIDE_SECONDS: float = 1.2
+var _merchant_spots: Array = [
+	Vector3(17.0, -0.25, -7.0), Vector3(17.0, -0.25, 7.0),
+	Vector3(0.0, -0.25, -13.5), Vector3(-8.0, -0.25, 13.5),
+	Vector3(8.0, -0.25, 13.5),
+]
 # --- M3: GameState autoload (null in bare headless runs) ---
 var _gs: Node = null
 var _bead_paid: bool = false # M3: the lobby consumed the bead for this attempt
@@ -103,8 +121,8 @@ var _summon_button: Button = null
 var _start_button: Button = null
 var _speed_button: Button = null
 var _mute_button: Button = null
-var _merchant_button: Button = null # prep only, when the merchant is here
-var _well_button: Button = null # prep only
+# (No HUD buttons for merchant/well anymore — they are 3D objects in
+# the map; the player clicks/touches the well or the merchant himself.)
 var _quit_button: Button = null # back to lobby (attempt discarded)
 var _bench_box: HBoxContainer = null
 var _select_panel: PanelContainer = null
@@ -183,6 +201,8 @@ func _ready() -> void:
 	_build_lights()
 	_build_terrain()
 	_build_scenery()
+	_build_well()
+	_build_merchant()
 	_build_camera()
 	_build_hud()
 	_update_hud()
@@ -1527,6 +1547,192 @@ func _build_obstacle(kind: String, pos: Vector3, parent: Node3D) -> void:
 
 # ---------------------------------------------------------------- camera
 
+## ---- 3D NPCs: Well of Desire + Dark Merchant (2026-11-25) ----
+## Both are real objects in the map, built from primitives and merged
+## (MeshMerge: 1 matte + 1 glow draw each, + 1 Label3D each).
+## The well is permanent; the merchant slides in/out and is only
+## clickable while present. Neither opens a panel by itself.
+
+## One primitive part under `parent` (merged later by the caller).
+func _npc_part(mesh: Mesh, mat: Material, pos: Vector3, parent: Node3D, rot: Vector3 = Vector3.ZERO, scl: Vector3 = Vector3.ONE) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.position = pos
+	mi.rotation = rot
+	mi.scale = scl
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	return mi
+
+
+func _npc_cyl(top_r: float, bot_r: float, height: float, mat: Material, pos: Vector3, parent: Node3D, rot: Vector3 = Vector3.ZERO, scl: Vector3 = Vector3.ONE) -> MeshInstance3D:
+	var m := CylinderMesh.new()
+	m.top_radius = top_r
+	m.bottom_radius = bot_r
+	m.height = height
+	m.radial_segments = 20
+	return _npc_part(m, mat, pos, parent, rot, scl)
+
+
+func _npc_box(size: Vector3, mat: Material, pos: Vector3, parent: Node3D, rot: Vector3 = Vector3.ZERO) -> MeshInstance3D:
+	var m := BoxMesh.new()
+	m.size = size
+	return _npc_part(m, mat, pos, parent, rot)
+
+
+func _npc_sphere(radius: float, mat: Material, pos: Vector3, parent: Node3D, scl: Vector3 = Vector3.ONE) -> MeshInstance3D:
+	var m := SphereMesh.new()
+	m.radius = radius
+	m.height = radius * 2.0
+	m.radial_segments = 16
+	m.rings = 8
+	return _npc_part(m, mat, pos, parent, Vector3.ZERO, scl)
+
+
+func _npc_label(text: String, color: Color, pos: Vector3, parent: Node3D) -> Label3D:
+	var l := Label3D.new()
+	l.font = FONT_KR
+	l.text = text
+	l.font_size = 64
+	l.pixel_size = 0.012
+	l.modulate = color
+	l.outline_size = 12
+	l.outline_modulate = Color(0, 0, 0, 0.9)
+	l.position = pos
+	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	parent.add_child(l)
+	return l
+
+
+## Permanent well on the skirt, SW of the entrance pond: stone base,
+## glowing ether water, wooden posts + gabled roof, hanging bucket.
+func _build_well() -> void:
+	var root := Node3D.new()
+	root.position = _well_pos
+	add_child(root)
+	_well_node = root
+	var stone := Tower.make_material(Color(0.45, 0.44, 0.46), 0.1, 0.9)
+	var stone_dark := Tower.make_material(Color(0.34, 0.33, 0.35), 0.1, 0.9)
+	var wood := Tower.make_material(DesignTokens.TRUNK, 0.1, 0.85)
+	var wood_dark := Tower.make_material(Color(0.32, 0.21, 0.11), 0.1, 0.85)
+	var water_mat := Tower.make_material(DesignTokens.ETHER, 0.0, 0.25, 1.6)
+	_npc_cyl(1.05, 1.15, 0.55, stone, Vector3(0, 0.28, 0), root)
+	var rim := TorusMesh.new()
+	rim.inner_radius = 0.92
+	rim.outer_radius = 1.15
+	_npc_part(rim, stone_dark, Vector3(0, 0.55, 0), root)
+	_npc_cyl(0.9, 0.9, 0.06, water_mat, Vector3(0, 0.42, 0), root)
+	_npc_cyl(0.09, 0.09, 1.35, wood, Vector3(-0.95, 1.2, 0), root)
+	_npc_cyl(0.09, 0.09, 1.35, wood, Vector3(0.95, 1.2, 0), root)
+	# Gabled roof: two sloped panels, ridge along X.
+	_npc_box(Vector3(2.7, 0.09, 1.05), wood_dark, Vector3(0, 1.9, 0.42), root, Vector3(0.6, 0, 0))
+	_npc_box(Vector3(2.7, 0.09, 1.05), wood_dark, Vector3(0, 1.9, -0.42), root, Vector3(-0.6, 0, 0))
+	_npc_box(Vector3(2.8, 0.1, 0.18), wood, Vector3(0, 2.12, 0), root)
+	# Crossbeam + rope + hanging bucket.
+	_npc_box(Vector3(2.0, 0.09, 0.09), wood, Vector3(0, 1.72, 0), root)
+	_npc_cyl(0.025, 0.025, 0.55, wood_dark, Vector3(0, 1.42, 0), root)
+	_npc_cyl(0.24, 0.19, 0.32, wood, Vector3(0, 1.12, 0), root)
+	_npc_label("욕망의 우물", DesignTokens.ETHER_LIGHT, Vector3(0, 2.6, 0), root)
+	# Merge: matte + glow (water). Label stays its own node.
+	MeshMerge.merge_groups(root, [], [], DesignTokens.ETHER)
+
+
+## Hooded merchant with a lantern and a goods cart behind him.
+## Built facing -Z (Godot forward), so look_at() faces the field.
+func _build_merchant() -> void:
+	var root := Node3D.new()
+	root.visible = false
+	add_child(root)
+	_merchant_root = root
+	var body := Node3D.new()
+	root.add_child(body)
+	_merchant_body = body
+	var cloak := Tower.make_material(Color(0.10, 0.07, 0.16), 0.0, 0.9)
+	var cloak_dark := Tower.make_material(Color(0.05, 0.04, 0.09), 0.0, 0.95)
+	var face := Tower.make_material(Color(0.02, 0.02, 0.03), 0.0, 1.0)
+	var brass := Tower.make_material(DesignTokens.BRASS, 0.8, 0.35)
+	var brass_dark := Tower.make_material(DesignTokens.BRASS_DARK, 0.6, 0.5)
+	var wood := Tower.make_material(DesignTokens.TRUNK, 0.1, 0.85)
+	var sack := Tower.make_material(Color(0.55, 0.45, 0.28), 0.0, 0.95)
+	var eye_mat := Tower.make_material(Color(1.0, 0.65, 0.2), 0.0, 0.4, 2.5)
+	var lamp_mat := Tower.make_material(Color(1.0, 0.65, 0.2), 0.0, 0.4, 2.2)
+	# Cloak: long cone + flared hem.
+	_npc_cyl(0.16, 0.6, 1.5, cloak, Vector3(0, 0.75, 0), body)
+	_npc_cyl(0.55, 0.68, 0.25, cloak_dark, Vector3(0, 0.12, 0), body)
+	# Hood + shadowed face + glowing eyes (the only visible face).
+	_npc_sphere(0.34, cloak, Vector3(0, 1.62, 0), body, Vector3(1.0, 0.95, 1.0))
+	_npc_sphere(0.24, face, Vector3(0, 1.56, -0.12), body, Vector3(1.0, 0.85, 0.7))
+	_npc_sphere(0.045, eye_mat, Vector3(-0.09, 1.6, -0.3), body)
+	_npc_sphere(0.045, eye_mat, Vector3(0.09, 1.6, -0.3), body)
+	# Brass clasp at the chest.
+	_npc_sphere(0.07, brass, Vector3(0, 1.12, -0.5), body)
+	# Lantern on a short pole at his side.
+	_npc_cyl(0.03, 0.03, 0.9, wood, Vector3(0.62, 0.75, -0.15), body)
+	_npc_box(Vector3(0.22, 0.3, 0.22), brass_dark, Vector3(0.62, 1.28, -0.15), body)
+	_npc_sphere(0.09, lamp_mat, Vector3(0.62, 1.28, -0.15), body)
+	# Goods cart behind him: wooden box, two wheels, two sacks.
+	_npc_box(Vector3(1.1, 0.45, 0.65), wood, Vector3(-0.95, 0.45, 0.55), body)
+	_npc_cyl(0.28, 0.28, 0.08, wood, Vector3(-0.95, 0.28, 0.17), body, Vector3(PI / 2.0, 0, 0))
+	_npc_cyl(0.28, 0.28, 0.08, wood, Vector3(-0.95, 0.28, 0.93), body, Vector3(PI / 2.0, 0, 0))
+	_npc_sphere(0.3, sack, Vector3(-1.15, 0.78, 0.55), body, Vector3(1.0, 0.7, 1.0))
+	_npc_sphere(0.28, sack, Vector3(-0.75, 0.8, 0.5), body, Vector3(1.0, 0.7, 1.0))
+	_npc_label("어둠의 상인", DesignTokens.BRASS_LIGHT, Vector3(0, 2.5, 0), root)
+	MeshMerge.merge_groups(body, [], [], Color(1.0, 0.65, 0.2))
+
+
+## Merchant slide-in: pick a random skirt spot, glide in from the
+## map edge (smoothstep, 1.2s). Laugh SFX plays on arrival ONLY.
+func _merchant_arrive() -> void:
+	if _merchant_state != 0 or _merchant_root == null:
+		return
+	var spot: Vector3 = _merchant_spots[_rng.randi_range(0, _merchant_spots.size() - 1)]
+	var dir: Vector3 = spot - Vector3(0.0, spot.y, 0.0)
+	dir.y = 0.0
+	dir = dir.normalized()
+	_merchant_from = spot + dir * 13.0
+	_merchant_to = spot
+	_merchant_root.position = _merchant_from
+	_merchant_root.look_at(Vector3(0.0, _merchant_from.y, 0.0), Vector3.UP)
+	_merchant_root.visible = true
+	_merchant_state = 1
+	_merchant_t = 0.0
+	sound.play("merchant_laugh")
+
+
+## Merchant slide-out: glides back toward the edge he came from.
+## Also closes the shop panel (he is gone — nothing to buy).
+func _merchant_leave() -> void:
+	if _merchant_state == 0 or _merchant_state == 3 or _merchant_root == null:
+		return
+	_merchant_from = _merchant_root.position
+	var dir: Vector3 = _merchant_to - Vector3(0.0, _merchant_to.y, 0.0)
+	dir.y = 0.0
+	dir = dir.normalized()
+	_merchant_to = _merchant_to + dir * 13.0
+	_merchant_state = 3
+	_merchant_t = 0.0
+	if _merchant_panel != null:
+		_merchant_panel.visible = false
+
+
+func _tick_merchant(delta: float) -> void:
+	if _merchant_state == 1 or _merchant_state == 3:
+		_merchant_t += delta / MERCHANT_SLIDE_SECONDS
+		var k: float = clampf(_merchant_t, 0.0, 1.0)
+		var s: float = k * k * (3.0 - 2.0 * k) # smoothstep ease
+		_merchant_root.position = _merchant_from.lerp(_merchant_to, s)
+		if _merchant_t >= 1.0:
+			if _merchant_state == 1:
+				_merchant_state = 2
+			else:
+				_merchant_state = 0
+				_merchant_root.visible = false
+	if _merchant_state == 2 and _merchant_body != null:
+		_merchant_bob_t += delta
+		_merchant_body.position.y = 0.04 * sin(_merchant_bob_t * 2.0)
+
+
 func _build_camera() -> void:
 	camera = Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
@@ -1678,14 +1884,6 @@ func _build_hud() -> void:
 	_start_button = _make_button("웨이브 시작", true) # primary: brass
 	_start_button.pressed.connect(_on_start_wave_pressed)
 	bottom_box.add_child(_start_button)
-	# M2: Dark Merchant (prep only, only while he is here) and Well of
-	# Desire (prep only, unlimited uses).
-	_merchant_button = _make_button("🎩 상인")
-	_merchant_button.pressed.connect(_show_merchant_panel)
-	bottom_box.add_child(_merchant_button)
-	_well_button = _make_button("🌀 우물")
-	_well_button.pressed.connect(_show_well_panel)
-	bottom_box.add_child(_well_button)
 	_prep_label = _make_label()
 	bottom_box.add_child(_prep_label)
 	_bench_box = HBoxContainer.new()
@@ -1902,11 +2100,6 @@ func _update_hud() -> void:
 	_summon_button.disabled = mana < int(data.balance.get("summonCost", 30)) or phase == "won" or phase == "lost"
 	_start_button.disabled = phase != "prep"
 	_start_button.text = "웨이브 시작" if phase == "prep" else ("전투 중" if phase == "fighting" else "—")
-	# M2: merchant only while he is here (prep), well any time in prep.
-	if _merchant_button != null:
-		_merchant_button.disabled = not (phase == "prep" and merchant_available)
-	if _well_button != null:
-		_well_button.disabled = phase != "prep"
 	# M2: active button cooldown (selection panel, 6-tier / hidden only).
 	if _active_button != null and selected_tower != null and is_instance_valid(selected_tower):
 		var left: float = _active_remaining(selected_tower.instance_id)
@@ -1962,6 +2155,7 @@ func _show_message(text: String) -> void:
 func _process(delta: float) -> void:
 	_tick_butterflies(delta)
 	_tick_stream(delta)
+	_tick_merchant(delta)
 	if _perf_label != null:
 		var calls: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
 		var fps: int = int(Performance.get_monitor(Performance.TIME_FPS))
@@ -2061,6 +2255,7 @@ func start_wave(early_bonus: int = -1) -> void:
 	wave_time = 0.0 # Flutter _waveTime resets per wave (cooldowns/buffs are wave-relative)
 	_atk_buff_until = 0.0
 	merchant_available = false # the merchant leaves when the next wave starts
+	_merchant_leave() # slides out (no-op if he was never here)
 	spawn_events.clear()
 	var wdefs: Array = data.waves_for_stage(str(stage.get("id", "stage-1")))
 	var wdef: Dictionary = {}
@@ -2373,9 +2568,10 @@ func _roll_merchant() -> void:
 	if rolled >= merchant_threshold:
 		merchant_available = true
 		merchant_threshold = int(m.get("appearThreshold", 4))
-		_show_message("어둠의 상인이 나타났다! (주사위 %d)" % rolled)
-		sound.play("merchant")
-		_show_merchant_panel()
+		_show_message("어둠의 상인이 나타났다! 상인을 눌러보세요 (주사위 %d)" % rolled)
+		# 3D arrival: he slides in from the map edge (with the laugh).
+		# The shop panel NEVER opens by itself — only a click does that.
+		_merchant_arrive()
 	else:
 		merchant_available = false
 		merchant_threshold = maxi(2, merchant_threshold - int(m.get("thresholdStepDown", 1)))
@@ -2450,12 +2646,14 @@ func _on_merchant_buy_scroll() -> void:
 ## ---- Well of Desire (GDD ch.12) ----
 
 func _show_well_panel() -> void:
-	if _well_panel != null and phase == "prep":
+	# The well is ALWAYS usable — prep AND combat, unlimited uses
+	# (user clarification 2026-11-25). Opening it never pauses battle.
+	if _well_panel != null and (phase == "prep" or phase == "fighting"):
 		_well_panel.visible = true
 
 
 func _on_well_bet(bet: int) -> void:
-	if phase != "prep":
+	if phase != "prep" and phase != "fighting":
 		return
 	var well: Dictionary = data.balance.get("well", {})
 	# Godot's JSON parser returns every number as a float, so the
@@ -2842,6 +3040,9 @@ func _on_summon_pressed() -> void:
 	var ids: Array = data.tier1_ids()
 	var picked: String = ids[_rng.randi_range(0, ids.size() - 1)]
 	bench.append(data.tower(picked))
+	# Gallery unlock: a summoned tower counts as obtained.
+	if _gs != null and _gs.has_method("mark_tower_obtained"):
+		_gs.call("mark_tower_obtained", picked)
 	sound.play("summon")
 	_show_message("소환! %s (대기석으로)" % str(data.tower(picked).get("name", "?")))
 	_refresh_bench()
@@ -3074,6 +3275,9 @@ func _fuse_selected(recipe: Dictionary) -> void:
 	# M3: persist the recipe unlock (GameState, if present).
 	if _gs != null and _gs.has_method("unlock_recipe"):
 		_gs.call("unlock_recipe", str(recipe.get("resultId", "")))
+	# Gallery unlock: a fused tower counts as obtained.
+	if _gs != null and _gs.has_method("mark_tower_obtained"):
+		_gs.call("mark_tower_obtained", str(recipe.get("resultId", "")))
 	sound.play("fusion")
 	_spawn_hit_effect(pos + Vector3(0, 1.0, 0), DesignTokens.ETHER_LIGHT, 1.4) # fusion reads ether (ch. 10.3)
 	_show_message("융합 성공! %s" % str(result_def.get("name", "?")))
@@ -3178,6 +3382,24 @@ func _on_click(screen_pos: Vector2) -> void:
 	var ground: Vector3 = _ray_to_ground(screen_pos)
 	if ground == Vector3.INF:
 		return
+	# 3D NPCs first (works for mouse AND touch — taps arrive here via
+	# emulate_mouse_from_touch): the well is always clickable, the
+	# merchant only while he is present. A click toggles the panel and
+	# cancels placement; the panel never opens by itself.
+	if _well_node != null and _well_node.visible and ground.distance_to(_well_pos) < 1.8:
+		_cancel_placing()
+		if _well_panel != null:
+			_well_panel.visible = not _well_panel.visible
+			if _well_panel.visible:
+				sound.play("click")
+		return
+	if _merchant_state == 2 and _merchant_root != null and ground.distance_to(_merchant_root.position) < 1.6:
+		_cancel_placing()
+		if _merchant_panel != null:
+			_merchant_panel.visible = not _merchant_panel.visible
+			if _merchant_panel.visible:
+				sound.play("click")
+		return
 	var cell: Vector2i = world_to_cell(ground)
 	# Clicked a placed tower? Select it.
 	for key in field.keys():
@@ -3191,8 +3413,12 @@ func _on_click(screen_pos: Vector2) -> void:
 	if not placing_def.is_empty():
 		_place_tower_at(cell)
 		return
-	# Clicked empty ground: deselect.
+	# Clicked empty ground: deselect (and close any NPC panel).
 	_deselect()
+	if _merchant_panel != null:
+		_merchant_panel.visible = false
+	if _well_panel != null:
+		_well_panel.visible = false
 
 
 func _on_speed_pressed() -> void:
