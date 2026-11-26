@@ -79,6 +79,7 @@ static func _catalog(battle: Battle) -> Dictionary:
 		"fence": null, "torches": [], "mush_cap": null, "mush_stem": null,
 		"stream_bank": null, "stream_water": null, "stream_foam": null,
 		"stream_sparkles": null, "bfly_l": null, "bfly_r": null, "bfly_body": null,
+		"edge_tufts": null, "edge_pebbles": null, # M5 terrace-edge dressing
 	}
 	var half_x: float = float(battle.cols) * Battle.TILE * 0.5 + 1.0
 	var half_z: float = float(battle.rows) * Battle.TILE * 0.5 + 1.0
@@ -135,6 +136,8 @@ static func _catalog_multimesh(mmi: MultiMeshInstance3D, cat: Dictionary) -> voi
 			cat["bushes"] = mmi
 		elif is_equal_approx(r, 0.3):
 			cat["rocks"] = mmi
+		elif is_equal_approx(r, 0.22):
+			cat["edge_pebbles"] = mmi # M5 terrace-edge pebbles
 		elif is_equal_approx(r, 0.28) and count == 14:
 			cat["mush_cap"] = mmi
 		elif is_equal_approx(r, 0.09) and count == 24:
@@ -147,6 +150,8 @@ static func _catalog_multimesh(mmi: MultiMeshInstance3D, cat: Dictionary) -> voi
 			cat["pines"] = mmi
 		elif is_equal_approx(cm.top_radius, 0.0) and is_equal_approx(cm.bottom_radius, 0.16):
 			cat["tufts"] = mmi
+		elif is_equal_approx(cm.top_radius, 0.0) and is_equal_approx(cm.bottom_radius, 0.13):
+			cat["edge_tufts"] = mmi # M5 terrace-edge tufts
 		elif is_equal_approx(cm.top_radius, 0.09) and is_equal_approx(cm.bottom_radius, 0.11):
 			cat["mush_stem"] = mmi
 	elif mesh is QuadMesh:
@@ -162,6 +167,18 @@ static func _catalog_multimesh(mmi: MultiMeshInstance3D, cat: Dictionary) -> voi
 static func _catalog_mesh(mi: MeshInstance3D, cat: Dictionary, half_x: float, half_z: float, torch_spots: Array) -> void:
 	var mesh: Mesh = mi.mesh
 	if mesh == null:
+		return
+	# M5: the carved stream meshes are NAMED in battle.gd (their
+	# multi-level geometry no longer matches the old flat-y
+	# signatures below) — names win over signatures.
+	if mi.name == "StreamBank":
+		cat["stream_bank"] = mi
+		return
+	if mi.name == "StreamWater":
+		cat["stream_water"] = mi
+		return
+	if mi.name == "StreamFoam":
+		cat["stream_foam"] = mi
 		return
 	if mesh is BoxMesh:
 		var sz: Vector3 = (mesh as BoxMesh).size
@@ -449,10 +466,16 @@ static func _retint_scenery(battle: Battle, cat: Dictionary, theme: Dictionary, 
 		_set_visible(t, bool(theme.get("keep_torches", false)), result)
 	if bool(theme.get("keep_tufts", false)):
 		_recolor_instances(cat.get("tufts"), (theme.get("ground", Color(0.31, 0.54, 0.29)) as Color) * 0.55, 0.45)
+		_recolor_instances(cat.get("edge_tufts"), (theme.get("ground", Color(0.31, 0.54, 0.29)) as Color) * 0.55, 0.45)
 	if bool(theme.get("keep_bushes", false)):
 		_recolor_instances(cat.get("bushes"), (theme.get("canopy", Color(0.16, 0.38, 0.18)) as Color) * 1.1, 0.4)
 	if bool(theme.get("keep_rocks", false)):
 		_recolor_instances(cat.get("rocks"), _rock_color(theme), 0.3)
+		_recolor_instances(cat.get("edge_pebbles"), _rock_color(theme), 0.3)
+	# M5: terrace-edge dressing follows the same theme flags as the
+	# meadow dressing it extends (tufts / rocks).
+	_set_visible(cat.get("edge_tufts"), bool(theme.get("keep_tufts", false)), result)
+	_set_visible(cat.get("edge_pebbles"), bool(theme.get("keep_rocks", false)), result)
 
 
 ## Rock grey for a theme: derived from its ground (sand -> warm
@@ -581,8 +604,20 @@ static func _skirt_spot(rng: RandomNumberGenerator, battle: Battle) -> Vector3:
 		var p := Vector3(rng.randf_range(-36.0, 36.0), 0.0, rng.randf_range(-28.0, 28.0))
 		if absf(p.x) < half_x + 0.8 and absf(p.z) < half_z + 0.8:
 			continue # on the slab — never decorate the field itself
-		if Vector2(p.x, p.z).distance_to(Vector2(-16.5, -7.0)) < 4.0:
-			continue # keep the pond / well clear
+		# M5: keep the pond AND both NPC plazas clear, using the
+		# battle's real grid-relative spots (the old hardcoded
+		# (-16.5,-7) was the Stage-1 pond and missed the well and
+		# the merchant stall entirely on later stages).
+		var pond_x: float = -(half_x + 2.5)
+		var pond_z: float = -half_z * 0.6
+		if Vector2(p.x, p.z).distance_to(Vector2(pond_x, pond_z)) < 4.0:
+			continue # keep the pond clear
+		var well_pos: Vector3 = battle.get("_well_pos")
+		if Vector2(p.x, p.z).distance_to(Vector2(well_pos.x, well_pos.z)) < 4.0:
+			continue # keep the well plaza clear
+		var merch_spot: Vector3 = battle.get("_merchant_spot")
+		if Vector2(p.x, p.z).distance_to(Vector2(merch_spot.x, merch_spot.z)) < 4.0:
+			continue # keep the merchant stall clear
 		return Vector3(p.x, SKIRT_TOP, p.z)
 	return Vector3(34.0, SKIRT_TOP, 26.0)
 

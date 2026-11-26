@@ -30,6 +30,11 @@ func setup(from_pos: Vector3, target_enemy: Enemy, dmg: float, dtype: String, at
 	battle = owner_battle
 	_total_dist = maxf(0.5, from_pos.distance_to(target_enemy.global_position))
 	var color: Color = DesignTokens.element_color(dtype)
+	# M5 tier scaling: higher tiers throw bigger projectiles with
+	# longer trails (element coloring unchanged). scale = 1.0 (T1)
+	# -> 2.10 (T6) via Battle.tier_visual_scale; the streak (trail)
+	# grows a little slower than the core so T6 reads big, not long.
+	var tier_scale: float = Battle.tier_visual_scale(int(atk_def.get("tier", 1)))
 	var radius: float = 0.16
 	var streak: Vector3 = Vector3(0.7, 0.7, 2.4)
 	# Per-element flight character (visual only — damage/speed of the
@@ -61,6 +66,9 @@ func setup(from_pos: Vector3, target_enemy: Enemy, dmg: float, dtype: String, at
 			radius = 0.15
 			streak = Vector3(0.7, 0.7, 2.6)
 			speed = 20.0
+	# M5: apply the tier scale on top of the per-element base size.
+	radius *= tier_scale
+	streak = Vector3(streak.x * tier_scale, streak.y * tier_scale, streak.z * (1.0 + 0.6 * (tier_scale - 1.0)))
 	var mesh: MeshInstance3D = MeshInstance3D.new()
 	var sphere: SphereMesh = SphereMesh.new()
 	sphere.radius = radius
@@ -80,12 +88,12 @@ func setup(from_pos: Vector3, target_enemy: Enemy, dmg: float, dtype: String, at
 		for i in range(2):
 			var ember := MeshInstance3D.new()
 			var es: SphereMesh = SphereMesh.new()
-			es.radius = 0.09 - 0.03 * float(i)
+			es.radius = (0.09 - 0.03 * float(i)) * tier_scale
 			es.height = es.radius * 2.0
 			ember.mesh = es
 			ember.material_override = Tower.make_material(Color(1.0, 0.55, 0.2), 0.0, 0.4, 2.2)
 			ember.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			ember.position = Vector3(0, 0, 0.45 + 0.4 * float(i))
+			ember.position = Vector3(0, 0, (0.45 + 0.4 * float(i)) * tier_scale)
 			add_child(ember)
 			_embers.append(ember)
 

@@ -7,6 +7,14 @@ extends Node3D
 ## Placement is raycast -> tile snap. Camera: isometric, pan + zoom.
 
 const TILE: float = 2.0
+# M5 carved stream channel: 5-point cross-section heights. The water
+# no longer lies flat on the skirt — its edges sit at -0.30, its
+# center dips to -0.48, and the sand bed dips a touch deeper (-0.50)
+# so the water sits IN the ground, in a real (if shallow) channel.
+# The banks meet the skirt at -0.25 at their outer edge.
+const STREAM_OFFS: Array[float] = [-1.0, -0.55, 0.0, 0.55, 1.0]
+const STREAM_WATER_YS: Array[float] = [-0.30, -0.38, -0.48, -0.38, -0.30]
+const STREAM_BANK_YS: Array[float] = [-0.25, -0.32, -0.50, -0.32, -0.25]
 const PREP_SECONDS: float = 20.0
 # Korean UI font. The project setting gui/theme/default_font alone is NOT
 # enough: at runtime every Label/Button was still resolving to the built-in
@@ -80,8 +88,29 @@ var boss_scrolls: int = 0
 # --- 3D presentation (2026-11-25): the well is a permanent object in
 # the map; the merchant is a 3D character that slides in/out. Neither
 # ever opens its panel by itself — only a player click/touch does.
+# M5 (2026-11-25): FIXED, PROMINENT spots for both NPCs — the old
+# random merchant spots and the bare well were too hard to spot.
+#   * Well plaza: west skirt, north end, just north of the entrance
+#     pond: (-hw - 2.5, -(hd + 1.5)) — a stone plaza + lantern +
+#     signpost + pulsing glow ring, so the eye lands on it.
+#   * Merchant stall: east skirt, north end, mirrored across the
+#     field's north edge: (hw + 3.5, -(hd + 0.5)) — a permanent
+#     awning stall + lantern + glow ring; the merchant always slides
+#     to THIS spot (same 1.2s slide, same d6 rule, same slide-out).
+# Both spots are grid-relative (hw/hd from the stage grid), sit on
+# the skirt OUTSIDE the field, and are kept clear of trees, dressing
+# and stage props — see _build_scenery / _random_meadow_spot /
+# StageScenery._skirt_spot. Behavior rules are unchanged; only the
+# destination and the visibility markers are new.
 var _well_pos: Vector3 = Vector3(-16.5, -0.25, -12.5) # skirt, SW of the entrance pond
 var _well_node: Node3D = null
+var _well_ring: MeshInstance3D = null # pulsing ether glow ring (separate draw)
+var _well_ring_mat: StandardMaterial3D = null
+var _merchant_spot: Vector3 = Vector3(17.5, -0.25, -11.5) # fixed stall spot, east skirt
+var _merchant_stall: Node3D = null # permanent awning stall (visible even while he is away)
+var _merchant_ring: MeshInstance3D = null # pulsing amber glow ring on the stall
+var _merchant_ring_mat: StandardMaterial3D = null
+var _npc_pulse_t: float = 0.0 # drives both glow-ring pulses
 var _merchant_root: Node3D = null # slide-animated root (hidden while away)
 var _merchant_body: Node3D = null # bobbing child (slide moves the root)
 var _merchant_state: int = 0 # 0 hidden, 1 sliding in, 2 present, 3 sliding out
@@ -90,11 +119,6 @@ var _merchant_from: Vector3 = Vector3.ZERO
 var _merchant_to: Vector3 = Vector3.ZERO
 var _merchant_bob_t: float = 0.0
 const MERCHANT_SLIDE_SECONDS: float = 1.2
-var _merchant_spots: Array = [
-	Vector3(17.0, -0.25, -7.0), Vector3(17.0, -0.25, 7.0),
-	Vector3(0.0, -0.25, -13.5), Vector3(-8.0, -0.25, 13.5),
-	Vector3(8.0, -0.25, 13.5),
-]
 # --- M3: GameState autoload (null in bare headless runs) ---
 var _gs: Node = null
 var _bead_paid: bool = false # M3: the lobby consumed the bead for this attempt
@@ -254,14 +278,14 @@ func _ready() -> void:
 	# NPC spots are stage-relative: the Stage-1 fixed coordinates
 	# (-16.5, -12.5 etc.) sit INSIDE the field from Stage 2 on, so
 	# the well / merchant / pond live on the skirt outside the field.
+	# M5: both NPCs have ONE fixed spot per stage (grid-relative):
+	# the well plaza on the west skirt north of the pond, the
+	# merchant stall on the east skirt, mirrored across the field's
+	# north edge — always the same place, every stage, every visit.
 	var hw: float = float(cols) * TILE * 0.5 + 1.0
 	var hd: float = float(rows) * TILE * 0.5 + 1.0
 	_well_pos = Vector3(-hw - 2.5, -0.25, -(hd + 1.5))
-	_merchant_spots = [
-		Vector3(hw + 3.0, -0.25, -hd * 0.5), Vector3(hw + 3.0, -0.25, hd * 0.5),
-		Vector3(0.0, -0.25, -(hd + 2.5)), Vector3(-hw * 0.6, -0.25, hd + 2.5),
-		Vector3(hw * 0.6, -0.25, hd + 2.5),
-	]
+	_merchant_spot = Vector3(hw + 3.5, -0.25, -(hd + 0.5))
 
 	sound = SoundManager.new()
 	add_child(sound)
@@ -271,6 +295,7 @@ func _ready() -> void:
 	_build_scenery()
 	StageScenery.apply(self, stage_id)
 	_build_well()
+	_build_merchant_stall()
 	_build_merchant()
 	_build_locked_rocks()
 	_build_frost_markers()
@@ -441,6 +466,16 @@ func _build_ground_patches() -> void:
 	_build_soft_ground_plane(-hw, hw, -hd, hd, 0.015, 0.5, DesignTokens.GRASS)
 
 
+## M5 tier-scaled attack visuals: higher tiers read bigger.
+## scale(tier) = 1.0 + 0.22 * (tier - 1): T1 1.00, T2 1.22, T3 1.44,
+## T4 1.66, T5 1.88, T6 2.10 (hidden towers count as T6). Element
+## coloring is unchanged — only size / trail length / burst size
+## scale. Applied to projectiles (Projectile.setup), hit bursts
+## (_spawn_hit_effect) and chain bolts (_spawn_bolt).
+static func tier_visual_scale(tier: int) -> float:
+	return 1.0 + 0.22 * float(clampi(tier, 1, 6) - 1)
+
+
 func _build_lights() -> void:
 	var env: WorldEnvironment = WorldEnvironment.new()
 	var environment: Environment = Environment.new()
@@ -483,8 +518,10 @@ func _build_lights() -> void:
 	sun.light_color = Color(1.0, 0.92, 0.78)
 	sun.light_energy = 1.35
 	sun.shadow_enabled = true
-	sun.shadow_blur = 2.0 # soft shadows — hard shadow edges were part
-	# of the chunky look; blurred shadows read painterly.
+	sun.shadow_blur = 3.0 # soft shadows — hard shadow edges were part
+	# of the chunky look; blurred shadows read painterly. (M5: 2.0 ->
+	# 3.0 — softer still, so tower/terrain edges shade instead of
+	# stamping a hard dark outline.)
 	add_child(sun)
 
 
@@ -771,6 +808,13 @@ func _build_scenery() -> void:
 		var r: float = edge + rng.randf_range(2.0, 6.0)
 		var s: float = rng.randf_range(1.2, 2.2)
 		var pos := Vector3(cos(a) * r, 0.0, sin(a) * r)
+		# M5: keep the NPC plazas clear — a tree on the well plaza or
+		# the merchant stall would hide the marker the player is
+		# meant to notice. The gap reads as a clearing, not a bug.
+		if Vector2(pos.x - _well_pos.x, pos.z - _well_pos.z).length() < 4.0:
+			continue
+		if Vector2(pos.x - _merchant_spot.x, pos.z - _merchant_spot.z).length() < 4.0:
+			continue
 		var green: Color = DesignTokens.CANOPY.lerp(Color(0.35, 0.55, 0.2), rng.randf_range(0.0, 0.5))
 		if i % 3 == 2:
 			# Pine: taller trunk, three stacked cone layers.
@@ -793,6 +837,12 @@ func _build_scenery() -> void:
 	# the reference's framing trees. They sit on the skirt, clear of
 	# the field, the stream, and the pond.
 	for hp in [Vector3(-24.0, 0.0, -16.0), Vector3(24.0, 0.0, -16.0), Vector3(-24.0, 0.0, 16.0), Vector3(24.0, 0.0, 16.0)]:
+		# M5: a hero tree on an NPC plaza (wide later fields push the
+		# well close to the NW hero tree) is skipped, same as the ring.
+		if Vector2(hp.x - _well_pos.x, hp.z - _well_pos.z).length() < 5.0:
+			continue
+		if Vector2(hp.x - _merchant_spot.x, hp.z - _merchant_spot.z).length() < 5.0:
+			continue
 		var hs: float = rng.randf_range(2.4, 3.0)
 		var hgreen: Color = DesignTokens.CANOPY.lerp(Color(0.35, 0.55, 0.2), rng.randf_range(0.0, 0.4))
 		trunk_transforms.append(Transform3D(Basis().scaled(Vector3.ONE * hs), hp + Vector3(0, 0.45 * hs, 0)))
@@ -853,6 +903,12 @@ func _random_meadow_spot(rng: RandomNumberGenerator, half_x: float, half_z: floa
 			continue # on the slab — never decorate the field itself
 		if Vector2(p.x, p.z).distance_to(Vector2(pond_pos.x, pond_pos.z)) < 3.8:
 			continue # keep the pond clear
+		# M5: keep the NPC plazas clear too — dressing on the well
+		# plaza or the merchant stall would bury the markers.
+		if Vector2(p.x, p.z).distance_to(Vector2(_well_pos.x, _well_pos.z)) < 3.5:
+			continue
+		if Vector2(p.x, p.z).distance_to(Vector2(_merchant_spot.x, _merchant_spot.z)) < 3.5:
+			continue
 		return p
 	return Vector3(half_x + 5.0, 0.0, half_z + 5.0)
 
@@ -1033,10 +1089,93 @@ func _build_field_dressing() -> void:
 	rock_c.append(Color(0.52, 0.52, 0.52))
 	_add_multimesh(rock_mesh, _vertex_color_material(0.0, 0.95), rock_t, rock_c)
 
+	# M5 skirt-edge life: pebbles + short tufts hugging the terrace
+	# edge (the skirt ring just outside the slab), so the seam where
+	# the raised field meets the lawn reads as a lived-in edge instead
+	# of a hard step. They sit OUTSIDE the slab by 0.8-1.8 units, so
+	# they can never cover a pad, the path, or a tower — and they
+	# keep clear of the stream, the pond, and both NPC plazas.
+	# Cost: 2 MultiMesh draws. Distinct mesh signatures (pebble
+	# radius 0.22, edge-tuft bottom 0.13) so StageScenery's catalog
+	# never confuses them with the meadow rocks/tufts.
+	_build_edge_dressing(rng, pond_pos)
+
 	# Reference-style props on the skirt ring: wooden fences, torches,
 	# mushrooms. Never on the field — they frame the meadow like the
 	# reference scene does.
 	_build_meadow_props(rng, pond_pos)
+
+
+## M5: pebbles + short tufts along the terrace edge (called from
+## _build_field_dressing). The skirt band just outside the slab gets
+## its own dressing, so the seam where the raised field meets the
+## lawn reads as a lived-in edge instead of a hard step.
+func _build_edge_dressing(rng: RandomNumberGenerator, pond_pos: Vector3) -> void:
+	var skirt_top: float = -0.26
+	var hw: float = float(cols) * TILE * 0.5 + 1.0
+	var hd: float = float(rows) * TILE * 0.5 + 1.0
+	# A candidate spot is usable only if it is clear of the stream,
+	# the pond, and both NPC plazas.
+	var clear_of := func(p: Vector3) -> bool:
+		if Vector2(p.x, p.z).distance_to(Vector2(pond_pos.x, pond_pos.z)) < 4.0:
+			return false
+		if Vector2(p.x, p.z).distance_to(Vector2(_well_pos.x, _well_pos.z)) < 3.5:
+			return false
+		if Vector2(p.x, p.z).distance_to(Vector2(_merchant_spot.x, _merchant_spot.z)) < 3.5:
+			return false
+		for sp in _stream_pts:
+			if Vector2(p.x - (sp as Vector3).x, p.z - (sp as Vector3).z).length() < 2.2:
+				return false
+		return true
+	var edge_spot := func() -> Vector3:
+		for tries in range(30):
+			var side: int = rng.randi_range(0, 3)
+			var p := Vector3.ZERO
+			if side == 0: # north edge
+				p = Vector3(rng.randf_range(-hw, hw), 0.0, -(hd + rng.randf_range(0.8, 1.8)))
+			elif side == 1: # south edge
+				p = Vector3(rng.randf_range(-hw, hw), 0.0, hd + rng.randf_range(0.8, 1.8))
+			elif side == 2: # west edge
+				p = Vector3(-(hw + rng.randf_range(0.8, 1.8)), 0.0, rng.randf_range(-hd, hd))
+			else: # east edge
+				p = Vector3(hw + rng.randf_range(0.8, 1.8), 0.0, rng.randf_range(-hd, hd))
+			if clear_of.call(p):
+				return p
+		return Vector3.INF
+	# Pebbles: small flattened spheres, grey with per-instance jitter.
+	var peb_mesh := SphereMesh.new()
+	peb_mesh.radius = 0.22
+	peb_mesh.height = 0.44
+	var peb_t: Array[Transform3D] = []
+	var peb_c: Array = []
+	for i in range(42):
+		var p: Vector3 = edge_spot.call()
+		if p == Vector3.INF:
+			continue
+		var s: float = rng.randf_range(0.7, 1.5)
+		var yaw := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
+		peb_t.append(Transform3D(yaw.scaled(Vector3(s, s * 0.55, s * rng.randf_range(0.8, 1.2))), p + Vector3(0, skirt_top + 0.10 * s, 0)))
+		var g: float = rng.randf_range(0.42, 0.62)
+		peb_c.append(Color(g, g * 0.98, g * 0.95))
+	_add_multimesh(peb_mesh, _vertex_color_material(0.0, 0.95), peb_t, peb_c)
+	# Edge tufts: shorter, squatter cones than the meadow tufts
+	# (bottom radius 0.13 — a distinct signature for the catalog).
+	var etuft_mesh := CylinderMesh.new()
+	etuft_mesh.top_radius = 0.0
+	etuft_mesh.bottom_radius = 0.13
+	etuft_mesh.height = 0.42
+	etuft_mesh.radial_segments = 8
+	var et_t: Array[Transform3D] = []
+	var et_c: Array = []
+	for i in range(36):
+		var p2: Vector3 = edge_spot.call()
+		if p2 == Vector3.INF:
+			continue
+		var s2: float = rng.randf_range(0.7, 1.2)
+		var tilt := Basis(Vector3.RIGHT, rng.randf_range(-0.2, 0.2)) * Basis(Vector3.UP, rng.randf_range(0.0, TAU))
+		et_t.append(Transform3D(tilt.scaled(Vector3.ONE * s2), p2 + Vector3(0, skirt_top + 0.21 * s2, 0)))
+		et_c.append(DesignTokens.TUFT_DARK.lerp(DesignTokens.GRASS, rng.randf_range(0.0, 0.4)))
+	_add_multimesh(etuft_mesh, _vertex_color_material(0.0, 0.9), et_t, et_c)
 
 
 ## Adds one box (correct per-face normals) to a SurfaceTool.
@@ -1188,6 +1327,47 @@ func _build_meadow_props(rng: RandomNumberGenerator, pond_pos: Vector3) -> void:
 	_add_multimesh(stem_mesh, DesignTokens.mat(DesignTokens.MUSHROOM_STEM, 0.0, 0.8), stem_t)
 
 
+## Triangle with per-vertex normals (for the carved channel — the
+## flat _ribbon_tri leaves every vertex pointing UP, which would
+## shade the channel walls as if they were flat ground).
+func _channel_tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, ca: Color, cb: Color, cc: Color, na: Vector3, nb: Vector3, nc: Vector3) -> void:
+	st.set_normal(na)
+	st.set_color(ca)
+	st.add_vertex(a)
+	st.set_normal(nb)
+	st.set_color(cb)
+	st.add_vertex(b)
+	st.set_normal(nc)
+	st.set_color(cc)
+	st.add_vertex(c)
+
+
+## Channel-wall normal at profile point k: the surface tilts with
+## the profile slope, so the walls shade differently from the flat
+## lawn. `lat` is the ribbon's in-plane lateral unit vector.
+func _channel_normal(lat: Vector3, ys: Array, w: float, k: int) -> Vector3:
+	var k0: int = maxi(k - 1, 0)
+	var k1: int = mini(k + 1, ys.size() - 1)
+	var du: float = (STREAM_OFFS[k1] - STREAM_OFFS[k0]) * w
+	var slope: float = 0.0
+	if absf(du) > 0.001:
+		slope = (float(ys[k1]) - float(ys[k0])) / du
+	return (Vector3.UP - lat * slope).normalized()
+
+
+## Height of the carved water surface at cross-section fraction
+## `frac` (-1..1, 0 = centerline), piecewise-linear over the
+## 5-point profile. Used by the foam ribbons + sparkles so they
+## ride the carved surface instead of the old flat y.
+func _stream_water_y(frac: float) -> float:
+	var f: float = clampf(frac, -1.0, 1.0)
+	for k in range(4):
+		if f <= STREAM_OFFS[k + 1]:
+			var t: float = (f - STREAM_OFFS[k]) / (STREAM_OFFS[k + 1] - STREAM_OFFS[k])
+			return lerpf(STREAM_WATER_YS[k], STREAM_WATER_YS[k + 1], t)
+	return STREAM_WATER_YS[4]
+
+
 ## Stream: a real winding brook down the skirt's left edge, flowing
 ## out of the pond — NOT stacked blue blocks. One smooth Catmull-Rom
 ## spline sampled densely, built as three ribbons on the skirt, clear
@@ -1223,8 +1403,11 @@ func _build_stream() -> void:
 			var t3: float = t2 * t
 			var x: float = 0.5 * ((2.0 * p1.x) + (-p0.x + p2.x) * t + (2.0 * p0.x - 5.0 * p1.x + 4.0 * p2.x - p3.x) * t2 + (-p0.x + 3.0 * p1.x - 3.0 * p2.x + p3.x) * t3)
 			var z: float = 0.5 * ((2.0 * p1.y) + (-p0.y + p2.y) * t + (2.0 * p0.y - 5.0 * p1.y + 4.0 * p2.y - p3.y) * t2 + (-p0.y + 3.0 * p1.y - 3.0 * p2.y + p3.y) * t3)
-			_stream_pts.append(Vector3(x, -0.20, z))
-	_stream_pts.append(Vector3(ctrl[ctrl.size() - 1].x, -0.20, ctrl[ctrl.size() - 1].y))
+			# M5: the centerline rides at the carved water's center
+			# depth (-0.48), so the drifting sparkles sit ON the
+			# water instead of floating 0.28 above it.
+			_stream_pts.append(Vector3(x, STREAM_WATER_YS[2], z))
+	_stream_pts.append(Vector3(ctrl[ctrl.size() - 1].x, STREAM_WATER_YS[2], ctrl[ctrl.size() - 1].y))
 	var n: int = _stream_pts.size()
 
 	# Widths along the spline: gentle variation, wider in the middle.
@@ -1242,9 +1425,14 @@ func _build_stream() -> void:
 	# strips with a smooth gradient have no visible crease. Triangles
 	# are wound clockwise viewed from above (see
 	# _build_soft_ground_plane).
+	# M5: the banks are CARVED, not flat — they dip from the skirt
+	# level (-0.25) at the outer edge to -0.50 at the bed, with
+	# per-vertex normals tilted to the profile slope, so the channel
+	# walls catch the sun. The bed sits just under the water (-0.48)
+	# so it reads as a sandy bottom through the semi-transparent
+	# water instead of z-fighting with it.
 	var bank := SurfaceTool.new()
 	bank.begin(Mesh.PRIMITIVE_TRIANGLES)
-	bank.set_normal(Vector3.UP)
 	for i in range(n - 1):
 		var w0: float = widths[i] + 0.55
 		var w1: float = widths[i + 1] + 0.55
@@ -1252,7 +1440,6 @@ func _build_stream() -> void:
 		var d1: Vector3 = (_stream_pts[mini(i + 2, n - 1)] - _stream_pts[i]).normalized()
 		var n0 := Vector3(-d0.z, 0.0, d0.x)
 		var n1v := Vector3(-d1.z, 0.0, d1.x)
-		var y: float = -0.23
 		var sand := DesignTokens.SAND
 		var grass_edge: Color = DesignTokens.GRASS_OUTER
 		var mix_c: Color = grass_edge.lerp(sand, 0.45)
@@ -1260,12 +1447,16 @@ func _build_stream() -> void:
 		var cols: Array[Color] = [grass_edge, mix_c, sand, mix_c, grass_edge]
 		var a_pts: Array[Vector3] = []
 		var b_pts: Array[Vector3] = []
+		var a_nrm: Array[Vector3] = []
+		var b_nrm: Array[Vector3] = []
 		for k in range(5):
-			a_pts.append(Vector3(_stream_pts[i].x + n0.x * offs[k] * w0, y, _stream_pts[i].z + n0.z * offs[k] * w0))
-			b_pts.append(Vector3(_stream_pts[i + 1].x + n1v.x * offs[k] * w1, y, _stream_pts[i + 1].z + n1v.z * offs[k] * w1))
+			a_pts.append(Vector3(_stream_pts[i].x + n0.x * offs[k] * w0, STREAM_BANK_YS[k], _stream_pts[i].z + n0.z * offs[k] * w0))
+			b_pts.append(Vector3(_stream_pts[i + 1].x + n1v.x * offs[k] * w1, STREAM_BANK_YS[k], _stream_pts[i + 1].z + n1v.z * offs[k] * w1))
+			a_nrm.append(_channel_normal(n0, STREAM_BANK_YS, w0, k))
+			b_nrm.append(_channel_normal(n1v, STREAM_BANK_YS, w1, k))
 		for k in range(4):
-			_ribbon_tri(bank, a_pts[k + 1], a_pts[k], b_pts[k], cols[k + 1], cols[k], cols[k])
-			_ribbon_tri(bank, a_pts[k + 1], b_pts[k], b_pts[k + 1], cols[k + 1], cols[k], cols[k + 1])
+			_channel_tri(bank, a_pts[k + 1], a_pts[k], b_pts[k], cols[k + 1], cols[k], cols[k], a_nrm[k + 1], a_nrm[k], b_nrm[k])
+			_channel_tri(bank, a_pts[k + 1], b_pts[k], b_pts[k + 1], cols[k + 1], cols[k], cols[k + 1], a_nrm[k + 1], b_nrm[k], b_nrm[k + 1])
 	var bank_mat := StandardMaterial3D.new()
 	bank_mat.vertex_color_use_as_albedo = true
 	bank_mat.metallic = 0.0
@@ -1275,20 +1466,24 @@ func _build_stream() -> void:
 	bank_mi.mesh = bank.commit()
 	bank_mi.material_override = bank_mat
 	bank_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	bank_mi.name = "StreamBank" # M5: named so StageScenery can find
+	# the carved (multi-level) mesh — the old flat-y signature no
+	# longer applies.
 	add_child(bank_mi)
 
 	# --- water (semi-transparent, deep at banks, bright in middle) ---
 	# Same 5-point cross-section as the banks, so the water's color
 	# gradient is smooth instead of creased along a diagonal.
+	# M5: the water surface itself is carved — edges -0.30, center
+	# -0.48 — with tilted normals, so the channel reads as a dip in
+	# the ground with light playing across it, not a blue sticker.
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	st.set_normal(Vector3.UP)
 	for i in range(n - 1):
 		var d0: Vector3 = (_stream_pts[i + 1] - _stream_pts[i]).normalized()
 		var d1: Vector3 = (_stream_pts[mini(i + 2, n - 1)] - _stream_pts[i]).normalized()
 		var n0 := Vector3(-d0.z, 0.0, d0.x)
 		var n1v := Vector3(-d1.z, 0.0, d1.x)
-		var y: float = -0.20
 		var sparkle: float = 0.5 + 0.5 * sin(float(i) * 0.9)
 		var mid: Color = DesignTokens.STREAM.lerp(Color(0.65, 0.88, 1.0), 0.5 * sparkle)
 		var edge: Color = DesignTokens.STREAM * 0.6
@@ -1297,12 +1492,16 @@ func _build_stream() -> void:
 		var cols: Array[Color] = [edge, mid_mix, mid, mid_mix, edge]
 		var a_pts: Array[Vector3] = []
 		var b_pts: Array[Vector3] = []
+		var a_nrm: Array[Vector3] = []
+		var b_nrm: Array[Vector3] = []
 		for k in range(5):
-			a_pts.append(Vector3(_stream_pts[i].x + n0.x * offs[k] * widths[i], y, _stream_pts[i].z + n0.z * offs[k] * widths[i]))
-			b_pts.append(Vector3(_stream_pts[i + 1].x + n1v.x * offs[k] * widths[i + 1], y, _stream_pts[i + 1].z + n1v.z * offs[k] * widths[i + 1]))
+			a_pts.append(Vector3(_stream_pts[i].x + n0.x * offs[k] * widths[i], STREAM_WATER_YS[k], _stream_pts[i].z + n0.z * offs[k] * widths[i]))
+			b_pts.append(Vector3(_stream_pts[i + 1].x + n1v.x * offs[k] * widths[i + 1], STREAM_WATER_YS[k], _stream_pts[i + 1].z + n1v.z * offs[k] * widths[i + 1]))
+			a_nrm.append(_channel_normal(n0, STREAM_WATER_YS, widths[i], k))
+			b_nrm.append(_channel_normal(n1v, STREAM_WATER_YS, widths[i + 1], k))
 		for k in range(4):
-			_ribbon_tri(st, a_pts[k + 1], a_pts[k], b_pts[k], cols[k + 1], cols[k], cols[k])
-			_ribbon_tri(st, a_pts[k + 1], b_pts[k], b_pts[k + 1], cols[k + 1], cols[k], cols[k + 1])
+			_channel_tri(st, a_pts[k + 1], a_pts[k], b_pts[k], cols[k + 1], cols[k], cols[k], a_nrm[k + 1], a_nrm[k], b_nrm[k])
+			_channel_tri(st, a_pts[k + 1], b_pts[k], b_pts[k + 1], cols[k + 1], cols[k], cols[k + 1], a_nrm[k + 1], b_nrm[k], b_nrm[k + 1])
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	mat.metallic = 0.1
@@ -1314,9 +1513,14 @@ func _build_stream() -> void:
 	mi.mesh = st.commit()
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.name = "StreamWater" # M5: named for the StageScenery catalog.
 	add_child(mi)
 
 	# --- foam ribbons along both banks (thin white strips) ---
+	# M5: the foam rides the carved water surface — each corner's y
+	# comes from _stream_water_y at its own cross-section fraction,
+	# so the white water hugs the dip instead of floating flat
+	# above it (the old single y = -0.185).
 	var foam := SurfaceTool.new()
 	foam.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in range(n - 1):
@@ -1324,7 +1528,6 @@ func _build_stream() -> void:
 		var d1: Vector3 = (_stream_pts[mini(i + 2, n - 1)] - _stream_pts[i]).normalized()
 		var n0 := Vector3(-d0.z, 0.0, d0.x)
 		var n1v := Vector3(-d1.z, 0.0, d1.x)
-		var y: float = -0.185
 		for side in [1.0, -1.0]:
 			# Wide foam band (the reference river is mostly white
 			# water at the banks): from 0.42 inside the edge to just
@@ -1333,10 +1536,14 @@ func _build_stream() -> void:
 			var w_out0: float = widths[i] - 0.06
 			var w_in1: float = widths[i + 1] - 0.42
 			var w_out1: float = widths[i + 1] - 0.06
-			var a_in := Vector3(_stream_pts[i].x + n0.x * w_in0 * side, y, _stream_pts[i].z + n0.z * w_in0 * side)
-			var a_out := Vector3(_stream_pts[i].x + n0.x * w_out0 * side, y, _stream_pts[i].z + n0.z * w_out0 * side)
-			var b_in := Vector3(_stream_pts[i + 1].x + n1v.x * w_in1 * side, y, _stream_pts[i + 1].z + n1v.z * w_in1 * side)
-			var b_out := Vector3(_stream_pts[i + 1].x + n1v.x * w_out1 * side, y, _stream_pts[i + 1].z + n1v.z * w_out1 * side)
+			var y_in0: float = _stream_water_y(w_in0 / widths[i]) + 0.015
+			var y_out0: float = _stream_water_y(w_out0 / widths[i]) + 0.015
+			var y_in1: float = _stream_water_y(w_in1 / widths[i + 1]) + 0.015
+			var y_out1: float = _stream_water_y(w_out1 / widths[i + 1]) + 0.015
+			var a_in := Vector3(_stream_pts[i].x + n0.x * w_in0 * side, y_in0, _stream_pts[i].z + n0.z * w_in0 * side)
+			var a_out := Vector3(_stream_pts[i].x + n0.x * w_out0 * side, y_out0, _stream_pts[i].z + n0.z * w_out0 * side)
+			var b_in := Vector3(_stream_pts[i + 1].x + n1v.x * w_in1 * side, y_in1, _stream_pts[i + 1].z + n1v.z * w_in1 * side)
+			var b_out := Vector3(_stream_pts[i + 1].x + n1v.x * w_out1 * side, y_out1, _stream_pts[i + 1].z + n1v.z * w_out1 * side)
 			foam.set_normal(Vector3.UP)
 			foam.set_color(DesignTokens.FOAM)
 			foam.add_vertex(a_in)
@@ -1359,12 +1566,13 @@ func _build_stream() -> void:
 	# (the reference river is white water through the middle, not
 	# just at the banks). Width pinches to almost nothing and widens
 	# again along the length, so it reads as rapids, not a line. ---
+	# M5: rides the carved center depth (-0.48) + 0.015.
 	for i in range(n - 1):
 		var d0: Vector3 = (_stream_pts[i + 1] - _stream_pts[i]).normalized()
 		var d1: Vector3 = (_stream_pts[mini(i + 2, n - 1)] - _stream_pts[i]).normalized()
 		var n0 := Vector3(-d0.z, 0.0, d0.x)
 		var n1v := Vector3(-d1.z, 0.0, d1.x)
-		var y: float = -0.182
+		var y: float = STREAM_WATER_YS[2] + 0.015
 		var wc0: float = 0.10 + 0.10 * sin(float(i) * 0.7 + 1.0)
 		var wc1: float = 0.10 + 0.10 * sin(float(i + 1) * 0.7 + 1.0)
 		var a_l := Vector3(_stream_pts[i].x - n0.x * wc0, y, _stream_pts[i].z - n0.z * wc0)
@@ -1399,6 +1607,7 @@ func _build_stream() -> void:
 	foam_mi.mesh = foam.commit()
 	foam_mi.material_override = foam_mat
 	foam_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	foam_mi.name = "StreamFoam" # M5: named for the StageScenery catalog.
 	add_child(foam_mi)
 
 	# --- drifting foam sparkles (animated in _process) ---
@@ -1792,6 +2001,13 @@ func _npc_label(text: String, color: Color, pos: Vector3, parent: Node3D) -> Lab
 
 ## Permanent well on the skirt, SW of the entrance pond: stone base,
 ## glowing ether water, wooden posts + gabled roof, hanging bucket.
+## M5: the well now sits on a proper stone PLAZA (two-tone disc, so
+## it reads as a place, not a stray prop) with a lantern post, a
+## signpost pointing at the field, and a pulsing ether glow ring —
+## first-time players must notice it without a tutorial. The plaza,
+## lantern, and signpost merge into the well's matte/glow meshes
+## (0 extra draws); the ring stays its own node so it can pulse,
+## and the lantern light is a real (shadowless) OmniLight.
 func _build_well() -> void:
 	var root := Node3D.new()
 	root.position = _well_pos
@@ -1802,6 +2018,12 @@ func _build_well() -> void:
 	var wood := Tower.make_material(DesignTokens.TRUNK, 0.1, 0.85)
 	var wood_dark := Tower.make_material(Color(0.32, 0.21, 0.11), 0.1, 0.85)
 	var water_mat := Tower.make_material(DesignTokens.ETHER, 0.0, 0.25, 1.6)
+	var lamp_mat := Tower.make_material(Color(1.0, 0.65, 0.2), 0.0, 0.4, 2.2)
+	# Stone plaza: two-tone disc the well sits in (outer dark ring,
+	# inner lighter slab — the well base sinks a finger's width
+	# into it, which reads as seated, not floating).
+	_npc_cyl(2.6, 2.7, 0.06, stone_dark, Vector3(0, 0.04, 0), root)
+	_npc_cyl(2.35, 2.35, 0.06, stone, Vector3(0, 0.07, 0), root)
 	_npc_cyl(1.05, 1.15, 0.55, stone, Vector3(0, 0.28, 0), root)
 	var rim := TorusMesh.new()
 	rim.inner_radius = 0.92
@@ -1818,9 +2040,114 @@ func _build_well() -> void:
 	_npc_box(Vector3(2.0, 0.09, 0.09), wood, Vector3(0, 1.72, 0), root)
 	_npc_cyl(0.025, 0.025, 0.55, wood_dark, Vector3(0, 1.42, 0), root)
 	_npc_cyl(0.24, 0.19, 0.32, wood, Vector3(0, 1.12, 0), root)
+	# Lantern post on the plaza's field-side edge, warm glass.
+	_npc_cyl(0.06, 0.07, 1.7, wood_dark, Vector3(2.0, 1.0, 1.1), root)
+	_npc_box(Vector3(0.24, 0.32, 0.24), wood_dark, Vector3(2.0, 1.95, 1.1), root)
+	_npc_sphere(0.1, lamp_mat, Vector3(2.0, 1.95, 1.1), root)
+	# Signpost on the opposite edge, board angled toward the field.
+	_npc_cyl(0.06, 0.07, 1.1, wood_dark, Vector3(-2.0, 0.7, 1.2), root)
+	_npc_box(Vector3(0.9, 0.45, 0.06), wood, Vector3(-2.0, 1.25, 1.2), root, Vector3(0, -0.6, 0))
 	_npc_label("욕망의 우물", DesignTokens.ETHER_LIGHT, Vector3(0, 2.6, 0), root)
-	# Merge: matte + glow (water). Label stays its own node.
+	# Merge: matte + glow (water, lantern glass). Label stays its own node.
 	MeshMerge.merge_groups(root, [], [], DesignTokens.ETHER)
+	# Pulsing glow ring (own node — the merge would freeze it) +
+	# warm lantern light (shadowless OmniLight, no draw calls).
+	var ring := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = 2.05
+	torus.outer_radius = 2.35
+	ring.mesh = torus
+	_well_ring_mat = StandardMaterial3D.new()
+	_well_ring_mat.albedo_color = Color(DesignTokens.ETHER_LIGHT, 0.55)
+	_well_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_well_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring.material_override = _well_ring_mat
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.position = Vector3(0, 0.12, 0)
+	root.add_child(ring)
+	_well_ring = ring
+	var lamp := OmniLight3D.new()
+	lamp.light_color = Color(1.0, 0.72, 0.38)
+	lamp.light_energy = 0.6
+	lamp.omni_range = 6.0
+	lamp.shadow_enabled = false
+	lamp.position = Vector3(2.0, 2.1, 1.1)
+	root.add_child(lamp)
+
+
+## M5 permanent merchant stall: the ONE fixed spot the merchant
+## always slides to. An empty market stall — stone pad, striped
+## awning on four posts, counter with crates + sacks, a lantern,
+## and a pulsing amber glow ring — so the spot reads as "someone
+## trades here" even while he is away. The merchant himself stands
+## in front of it (his own cart sits behind-left of him, the stall
+## counter behind-right, so nothing overlaps). Built facing -Z
+## (look_at the field center), like the merchant.
+func _build_merchant_stall() -> void:
+	var root := Node3D.new()
+	root.position = _merchant_spot
+	add_child(root)
+	_merchant_stall = root
+	var stone := Tower.make_material(Color(0.45, 0.44, 0.46), 0.1, 0.9)
+	var stone_dark := Tower.make_material(Color(0.34, 0.33, 0.35), 0.1, 0.9)
+	var wood := Tower.make_material(DesignTokens.TRUNK, 0.1, 0.85)
+	var wood_dark := Tower.make_material(Color(0.32, 0.21, 0.11), 0.1, 0.85)
+	var cloth := Tower.make_material(Color(0.45, 0.12, 0.28), 0.0, 0.85) # deep merchant red
+	var cloth_dark := Tower.make_material(Color(0.30, 0.08, 0.20), 0.0, 0.9)
+	var brass := Tower.make_material(DesignTokens.BRASS, 0.8, 0.35)
+	var sack := Tower.make_material(Color(0.55, 0.45, 0.28), 0.0, 0.95)
+	var lamp_mat := Tower.make_material(Color(1.0, 0.65, 0.2), 0.0, 0.4, 2.2)
+	# Stone pad (two-tone, like the well plaza).
+	_npc_cyl(2.6, 2.7, 0.06, stone_dark, Vector3(0, 0.04, 0), root)
+	_npc_cyl(2.35, 2.35, 0.06, stone, Vector3(0, 0.07, 0), root)
+	# Counter behind the merchant's standing point (local +Z is his
+	# back — he faces -Z toward the field) + crates + a sack.
+	_npc_box(Vector3(1.6, 0.5, 0.7), wood, Vector3(0.9, 0.35, 1.3), root)
+	_npc_box(Vector3(1.7, 0.08, 0.8), wood_dark, Vector3(0.9, 0.64, 1.3), root)
+	_npc_box(Vector3(0.45, 0.45, 0.45), wood, Vector3(0.5, 0.9, 1.3), root)
+	_npc_box(Vector3(0.4, 0.4, 0.4), wood_dark, Vector3(1.35, 0.88, 1.3), root)
+	_npc_sphere(0.3, sack, Vector3(-0.9, 0.32, 1.5), root, Vector3(1.0, 0.7, 1.0))
+	# Awning: four posts + two sloped cloth panels, ridge along X.
+	# Posts sit at x ±1.7 so the merchant's own cart (x -1.5..-0.4)
+	# never touches one.
+	for px in [-1.7, 1.7]:
+		for pz in [0.5, 1.9]:
+			_npc_cyl(0.06, 0.06, 1.9, wood_dark, Vector3(px, 1.0, pz), root)
+	_npc_box(Vector3(3.8, 0.08, 1.15), cloth, Vector3(0, 2.1, 0.85), root, Vector3(0.55, 0, 0))
+	_npc_box(Vector3(3.8, 0.08, 1.15), cloth_dark, Vector3(0, 2.1, 1.55), root, Vector3(-0.55, 0, 0))
+	_npc_box(Vector3(3.9, 0.09, 0.16), brass, Vector3(0, 2.32, 1.2), root)
+	# Lantern on the left front post + hanging sign on the right one
+	# (a plain board — the shape marks the stall; the merchant's own
+	# label names him when he arrives).
+	_npc_box(Vector3(0.22, 0.3, 0.22), brass, Vector3(-1.7, 2.0, 0.5), root)
+	_npc_sphere(0.1, lamp_mat, Vector3(-1.7, 2.0, 0.5), root)
+	_npc_cyl(0.04, 0.04, 0.5, wood_dark, Vector3(1.7, 1.75, 0.5), root)
+	_npc_box(Vector3(0.5, 0.35, 0.05), wood, Vector3(1.7, 1.45, 0.5), root)
+	root.look_at(Vector3(0.0, _merchant_spot.y, 0.0), Vector3.UP)
+	MeshMerge.merge_groups(root, [], [], Color(1.0, 0.65, 0.2))
+	# Pulsing amber glow ring + warm lantern light (same pattern as
+	# the well: ring stays its own node so it can pulse).
+	var ring := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = 2.05
+	torus.outer_radius = 2.35
+	ring.mesh = torus
+	_merchant_ring_mat = StandardMaterial3D.new()
+	_merchant_ring_mat.albedo_color = Color(1.0, 0.72, 0.25, 0.55)
+	_merchant_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_merchant_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring.material_override = _merchant_ring_mat
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.position = Vector3(0, 0.12, 0)
+	root.add_child(ring)
+	_merchant_ring = ring
+	var lamp := OmniLight3D.new()
+	lamp.light_color = Color(1.0, 0.72, 0.38)
+	lamp.light_energy = 0.6
+	lamp.omni_range = 6.0
+	lamp.shadow_enabled = false
+	lamp.position = Vector3(-1.7, 2.1, 0.5)
+	root.add_child(lamp)
 
 
 ## Hooded merchant with a lantern and a goods cart behind him.
@@ -1866,12 +2193,15 @@ func _build_merchant() -> void:
 	MeshMerge.merge_groups(body, [], [], Color(1.0, 0.65, 0.2))
 
 
-## Merchant slide-in: pick a random skirt spot, glide in from the
-## map edge (smoothstep, 1.2s). Laugh SFX plays on arrival ONLY.
+## Merchant slide-in: glides to the FIXED stall spot from the map
+## edge (smoothstep, 1.2s). M5: no more random skirt spots — he
+## always comes to the same stall, so the player learns where to
+## look. Laugh SFX plays on arrival ONLY; the shop panel NEVER
+## opens by itself.
 func _merchant_arrive() -> void:
 	if _merchant_state != 0 or _merchant_root == null:
 		return
-	var spot: Vector3 = _merchant_spots[_rng.randi_range(0, _merchant_spots.size() - 1)]
+	var spot: Vector3 = _merchant_spot
 	var dir: Vector3 = spot - Vector3(0.0, spot.y, 0.0)
 	dir.y = 0.0
 	dir = dir.normalized()
@@ -1916,6 +2246,27 @@ func _tick_merchant(delta: float) -> void:
 	if _merchant_state == 2 and _merchant_body != null:
 		_merchant_bob_t += delta
 		_merchant_body.position.y = 0.04 * sin(_merchant_bob_t * 2.0)
+
+
+## M5: slow pulse on both NPC glow rings (scale + alpha), so the
+## well plaza and the merchant stall keep catching the eye without
+## a tutorial. Cheap: two node scales + two material alphas.
+func _tick_npc_markers(delta: float) -> void:
+	_npc_pulse_t += delta
+	var k: float = 0.5 + 0.5 * sin(_npc_pulse_t * 2.0)
+	var s: float = 1.0 + 0.05 * sin(_npc_pulse_t * 2.0)
+	if _well_ring != null and is_instance_valid(_well_ring):
+		_well_ring.scale = Vector3(s, 1.0, s)
+		if _well_ring_mat != null:
+			var c: Color = _well_ring_mat.albedo_color
+			c.a = 0.4 + 0.25 * k
+			_well_ring_mat.albedo_color = c
+	if _merchant_ring != null and is_instance_valid(_merchant_ring):
+		_merchant_ring.scale = Vector3(s, 1.0, s)
+		if _merchant_ring_mat != null:
+			var c2: Color = _merchant_ring_mat.albedo_color
+			c2.a = 0.4 + 0.25 * k
+			_merchant_ring_mat.albedo_color = c2
 
 
 func _build_camera() -> void:
@@ -2351,6 +2702,7 @@ func _process(delta: float) -> void:
 	_tick_butterflies(delta)
 	_tick_stream(delta)
 	_tick_merchant(delta)
+	_tick_npc_markers(delta)
 	if _perf_label != null:
 		var calls: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
 		var fps: int = int(Performance.get_monitor(Performance.TIME_FPS))
@@ -2888,9 +3240,9 @@ func _fire_at(muzzle_pos: Vector3, target: Enemy, tower_def: Dictionary, damage_
 		hits.append_array(_chain_targets(muzzle_pos, target, float(tower_def.get("range", 3.0)), tower_def.get("tags", []), chain - 1))
 		for h in hits:
 			_apply_hit(h, tower_def, damage_mult, h != target)
-		_spawn_hit_effect(target.global_position + Vector3(0, 0.8, 0), DesignTokens.ATTR_SPARK, 0.9, "spark")
+		_spawn_hit_effect(target.global_position + Vector3(0, 0.8, 0), DesignTokens.ATTR_SPARK, 0.9, "spark", int(tower_def.get("tier", 1)))
 		for h in hits:
-			_spawn_bolt(muzzle_pos, h.global_position + Vector3(0, 0.8, 0))
+			_spawn_bolt(muzzle_pos, h.global_position + Vector3(0, 0.8, 0), int(tower_def.get("tier", 1)))
 		return
 	var proj: Projectile = Projectile.new()
 	proj.setup(muzzle_pos, target, float(tower_def.get("damage", 0)) * damage_mult, str(tower_def.get("damageType", "physical")), tower_def, self)
@@ -2912,7 +3264,7 @@ func _on_projectile_hit(proj: Projectile, target: Enemy) -> void:
 	# Recompute with the projectile's stored damage (already includes mult).
 	target.take_damage(dmg, proj.damage_type, tower_def)
 	var color: Color = DesignTokens.element_color(proj.damage_type)
-	_spawn_hit_effect(target.global_position + Vector3(0, 0.7, 0), color, 0.55, proj.damage_type)
+	_spawn_hit_effect(target.global_position + Vector3(0, 0.7, 0), color, 0.55, proj.damage_type, int(proj.attacker_def.get("tier", 1)))
 
 
 # ---------------------------------------------------------------- M2 systems
@@ -3130,7 +3482,8 @@ func _damage_all_enemies(amount: float, damage_type: String, burn_dps: float = 0
 			e.apply_stun(stun_seconds)
 		if slow_seconds > 0.0:
 			e.apply_slow(slow_seconds)
-		_spawn_hit_effect(e.global_position + Vector3(0, 0.8, 0), color, 1.2, damage_type)
+		# M5: whole-field actives are T6/H ultimates — tier 6 bursts.
+		_spawn_hit_effect(e.global_position + Vector3(0, 0.8, 0), color, 1.2, damage_type, 6)
 
 
 func _activate_selected_active(bench_idx: int) -> void:
@@ -3165,7 +3518,7 @@ func _activate_selected_active(bench_idx: int) -> void:
 				if is_instance_valid(e) and e.alive:
 					e.apply_stun(float(active.get("freezeSeconds", 3)))
 					e.apply_slow(float(active.get("freezeSeconds", 3)) + float(active.get("slowSeconds", 5)))
-					_spawn_hit_effect(e.global_position + Vector3(0, 0.8, 0), DesignTokens.ATTR_FROST, 1.0, "frost")
+					_spawn_hit_effect(e.global_position + Vector3(0, 0.8, 0), DesignTokens.ATTR_FROST, 1.0, "frost", 6) # 6-C: tier 6 burst
 		"timeWarp":
 			# 6-D Deus Ex Machina: reset all tower cooldowns + attack
 			# speed x2 for [durationSeconds].
@@ -3330,21 +3683,25 @@ func _clear_dummies() -> void:
 ## fast outer flash. Physical: single burst. Capped at 24 concurrent
 ## effects so a busy fight cannot blow the draw budget (each burst
 ## is 1 draw while alive).
-func _spawn_hit_effect(pos: Vector3, color: Color, size: float, damage_type: String = "physical") -> void:
+func _spawn_hit_effect(pos: Vector3, color: Color, size: float, damage_type: String = "physical", tier: int = 1) -> void:
 	if _effects.size() >= 24:
 		return
+	# M5 tier scaling: higher tiers burst bigger (element coloring
+	# unchanged). Callers pass the attacking tower's tier; whole-
+	# field actives pass 6, enemy death bursts stay tier 1.
+	var s: float = size * tier_visual_scale(tier)
 	match damage_type:
 		"fire":
-			_spawn_burst(pos, color, size * 1.35, 0.35)
-			_spawn_burst(pos, Color(1.0, 0.85, 0.4), size * 0.6, 0.20)
+			_spawn_burst(pos, color, s * 1.35, 0.35)
+			_spawn_burst(pos, Color(1.0, 0.85, 0.4), s * 0.6, 0.20)
 		"frost":
-			_spawn_burst(pos, Color(0.75, 0.9, 1.0), size, 0.30)
-			_spawn_burst(pos, color, size * 1.5, 0.30, true)
+			_spawn_burst(pos, Color(0.75, 0.9, 1.0), s, 0.30)
+			_spawn_burst(pos, color, s * 1.5, 0.30, true)
 		"spark":
-			_spawn_burst(pos, Color(1.0, 0.98, 0.85), size * 0.55, 0.15, false, 3.5)
-			_spawn_burst(pos, color, size, 0.22)
+			_spawn_burst(pos, Color(1.0, 0.98, 0.85), s * 0.55, 0.15, false, 3.5)
+			_spawn_burst(pos, color, s, 0.22)
 		_:
-			_spawn_burst(pos, color, size, 0.25)
+			_spawn_burst(pos, color, s, 0.25)
 
 
 func _spawn_burst(pos: Vector3, color: Color, size: float, life: float, flat: bool = false, emission: float = 2.0) -> void:
@@ -3368,7 +3725,8 @@ func _spawn_burst(pos: Vector3, color: Color, size: float, life: float, flat: bo
 
 ## Lightning arc between two points: a thin emissive box that only
 ## fades (it never scales — its length IS the distance). 1 draw.
-func _spawn_bolt(from_pos: Vector3, to_pos: Vector3) -> void:
+## M5: the bolt's THICKNESS scales with the attacking tower's tier.
+func _spawn_bolt(from_pos: Vector3, to_pos: Vector3, tier: int = 1) -> void:
 	if _effects.size() >= 24:
 		return
 	var dist: float = from_pos.distance_to(to_pos)
@@ -3382,7 +3740,8 @@ func _spawn_bolt(from_pos: Vector3, to_pos: Vector3) -> void:
 	mat.emission_energy_multiplier = 3.0
 	var mesh: MeshInstance3D = MeshInstance3D.new()
 	var box: BoxMesh = BoxMesh.new()
-	box.size = Vector3(0.08, 0.08, 1.0)
+	var thick: float = 0.08 * tier_visual_scale(tier)
+	box.size = Vector3(thick, thick, 1.0)
 	mesh.mesh = box
 	mesh.material_override = mat
 	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -3843,19 +4202,27 @@ func _on_click(screen_pos: Vector2) -> void:
 	# emulate_mouse_from_touch): the well is always clickable, the
 	# merchant only while he is present. A click toggles the panel and
 	# cancels placement; the panel never opens by itself.
-	if _well_node != null and _well_node.visible and ground.distance_to(_well_pos) < 1.8:
+	# M5: click radii match the new plazas (well plaza r 2.6,
+	# merchant stall r 2.6) instead of the bare objects.
+	if _well_node != null and _well_node.visible and ground.distance_to(_well_pos) < 2.6:
 		_cancel_placing()
 		if _well_panel != null:
 			_well_panel.visible = not _well_panel.visible
 			if _well_panel.visible:
 				sound.play("click")
 		return
-	if _merchant_state == 2 and _merchant_root != null and ground.distance_to(_merchant_root.position) < 1.6:
+	if _merchant_state == 2 and _merchant_root != null and ground.distance_to(_merchant_root.position) < 2.2:
 		_cancel_placing()
 		if _merchant_panel != null:
 			_merchant_panel.visible = not _merchant_panel.visible
 			if _merchant_panel.visible:
 				sound.play("click")
+		return
+	# M5: tapping the empty stall (he is away) says when he comes
+	# back — the stall is a landmark now, so a tap on it should
+	# answer instead of silently doing nothing.
+	if _merchant_state != 2 and _merchant_stall != null and ground.distance_to(_merchant_spot) < 2.6:
+		_show_message("어둠의 상인은 웨이브가 끝나면 찾아옵니다")
 		return
 	var cell: Vector2i = world_to_cell(ground)
 	# S6 sealed slot: clicking it (while not placing a tower) spends

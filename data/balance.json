@@ -26,7 +26,7 @@
     ]
   },
   "exchangeRateManaToEther": 20,
-  "enemyHpScalePerWave": 1.31,
+  "enemyHpScalePerWave": 1.32,
   "enemySpeedScalePerWave": 0.045,
   "clearBonusBase": 18,
   "clearBonusPerWave": 2,

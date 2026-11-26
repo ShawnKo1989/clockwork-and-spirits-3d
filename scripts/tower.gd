@@ -8,11 +8,13 @@ extends Node3D
 ## 1-A uses a real Blender hero model (tools/build_hero_1a.py ->
 ## models/tower_1a.obj, smooth lathed body + bevelled gear + helix
 ## coil); tier 1 (tools/build_heroes_t1.py), tier 2
-## (tools/build_heroes_t2.py) and tier 3 (tools/build_heroes_t3.py)
-## are real Blender models too, each with a procedural fallback if
-## its .obj is missing. Tier 4+ / hidden towers are still the
-## code-built primitives with smooth shading, 24-segment cylinders,
-## dome caps and chamfered boxes. Final glTF art for all towers is M4.
+## (tools/build_heroes_t2.py), tier 3 (tools/build_heroes_t3.py),
+## tier 4 (tools/build_heroes_t4.py), tier 5
+## (tools/build_heroes_t5.py), tier 6 (tools/build_heroes_t6.py)
+## and hidden (tools/build_heroes_hidden.py) are real Blender models
+## too, each with a procedural fallback if its .obj is missing.
+## (M5: every confirmed tower now has a Blender model; the
+## "proposed" towers 3-G/3-H/4-G/4-H/5-E/5-F stay generic.)
 ## Interface stays: `def`, `slot`, `head` rotates to aim, `flash()`,
 ## `set_selected()`, `hide_label()` (bench preview mode).
 
@@ -242,6 +244,42 @@ func _build_model() -> void:
 			_build_3e(s, element)
 		"3-F":
 			_build_3f(s, element)
+		"4-A":
+			_build_4a(s, element)
+		"4-B":
+			_build_4b(s, element)
+		"4-C":
+			_build_4c(s, element)
+		"4-D":
+			_build_4d(s, element)
+		"4-E":
+			_build_4e(s, element)
+		"4-F":
+			_build_4f(s, element)
+		"5-A":
+			_build_5a(s, element)
+		"5-B":
+			_build_5b(s, element)
+		"5-C":
+			_build_5c(s, element)
+		"5-D":
+			_build_5d(s, element)
+		"6-A":
+			_build_6a(s, element)
+		"6-B":
+			_build_6b(s, element)
+		"6-C":
+			_build_6c(s, element)
+		"6-D":
+			_build_6d(s, element)
+		"H-1":
+			_build_h1(s, element)
+		"H-2":
+			_build_h2(s, element)
+		"H-3":
+			_build_h3(s, element)
+		"H-4":
+			_build_h4(s, element)
 		_:
 			_build_generic(s, element, damage_type, tower_id, tier)
 
@@ -329,6 +367,36 @@ func _body_column(mat: Material, s: float, h: float = 0.85, y: float = 0.6) -> v
 	# "Lego block" read in the old models.
 	var dome := _mi(_sph(0.42 * s), mat, Vector3(0, (y + h * 0.5) * s, 0))
 	dome.scale = Vector3(1.0, 0.45, 1.0)
+
+
+## Loads a Blender hero body (models/tower_<id>.obj) as one scaled
+## MeshInstance3D. Returns false when the file is missing so the
+## caller can fall back to _build_generic. The mesh is merged into
+## the matte/glow groups by _build_model afterwards, so a
+## multi-material body still costs at most 2 draw calls.
+func _hero_body(path: String, s: float) -> bool:
+	var hero: Mesh = load(path) as Mesh
+	if hero == null:
+		return false
+	var mi := MeshInstance3D.new()
+	mi.mesh = hero
+	mi.scale = Vector3.ONE * s
+	add_child(mi)
+	return true
+
+
+## Loads a Blender glow part (models/tower_<id>_glow.obj) and boosts
+## its emission the way _boost_hero_emission does for the T1-T3 glow
+## exports. No-op when the file is missing.
+func _hero_glow(path: String, s: float, energy: float) -> void:
+	var glow: Mesh = load(path) as Mesh
+	if glow == null:
+		return
+	_boost_hero_emission(glow, energy)
+	var gmi := MeshInstance3D.new()
+	gmi.mesh = glow
+	gmi.scale = Vector3.ONE * s
+	add_child(gmi)
 
 
 # ---- tier 1 (reference: mockup illustrations t-*.webp) ----
@@ -994,7 +1062,326 @@ func _build_3f(s: float, element: Color) -> void:
 	_muzzle_offset = Vector3(0, 0.4 * s, 0)
 
 
-# ---- generic fallback (tier 3+, hidden): tier material body + barrel ----
+# ---- tier 4 (real Blender models; generic fallback per tower) ----
+
+func _build_4a(s: float, element: Color) -> void:
+	# 강철 심장 파쇄기: Blender body (dark-steel anvil + brass piston,
+	# side hammer arms) + Blender glow (steel-heart core). Head:
+	# heavy hammer block + ram.
+	var steel := make_material(Color(0.22, 0.23, 0.26), 0.55, 0.5)
+	if not _hero_body("res://models/tower_4a.obj", s):
+		_build_generic(s, element, "physical", "4-A", 4)
+		return
+	_hero_glow("res://models/tower_4a_glow.obj", s, 2.2)
+	var h := _new_head(1.55 * s)
+	_mi(_box(Vector3(0.34 * s, 0.3 * s, 0.8 * s)), steel, Vector3(0, 0, 0.3 * s), h)
+	_mi(_box(Vector3(0.2 * s, 0.2 * s, 0.25 * s)), steel, Vector3(0, 0.05 * s, 0.75 * s), h)
+	_mi(_sph(0.14 * s), make_material(element, 0.1, 0.3, 2.0), Vector3(0, 0.05 * s, 0.85 * s), h)
+	_muzzle_offset = Vector3(0, 0.05 * s, 0.95 * s)
+
+
+func _build_4b(s: float, _element: Color) -> void:
+	# 이프리트 용암 거신: Blender body (obsidian golem, horned
+	# pauldrons) + Blender glow (lava cracks + chest core). Head:
+	# big nozzle + flame cone.
+	var obs := make_material(Color(0.10, 0.09, 0.11), 0.15, 0.85)
+	var flame := make_material(Color(1.0, 0.48, 0.16), 0.0, 0.4, 2.2)
+	if not _hero_body("res://models/tower_4b.obj", s):
+		_build_generic(s, _element, "fire", "4-B", 4)
+		return
+	_hero_glow("res://models/tower_4b_glow.obj", s, 2.2)
+	var h := _new_head(1.55 * s)
+	var nozzle := _mi(_cyl(0.4 * s, 0.2 * s, 0.8 * s), obs, Vector3(0, 0, 0.45 * s), h)
+	nozzle.rotation_degrees = Vector3(90, 0, 0)
+	_mi(_cone(0.2 * s, 0.5 * s), flame, Vector3(0, 0, 0.95 * s), h).rotation_degrees = Vector3(90, 0, 0)
+	_muzzle_offset = Vector3(0, 0, 1.05 * s)
+
+
+func _build_4c(s: float, _element: Color) -> void:
+	# 절대영도 수호상: Blender body (robed frost statue, hood, base
+	# shards) + Blender glow (halo + chest crystal). Head: ice crown
+	# of 3 shards.
+	var ice := make_material(Color(0.55, 0.82, 1.0), 0.05, 0.25, 1.0)
+	if not _hero_body("res://models/tower_4c.obj", s):
+		_build_generic(s, _element, "frost", "4-C", 4)
+		return
+	_hero_glow("res://models/tower_4c_glow.obj", s, 1.6)
+	var h := _new_head(1.65 * s)
+	_mi(_shard(0.2 * s, 1.1 * s), ice, Vector3(0, 0.55 * s, 0), h)
+	_mi(_shard(0.13 * s, 0.75 * s), ice, Vector3(-0.26 * s, 0.38 * s, 0.08 * s), h)
+	_mi(_shard(0.13 * s, 0.8 * s), ice, Vector3(0.26 * s, 0.4 * s, 0.08 * s), h)
+	_muzzle_offset = Vector3(0, 1.1 * s, 0)
+
+
+func _build_4d(s: float, element: Color) -> void:
+	# 영구기관 집행자: Blender body (brass executor, front flywheel,
+	# flank gears, tilted perpetual rings). No glow export. Head:
+	# gear barrel.
+	var steel := make_material(Color(0.55, 0.58, 0.62), 0.6, 0.4)
+	if not _hero_body("res://models/tower_4d.obj", s):
+		_build_generic(s, element, "physical", "4-D", 4)
+		return
+	var h := _new_head(1.35 * s)
+	var barrel := _mi(_cyl(0.16 * s, 0.16 * s, 0.8 * s, 12), steel, Vector3(0, 0, 0.45 * s), h)
+	barrel.rotation_degrees = Vector3(90, 0, 0)
+	var disc := _mi(_cyl(0.3 * s, 0.3 * s, 0.08), make_material(DesignTokens.BRASS, 0.8, 0.35), Vector3(0, 0, 0.1 * s), h)
+	disc.rotation_degrees = Vector3(90, 0, 0)
+	_mi(_sph(0.13 * s), make_material(element, 0.1, 0.3, 2.0), Vector3(0, 0, 0.9 * s), h)
+	_muzzle_offset = Vector3(0, 0, 0.95 * s)
+
+
+func _build_4e(s: float, element: Color) -> void:
+	# 황혼의 심판관: Blender body (dark violet obelisk, brass bands,
+	# balance scale) + Blender glow (violet rune strips + eyes).
+	# Head: floating violet orb + halo (judge's verdict).
+	if not _hero_body("res://models/tower_4e.obj", s):
+		_build_generic(s, element, "spark", "4-E", 4)
+		return
+	_hero_glow("res://models/tower_4e_glow.obj", s, 1.6)
+	var h := _new_head(1.75 * s)
+	_mi(_sph(0.34 * s), make_material(element, 0.1, 0.3, 1.6), Vector3(0, 0, 0), h)
+	var halo := _mi(_torus(0.42 * s, 0.52 * s), make_material(element, 0.2, 0.4, 0.8), Vector3(0, 0, 0), h)
+	halo.rotation_degrees = Vector3(90, 0, 0)
+	_muzzle_offset = Vector3(0, 0.4 * s, 0)
+
+
+func _build_4f(s: float, element: Color) -> void:
+	# 발키리 수호대: Blender body (armored valkyrie, wings, spear,
+	# shield, crest) + Blender glow (halo + chest gem + spear tip).
+	# Head: winged helm.
+	var steel := make_material(Color(0.55, 0.58, 0.62), 0.6, 0.4)
+	if not _hero_body("res://models/tower_4f.obj", s):
+		_build_generic(s, element, "spark", "4-F", 4)
+		return
+	_hero_glow("res://models/tower_4f_glow.obj", s, 1.6)
+	var h := _new_head(1.6 * s)
+	_box_soft(Vector3(0.4 * s, 0.3 * s, 0.4 * s), steel, Vector3(0, 0.05 * s, 0), h)
+	for side in [-1.0, 1.0]:
+		var w := _mi(_box(Vector3(0.3 * s, 0.06 * s, 0.18 * s)), make_material(Color(0.92, 0.88, 0.75), 0.2, 0.6), Vector3(0.28 * side * s, 0.2 * s, -0.05 * s), h)
+		w.rotation_degrees = Vector3(0, 0, 25.0 * side)
+	_mi(_sph(0.14 * s), make_material(element, 0.1, 0.3, 2.0), Vector3(0, 0.05 * s, 0.35 * s), h)
+	_muzzle_offset = Vector3(0, 0.05 * s, 0.55 * s)
+
+
+# ---- tier 5 (real Blender models; generic fallback per tower) ----
+
+func _build_5a(s: float, element: Color) -> void:
+	# 오메가 공성 병기: Blender body (siege chassis, 4 wheels, triple
+	# cannon barrels). No glow export. Head: triple cannon row.
+	var dark := make_material(Color(0.22, 0.23, 0.26), 0.55, 0.5)
+	if not _hero_body("res://models/tower_5a.obj", s):
+		_build_generic(s, element, "physical", "5-A", 5)
+		return
+	var h := _new_head(1.3 * s)
+	for x in [-0.3, 0.0, 0.3]:
+		_mi(_box(Vector3(0.2 * s, 0.2 * s, 0.95 * s)), dark, Vector3(x * s, 0, 0.4 * s), h)
+		_mi(_sph(0.11 * s), make_material(element, 0.1, 0.3, 2.0), Vector3(x * s, 0, 0.9 * s), h)
+	_muzzle_offset = Vector3(0, 0, 1.0 * s)
+
+
+func _build_5b(s: float, element: Color) -> void:
+	# 태양의 화신 라: Blender body (golden sun disc + rays on a brass
+	# pedestal) + Blender glow (inner disc + ray tips). Head: flame
+	# orb floating FORWARD of the disc so it never intersects the rays.
+	var flame := make_material(Color(1.0, 0.48, 0.16), 0.0, 0.4, 2.2)
+	if not _hero_body("res://models/tower_5b.obj", s):
+		_build_generic(s, element, "fire", "5-B", 5)
+		return
+	_hero_glow("res://models/tower_5b_glow.obj", s, 2.4)
+	var h := _new_head(1.5 * s)
+	_mi(_cone(0.3 * s, 0.7 * s), flame, Vector3(0, 0.35 * s, 0.35 * s), h)
+	_mi(_sph(0.14 * s), make_material(Color(1.0, 0.85, 0.3), 0.0, 0.4, 2.8), Vector3(0, 0.75 * s, 0.35 * s), h)
+	_muzzle_offset = Vector3(0, 0.8 * s, 0.35 * s)
+
+
+func _build_5c(s: float, _element: Color) -> void:
+	# 빙하의 여왕 스카디: Blender body (ice-queen gown, cape, crown,
+	# scepter, base shards) + Blender glow (crown jewel + chest gem
+	# + scepter tip). Head: ice crown of 3 shards.
+	var ice := make_material(Color(0.55, 0.82, 1.0), 0.05, 0.25, 1.0)
+	if not _hero_body("res://models/tower_5c.obj", s):
+		_build_generic(s, _element, "frost", "5-C", 5)
+		return
+	_hero_glow("res://models/tower_5c_glow.obj", s, 1.8)
+	var h := _new_head(1.8 * s)
+	_mi(_shard(0.22 * s, 1.2 * s), ice, Vector3(0, 0.6 * s, 0), h)
+	_mi(_shard(0.14 * s, 0.8 * s), ice, Vector3(-0.28 * s, 0.4 * s, 0.1 * s), h)
+	_mi(_shard(0.14 * s, 0.85 * s), ice, Vector3(0.28 * s, 0.42 * s, 0.1 * s), h)
+	_muzzle_offset = Vector3(0, 1.2 * s, 0)
+
+
+func _build_5d(s: float, element: Color) -> void:
+	# 아카식 레코드 코어: Blender body (pedestal, open book, tilted
+	# orbiting rings, floating pages) + Blender glow (akashic core
+	# crystal). Support tower: floating orb + halo head.
+	if not _hero_body("res://models/tower_5d.obj", s):
+		_build_generic(s, element, "none", "5-D", 5)
+		return
+	_hero_glow("res://models/tower_5d_glow.obj", s, 1.8)
+	var h := _new_head(1.9 * s)
+	_mi(_sph(0.34 * s), make_material(element, 0.1, 0.3, 1.6), Vector3(0, 0, 0), h)
+	var halo := _mi(_torus(0.42 * s, 0.52 * s), make_material(element, 0.2, 0.4, 0.8), Vector3(0, 0, 0), h)
+	halo.rotation_degrees = Vector3(90, 0, 0)
+	_muzzle_offset = Vector3(0, 0.4 * s, 0)
+
+
+# ---- tier 6 (real Blender models; generic fallback per tower) ----
+
+func _build_6a(s: float, element: Color) -> void:
+	# 천공의 요새 아스가르드: Blender body (sky fortress: walls,
+	# battlements, 4 corner towers, central keep) + Blender glow
+	# (lightning core). Head: fortress cannon + bolt orb.
+	var stone := make_material(DesignTokens.STONE_DARK, 0.1, 0.9)
+	if not _hero_body("res://models/tower_6a.obj", s):
+		_build_generic(s, element, "physical", "6-A", 6)
+		return
+	_hero_glow("res://models/tower_6a_glow.obj", s, 2.2)
+	var h := _new_head(1.6 * s)
+	_mi(_box(Vector3(0.3 * s, 0.3 * s, 0.7 * s)), stone, Vector3(0, 0, 0.3 * s), h)
+	_mi(_cyl(0.14 * s, 0.14 * s, 0.6 * s, 12), stone, Vector3(0, 0.05 * s, 0.7 * s), h).rotation_degrees = Vector3(90, 0, 0)
+	_mi(_sph(0.15 * s), make_material(element, 0.1, 0.3, 2.4), Vector3(0, 0.05 * s, 1.0 * s), h)
+	_muzzle_offset = Vector3(0, 0.05 * s, 1.05 * s)
+
+
+func _build_6b(s: float, _element: Color) -> void:
+	# 창세의 불꽃 수르트: Blender body (obsidian fire demon, horned
+	# helmet, flaming sword) + Blender glow (lava cracks + chest
+	# core + sword blade). Head: flame + horns.
+	var obs := make_material(Color(0.10, 0.09, 0.11), 0.15, 0.85)
+	var flame := make_material(Color(1.0, 0.48, 0.16), 0.0, 0.4, 2.2)
+	if not _hero_body("res://models/tower_6b.obj", s):
+		_build_generic(s, _element, "fire", "6-B", 6)
+		return
+	_hero_glow("res://models/tower_6b_glow.obj", s, 2.2)
+	var h := _new_head(1.65 * s)
+	_mi(_cone(0.32 * s, 0.75 * s), flame, Vector3(0, 0.35 * s, 0), h)
+	_mi(_cone(0.2 * s, 0.5 * s), flame, Vector3(0, 0.75 * s, 0), h)
+	for side in [-1.0, 1.0]:
+		var horn := _mi(_cone(0.09 * s, 0.35 * s, 12), obs, Vector3(0.3 * side * s, 0.15 * s, 0), h)
+		horn.rotation_degrees = Vector3(0, 0, -30.0 * side)
+	_mi(_sph(0.13 * s), make_material(Color(1.0, 0.85, 0.3), 0.0, 0.4, 2.8), Vector3(0, 1.0 * s, 0), h)
+	_muzzle_offset = Vector3(0, 1.0 * s, 0)
+
+
+func _build_6c(s: float, _element: Color) -> void:
+	# 영원의 빙벽 요르문간드: Blender body (ice wall, coiled serpent,
+	# spine crystals) + Blender glow (frost runes + ice orbs). Head:
+	# serpent head (sphere + jaws + fangs).
+	var ice := make_material(Color(0.55, 0.82, 1.0), 0.05, 0.25, 1.0)
+	if not _hero_body("res://models/tower_6c.obj", s):
+		_build_generic(s, _element, "frost", "6-C", 6)
+		return
+	_hero_glow("res://models/tower_6c_glow.obj", s, 1.6)
+	var h := _new_head(1.5 * s)
+	_mi(_sph(0.34 * s), ice, Vector3(0, 0.1 * s, 0.1 * s), h)
+	_mi(_box(Vector3(0.4 * s, 0.1 * s, 0.45 * s)), ice, Vector3(0, -0.05 * s, 0.45 * s), h)
+	for side in [-1.0, 1.0]:
+		var fang := _mi(_cone(0.05 * s, 0.18 * s, 8), make_material(Color(0.9, 0.88, 0.8), 0.0, 0.6), Vector3(0.12 * side * s, -0.08 * s, 0.55 * s), h)
+		fang.rotation_degrees = Vector3(180, 0, 0)
+	_mi(_sph(0.07 * s), make_material(Color(1.0, 0.15, 0.15), 0.0, 0.4, 1.8), Vector3(0.2 * s, 0.25 * s, 0.35 * s), h)
+	_mi(_sph(0.07 * s), make_material(Color(1.0, 0.15, 0.15), 0.0, 0.4, 1.8), Vector3(-0.2 * s, 0.25 * s, 0.35 * s), h)
+	_muzzle_offset = Vector3(0, 0.1 * s, 0.7 * s)
+
+
+func _build_6d(s: float, element: Color) -> void:
+	# 데우스 엑스 마키나: Blender body (god machine: giant gold gear,
+	# halo rings, pistons) + Blender glow (core disc). Support tower:
+	# floating orb + halo head.
+	if not _hero_body("res://models/tower_6d.obj", s):
+		_build_generic(s, element, "none", "6-D", 6)
+		return
+	_hero_glow("res://models/tower_6d_glow.obj", s, 2.4)
+	var h := _new_head(1.9 * s)
+	_mi(_sph(0.34 * s), make_material(element, 0.1, 0.3, 1.6), Vector3(0, 0, 0), h)
+	var halo := _mi(_torus(0.42 * s, 0.52 * s), make_material(element, 0.2, 0.4, 0.8), Vector3(0, 0, 0), h)
+	halo.rotation_degrees = Vector3(90, 0, 0)
+	_muzzle_offset = Vector3(0, 0.4 * s, 0)
+
+
+# ---- hidden (real Blender models; generic fallback per tower) ----
+
+func _build_h1(s: float, element: Color) -> void:
+	# 폭주하는 고철 수집가: Blender body (junk heap, stuck-on boxes,
+	# pipes, front gear, magnet disc) + Blender glow (ember rivets).
+	# Head: magnet claw.
+	var dark := make_material(Color(0.22, 0.23, 0.26), 0.55, 0.5)
+	if not _hero_body("res://models/tower_h1.obj", s):
+		_build_generic(s, element, "physical", "H-1", 6)
+		return
+	_hero_glow("res://models/tower_h1_glow.obj", s, 1.8)
+	var h := _new_head(1.35 * s)
+	_mi(_box(Vector3(0.3 * s, 0.24 * s, 0.5 * s)), dark, Vector3(0, 0, 0.25 * s), h)
+	for side in [-1.0, 1.0]:
+		var claw := _mi(_box(Vector3(0.1 * s, 0.1 * s, 0.4 * s)), dark, Vector3(0.18 * side * s, -0.05 * s, 0.55 * s), h)
+		claw.rotation_degrees = Vector3(0, -20.0 * side, 0)
+	_mi(_sph(0.13 * s), make_material(element, 0.1, 0.3, 2.0), Vector3(0, 0, 0.6 * s), h)
+	_muzzle_offset = Vector3(0, 0, 0.75 * s)
+
+
+func _build_h2(s: float, element: Color) -> void:
+	# 저주받은 인형술사: Blender body (dark violet dress, pale torso
+	# + arms, stitch seams) + Blender glow (violet stitch runes).
+	# Head: doll head with violet button eyes + hair cap + strings
+	# (the head turns to aim — fittingly creepy).
+	var pale := make_material(Color(0.88, 0.86, 0.80), 0.05, 0.6)
+	var dark := make_material(Color(0.16, 0.13, 0.25), 0.15, 0.8)
+	if not _hero_body("res://models/tower_h2.obj", s):
+		_build_generic(s, element, "frost", "H-2", 6)
+		return
+	_hero_glow("res://models/tower_h2_glow.obj", s, 1.6)
+	var h := _new_head(1.45 * s)
+	_mi(_sph(0.24 * s), pale, Vector3(0, 0.1 * s, 0), h)
+	var hair := _mi(_sph(0.25 * s), dark, Vector3(0, 0.18 * s, -0.05 * s), h)
+	hair.scale = Vector3(1.0, 0.8, 1.0)
+	for side in [-1.0, 1.0]:
+		_mi(_sph(0.055 * s), make_material(Color(0.65, 0.55, 0.98), 0.1, 0.3, 1.8), Vector3(0.09 * side * s, 0.12 * s, 0.21 * s), h)
+		_mi(_cyl(0.012 * s, 0.012 * s, 0.5 * s, 6), dark, Vector3(0.15 * side * s, 0.55 * s, 0), h)
+	_muzzle_offset = Vector3(0, 0.1 * s, 0.4 * s)
+
+
+func _build_h3(s: float, element: Color) -> void:
+	# 원소 융합의 키메라: Blender body (torso, wings, legs, tail) +
+	# Blender glow (tri-element chest orbs). The THREE HEADS live in
+	# the procedural head so they aim together: lion (center) + goat
+	# (left, horned) + serpent (right).
+	var fur := make_material(Color(0.45, 0.35, 0.25), 0.05, 0.9)
+	var bone := make_material(Color(0.90, 0.88, 0.80), 0.0, 0.6)
+	var ice := make_material(Color(0.55, 0.82, 1.0), 0.05, 0.25, 1.0)
+	if not _hero_body("res://models/tower_h3.obj", s):
+		_build_generic(s, element, "fire", "H-3", 6)
+		return
+	_hero_glow("res://models/tower_h3_glow.obj", s, 2.0)
+	var h := _new_head(1.35 * s)
+	_mi(_sph(0.26 * s), fur, Vector3(0, 0.15 * s, 0.1 * s), h)
+	var mane := _mi(_torus(0.26 * s, 0.36 * s), make_material(Color(0.25, 0.20, 0.30), 0.05, 0.9), Vector3(0, 0.15 * s, 0.02 * s), h)
+	mane.rotation_degrees = Vector3(90, 0, 0)
+	_mi(_sph(0.17 * s), fur, Vector3(-0.38 * s, 0.05 * s, 0), h)
+	for side in [-1.0, 1.0]:
+		var horn := _mi(_cone(0.05 * s, 0.22 * s, 8), bone, Vector3((-0.38 + 0.08 * side) * s, 0.25 * s, 0), h)
+		horn.rotation_degrees = Vector3(0, 0, -25.0 * side)
+	var serpent := _mi(_cone(0.13 * s, 0.45 * s, 12), ice, Vector3(0.38 * s, 0.15 * s, 0.05 * s), h)
+	serpent.rotation_degrees = Vector3(0, 0, -20)
+	_mi(_sph(0.12 * s), make_material(element, 0.1, 0.3, 2.0), Vector3(0, 0.15 * s, 0.4 * s), h)
+	_muzzle_offset = Vector3(0, 0.15 * s, 0.6 * s)
+
+
+func _build_h4(s: float, element: Color) -> void:
+	# 차원 균열의 방주: Blender body (dark hull, bow, mast + sail,
+	# rift portal ring) + Blender glow (rift disc + hull orbs).
+	# Head: rift cannon.
+	var dark := make_material(Color(0.22, 0.23, 0.26), 0.55, 0.5)
+	if not _hero_body("res://models/tower_h4.obj", s):
+		_build_generic(s, element, "frost", "H-4", 6)
+		return
+	_hero_glow("res://models/tower_h4_glow.obj", s, 2.2)
+	var h := _new_head(1.65 * s)
+	_mi(_box(Vector3(0.24 * s, 0.24 * s, 0.7 * s)), dark, Vector3(0, 0, 0.3 * s), h)
+	_mi(_sph(0.16 * s), make_material(element, 0.1, 0.3, 2.0), Vector3(0, 0, 0.7 * s), h)
+	_muzzle_offset = Vector3(0, 0, 0.85 * s)
+
+
+# ---- generic fallback (proposed towers only: 3-G/3-H/4-G/4-H/5-E/5-F):
+# tier material body + barrel ----
 
 func _build_generic(s: float, element: Color, damage_type: String, tower_id: String, tier: int) -> void:
 	var body_mat: StandardMaterial3D

@@ -13,8 +13,8 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   strip, slots as real tiles, obstacles as blocking meshes, summon →
   bench → place, waves 1–10 + boss, anchored fusion, HUD, SFX.
   Tower/enemy models started as low-poly primitives built in code.
-  Blender models for tiers 1–3 landed in M4 (see below); tier 4+
-  and hidden towers are still procedural.
+  Blender models for tiers 1–3 landed in M4 (see below); tiers 4–6,
+  hidden towers and enemy archetypes got real Blender models in M5.
 - **M2+M3 — combat loop + meta (done):** all 45 towers with stats /
   patterns / actives, Dark Merchant, Well of Desire, wave variety,
   lobby (stage select + unlock), Soul Beads + regen, campaign carryover
@@ -195,19 +195,51 @@ tests/m4_theme_probe.gd   Headless M4 probe: per-stage themes
 
 ## Design source
 
-Game design document (40 pp, Korean): `../clockwork-and-spirits`
+Game design document (43 pp, Korean): `../clockwork-and-spirits`
 is the Flutter project; the GDD docx lives in the shared workspace
 under `merge-tower-defense-gdd/`. Migration plan:
 `../clockwork-and-spirits/3D-MIGRATION-PLAN.md`.
 
-## Known limitations (after M4)
+## M5 — design finish/polish (done, 2026-11-26)
 
-- Tier 4 / 5 / 6 and hidden towers are still procedural generic
-  models (Blender models exist for tiers 1–3 only); final glTF art
-  for those towers is M5+ work.
+- **Fixed NPC spots:** the Well sits in a stone plaza on the west skirt
+  (north end, entrance side) with a lantern, signpost and pulsing ether
+  glow ring; the Merchant always slides to a permanent awning stall on the
+  east skirt with a pulsing amber glow ring. Both spots are grid-relative
+  (work on stages 1–10), never on path/pads/obstacles. Behavior unchanged:
+  well always usable, merchant d6 slide-in/out, shop opens only on click,
+  laugh SFX on slide-in only. Tapping the empty stall explains the
+  merchant comes after a wave ends.
+- **Difficulty correction:** the runtime never applied a stage multiplier
+  (`balance.json` stageHpMultiplier 2.4 / waveHpScale 1.13 were dead keys),
+  so S4W1 mobs had S1W1 HP. Fixed in data: per-stage base-HP factor
+  ×1.35^(s−1) capped ×6 baked into `enemies.json`; wave factor 1.31 → 1.32;
+  boss armor 3+(s−1)//2, slowResist 0/0.25/0.35/0.5, boss speed
+  0.5/0.55/0.6 by stage band. S1W5 boss +3% (still 2-tier killable);
+  S4W10 mid boss 2.6×, S10W30 final 7.5×. Economy, boss-every-5-waves and
+  Enhancement Stone rules untouched. Full record: GDD chapter 18.
+- **Final Blender models:** T4 (6 confirmed), T5 (4), T6 (4), hidden (4)
+  and enemy archetypes (slime/rabbit/boar/mushroom/wing/boss) are now real
+  `.obj` models (generators `tools/build_heroes_t4.py`, `t5`, `t6`,
+  `hidden`, `build_enemies.py`). Proposed towers stay excluded.
+- **Tier-scaled attacks:** projectile/trail/hit-effect scale
+  1.0 + 0.22×(tier−1) (T6 = 2.10×). **Carved river channel** (water dips
+  to −0.48 at center) instead of the flat ribbon; skirt pebbles/tufts;
+  sun shadow blur 2.0 → 3.0.
+- Verification (integrated tree): SMOKE_TEST_OK (busy 186, live max 79),
+  M4_STAGES_OK, M4_THEME_PROBE_OK, NPC_PROBE_OK. Draw calls < 200 on all
+  stages (worst S10 busy 144).
+
+## Known limitations (after M5)
+
+- Proposed towers (3-G/3-H/4-G/4-H/5-E/5-F) are still generic fallbacks,
+  excluded until the balancing stage confirms them.
 - No BGM yet (SFX only).
 - Initial camera frames the main entrance; no minimap yet.
-- Balance numbers are the Flutter placeholders.
+- Balance numbers are the Flutter placeholders, except the M5 difficulty
+  curve (GDD ch. 18) and the 2026-11-25 balance pass.
+- Stages 2–10 have headless verification only; S8–S10 endgame difficulty
+  (esp. the S10W30 final boss) needs a real playtest before release.
 
 ## After cloning (binary assets)
 

@@ -1,9 +1,16 @@
 class_name Enemy
 extends Node3D
-## Placeholder low-poly enemy built from primitives (M1).
+## Enemy built from a real Blender hero model per archetype (M5,
+## tools/build_enemies.py -> models/enemy_<archetype>.obj), with the
+## procedural primitive builders as fallback when a file is missing.
 ## Walks the real 3D path (waypoints from stages.json) — it physically
 ## cannot drift off the path. Walk bob + squash animation, HP bar,
 ## dodge / resists / armor / shield / burn / slow / stun / regen.
+## Per-stage variants reuse the archetype model: archetype color,
+## boss scale (1.6x + crown + danger ring) and a deterministic
+## per-enemy-id size jitter — no per-stage unique models.
+## Flying enemies (any archetype with flying=true) get two
+## enemy_wing.obj wings that flap in _process.
 
 signal died(enemy: Enemy)
 
@@ -43,14 +50,43 @@ var _jolt: Vector3 = Vector3.ZERO # visual-only hit knockback (no gameplay effec
 var _jolt_time: float = 0.0
 var _body: MeshInstance3D = null
 var _body_mat: StandardMaterial3D = null
+var _hero_body: bool = false # true when _body is a Blender hero model
 var _body_base_scale: Vector3 = Vector3.ONE # per-archetype rest shape; squash multiplies it
 var _wing_l: MeshInstance3D = null
 var _wing_r: MeshInstance3D = null
+var _wing_mirrored: bool = false # true when wings are the Blender model (left one is mirrored with rotation.y = PI, so its flap sign differs)
 var _hp_fg: Sprite3D = null
 var _hp_mat: ShaderMaterial = null
 
 static var _white_tex: Texture2D = null
 static var _hp_shader_res: Shader = null
+static var _flash_mat_res: StandardMaterial3D = null
+
+
+## Shared white hit-flash material (whole-model flash for Blender
+## hero bodies, applied as a temporary material_override).
+static func _flash_mat() -> StandardMaterial3D:
+	if _flash_mat_res == null:
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color(1, 1, 1)
+		m.emission_enabled = true
+		m.emission = Color(1, 1, 1)
+		m.emission_energy_multiplier = 1.4
+		_flash_mat_res = m
+	return _flash_mat_res
+
+
+## Hit flash: with a Blender hero body the whole model flashes white
+## via a material override (0.12s); with the procedural fallback the
+## archetype body material's emission is toggled instead.
+func _set_flash(on: bool) -> void:
+	if _hero_body:
+		_body.material_override = _flash_mat() if on else null
+	elif _body_mat != null:
+		_body_mat.emission_enabled = on
+		if on:
+			_body_mat.emission = Color(1, 1, 1)
+			_body_mat.emission_energy_multiplier = 1.4
 
 
 ## One-quad HP bar shader: a single Sprite3D draws both the dark
@@ -128,6 +164,44 @@ func _build_model() -> void:
 	# so this material is effectively body-only.)
 	_body_mat = Tower.make_material(color, 0.0, 0.85).duplicate() as StandardMaterial3D
 	_body = MeshInstance3D.new()
+
+	# M5: real Blender hero model per archetype
+	# (tools/build_enemies.py). When it loads, it replaces the whole
+	# procedural build below (details included); flying enemies of
+	# ANY archetype get wings. Falls back to the procedural builders
+	# when the file is missing.
+	var hero_path: String = ""
+	match archetype:
+		"fast":
+			hero_path = "res://models/enemy_fast.obj"
+		"tank":
+			hero_path = "res://models/enemy_tank.obj"
+		"special":
+			hero_path = "res://models/enemy_special.obj"
+		"boss":
+			hero_path = "res://models/enemy_boss.obj"
+		_:
+			hero_path = "res://models/enemy_basic.obj"
+	var hero: Mesh = load(hero_path) as Mesh
+	if hero != null:
+		_body.mesh = hero
+		_body.position = Vector3.ZERO
+		# Deterministic per-enemy-id size jitter (±4%): same-archetype
+		# mobs from different stages read as variants, not clones.
+		var id_hash: int = abs(hash(str(def.get("id", "")))) % 100
+		var jitter: float = 1.0 + 0.04 * sin(float(id_hash) * 0.61)
+		_body_base_scale = Vector3.ONE * s * jitter
+		_body.scale = _body_base_scale
+		_hero_body = true
+		if bool(def.get("flying", false)):
+			_wing_l = _make_wing(s, -1.0)
+			_wing_r = _make_wing(s, 1.0)
+		# Only bosses cast shadows (1 draw in the shadow pass); small
+		# mobs do not — their shadows cost more than they add.
+		_body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if bool(def.get("isBoss", false)) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(_body)
+		_add_boss_label(s)
+		return
 
 	match archetype:
 		"fast":
@@ -326,7 +400,11 @@ func _build_model() -> void:
 	# stay separate (flap animation).
 	var _merged: Dictionary = MeshMerge.merge_groups(self, [_body, _wing_l, _wing_r], [], DesignTokens.ETHER)
 
-	# Name label (bosses only, to keep the field clean).
+	_add_boss_label(s)
+
+
+## Name label (bosses only, to keep the field clean).
+func _add_boss_label(s: float) -> void:
 	if bool(def.get("isBoss", false)):
 		var label: Label3D = Label3D.new()
 		label.font = FONT_KR
@@ -342,16 +420,29 @@ func _build_model() -> void:
 
 
 func _make_wing(s: float, side: float) -> MeshInstance3D:
-	# Rounded wing: flattened sphere, not a flat box.
+	# Blender wing model (tools/build_enemies.py): a tapered wing
+	# extending +x from the shoulder pivot. The left wing is mirrored
+	# with rotation.y = PI (see _wing_mirrored in _process).
 	var wing := MeshInstance3D.new()
-	var wing_mesh := SphereMesh.new()
-	wing_mesh.radius = 0.35 * s
-	wing_mesh.height = 0.7 * s
-	wing.mesh = wing_mesh
-	wing.scale = Vector3(1.0, 0.08, 0.6)
-	wing.material_override = Tower.make_material(Color(0.55, 0.5, 0.75, 0.85), 0.0, 0.7)
+	var hero_wing: Mesh = load("res://models/enemy_wing.obj") as Mesh
+	if hero_wing != null:
+		wing.mesh = hero_wing
+		# The Blender wing is built at s=1: scale the node (bosses
+		# fly at s=1.6, like their bodies).
+		wing.scale = Vector3.ONE * s
+		_wing_mirrored = true
+	else:
+		# Rounded wing: flattened sphere, not a flat box.
+		var wing_mesh := SphereMesh.new()
+		wing_mesh.radius = 0.35 * s
+		wing_mesh.height = 0.7 * s
+		wing.mesh = wing_mesh
+		wing.scale = Vector3(1.0, 0.08, 0.6)
+		wing.material_override = Tower.make_material(Color(0.55, 0.5, 0.75, 0.85), 0.0, 0.7)
 	wing.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	wing.position = Vector3(0.55 * side * s, 0.95 * s, 0)
+	if side < 0.0 and _wing_mirrored:
+		wing.rotation.y = PI
 	add_child(wing)
 	return wing
 
@@ -407,10 +498,7 @@ func take_direct_damage(amount: float) -> void:
 		dmg -= absorbed
 	hp -= dmg
 	_flash_time = 0.12
-	if _body_mat != null:
-		_body_mat.emission_enabled = true
-		_body_mat.emission = Color(1, 1, 1)
-		_body_mat.emission_energy_multiplier = 1.4
+	_set_flash(true)
 	if hp <= 0.0:
 		_die()
 
@@ -489,15 +577,17 @@ func _process(delta: float) -> void:
 	if _body != null:
 		var squash: float = 1.0 + 0.08 * sin(_bob_phase * 2.0)
 		_body.scale = Vector3(_body_base_scale.x, _body_base_scale.y * squash, _body_base_scale.z)
-	# Flying mobs flap their wings.
+	# Flying mobs flap their wings. With the Blender wing the left
+	# one is mirrored (rotation.y = PI), so both wings take the same
+	# flap sign; the symmetric procedural wings take opposite signs.
 	if _wing_l != null and _wing_r != null:
 		var flap: float = 0.35 + 0.45 * sin(_bob_phase * 1.5)
 		_wing_l.rotation.z = flap
-		_wing_r.rotation.z = -flap
+		_wing_r.rotation.z = flap if _wing_mirrored else -flap
 	if _flash_time > 0.0:
 		_flash_time -= delta
-		if _flash_time <= 0.0 and _body_mat != null:
-			_body_mat.emission_enabled = false
+		if _flash_time <= 0.0:
+			_set_flash(false)
 	# HP bar (shader split: dark background + danger-red fill).
 	if _hp_mat != null:
 		_hp_mat.set_shader_parameter("frac", clampf(hp / max_hp, 0.0, 1.0))
@@ -562,10 +652,7 @@ func take_damage(amount: float, damage_type: String, attacker_def: Dictionary = 
 		dmg -= absorbed
 	hp -= dmg
 	_flash_time = 0.12
-	if _body_mat != null:
-		_body_mat.emission_enabled = true
-		_body_mat.emission = Color(1, 1, 1)
-		_body_mat.emission_energy_multiplier = 1.4
+	_set_flash(true)
 	# Visual-only jolt: a brief sideways shove (perpendicular to the
 	# facing direction, random side). Path progress is untouched.
 	if hp > 0.0:
