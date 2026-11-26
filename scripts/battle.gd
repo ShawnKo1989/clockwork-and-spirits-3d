@@ -22,9 +22,24 @@ var stage: Dictionary = {}
 var cols: int = 13
 var rows: int = 10
 var path_cells: Array = []
-var path_world: Array = [] # Array[Vector3], y = path height
+var path_world: Array = [] # Array[Vector3], y = path height (MAIN entrance route)
+var path_worlds: Array = [] # Array[Array[Vector3]] — one per entrance (paths[0] = main)
+var path_union: Dictionary = {} # Vector2i -> true, union of ALL path cells (slots exclude these)
 var obstacle_cells: Dictionary = {} # Vector2i -> String kind
 var core_cell: Vector2i = Vector2i.ZERO
+# --- M4: stage gimmicks (GDD 9.6 / 11장) ---
+var altar_cells: Dictionary = {} # S3: Vector2i -> true; towers here deal +20% damage
+var high_ground_cells: Dictionary = {} # S5: Vector2i -> true; towers here keep full range
+var locked_cells: Dictionary = {} # S6: Vector2i -> true while still sealed (rockfall)
+var locked_cells_order: Array = [] # Array[Vector2i], fixed MultiMesh instance order for locked rocks
+var locked_unlock_cost: int = 30 # S6: mana stones per sealed slot (GDD gives no number; = 1 summon)
+var _locked_rocks_mm: MultiMeshInstance3D = null
+var frosted_cells: Dictionary = {} # S8: Vector2i -> true while the frost debuff is active
+var _frost_markers: Array = [] # Array[MeshInstance3D], ice discs over frosted slots
+const FROST_ATK_SPEED_MULT: float = 0.6 # S8 혹한: attack speed x0.6 (-40%) on frosted slots
+const FLAT_RANGE_MULT: float = 0.85 # S5 평지: range -15% off high ground
+const ALTAR_DAMAGE_MULT: float = 1.2 # S3 제단: +20% damage
+const SECONDARY_SPAWN_DELAY: float = 2.5 # GDD 9.6: secondary entrances start 2-3s late
 
 var mana: int = 105 # startManaStone (balance.json; loosened 90 -> 105 on 2026-11-25)
 var ether: int = 0
@@ -207,6 +222,46 @@ func _ready() -> void:
 	for ob in stage.get("obstacles", []):
 		var c: Array = ob.get("cell", [])
 		obstacle_cells[Vector2i(int(c[0]), int(c[1]))] = str(ob.get("kind", "rock"))
+	# M4: every entrance route (paths[0] = main). path_cells stays
+	# the main route (path_world, camera start, entrance gates); the
+	# union drives slot/path checks so secondary routes are real
+	# paths, not buildable grass.
+	path_worlds.clear()
+	path_union.clear()
+	var stage_paths: Array = stage.get("paths", [])
+	if stage_paths.is_empty():
+		stage_paths = [{"id": "main", "cells": stage.get("path", [])}]
+	for p in stage_paths:
+		var wpts: Array = []
+		for c in p.get("cells", []):
+			var cell: Vector2i = Vector2i(int(c[0]), int(c[1]))
+			path_union[cell] = true
+			var w: Vector3 = cell_to_world(cell)
+			wpts.append(Vector3(w.x, 0.35, w.z))
+		path_worlds.append(wpts)
+	# M4 gimmicks (data-driven, see stages.json).
+	for c in stage.get("altarSlots", []):
+		altar_cells[Vector2i(int(c[0]), int(c[1]))] = true
+	for c in stage.get("highGround", []):
+		high_ground_cells[Vector2i(int(c[0]), int(c[1]))] = true
+	var locked_def: Dictionary = stage.get("lockedSlots", {})
+	if locked_def is Dictionary and not locked_def.is_empty():
+		locked_unlock_cost = int(locked_def.get("unlockCostMana", 30))
+		for c in locked_def.get("cells", []):
+			var lc: Vector2i = Vector2i(int(c[0]), int(c[1]))
+			locked_cells[lc] = true
+			locked_cells_order.append(lc)
+	# NPC spots are stage-relative: the Stage-1 fixed coordinates
+	# (-16.5, -12.5 etc.) sit INSIDE the field from Stage 2 on, so
+	# the well / merchant / pond live on the skirt outside the field.
+	var hw: float = float(cols) * TILE * 0.5 + 1.0
+	var hd: float = float(rows) * TILE * 0.5 + 1.0
+	_well_pos = Vector3(-hw - 2.5, -0.25, -(hd + 1.5))
+	_merchant_spots = [
+		Vector3(hw + 3.0, -0.25, -hd * 0.5), Vector3(hw + 3.0, -0.25, hd * 0.5),
+		Vector3(0.0, -0.25, -(hd + 2.5)), Vector3(-hw * 0.6, -0.25, hd + 2.5),
+		Vector3(hw * 0.6, -0.25, hd + 2.5),
+	]
 
 	sound = SoundManager.new()
 	add_child(sound)
@@ -214,12 +269,33 @@ func _ready() -> void:
 	_build_lights()
 	_build_terrain()
 	_build_scenery()
+	StageScenery.apply(self, stage_id)
 	_build_well()
 	_build_merchant()
+	_build_locked_rocks()
+	_build_frost_markers()
 	_build_camera()
 	_build_hud()
 	_update_hud()
 	_show_message("%s — 소환해서 타워를 배치하세요!" % str(stage.get("name", "스테이지 1")))
+	_show_gimmick_intro()
+
+
+## M4: one-line stage-gimmick briefing at battle start (replaces
+## the generic message on gimmick stages only).
+func _show_gimmick_intro() -> void:
+	var mods: Array = stage.get("modifiers", [])
+	var note: String = ""
+	if mods.has("altar"):
+		note = "고대 제단 4칸: 그 위 타워 공격력 +20%"
+	elif mods.has("flatRangePenalty"):
+		note = "사막 평지 타워 사거리 −15% — 고지대 12칸은 정상"
+	elif mods.has("unlockableSlots"):
+		note = "봉인된 바위 %d칸: 클릭해서 마력석 %d개로 해금" % [locked_cells.size(), locked_unlock_cost]
+	elif mods.has("frostDebuff"):
+		note = "5웨이브마다 무작위 6칸 혹한: 그 위 타워 공속 −40%"
+	if note != "":
+		_show_message("%s — %s" % [str(stage.get("name", "스테이지")), note])
 
 
 # ---------------------------------------------------------------- terrain
@@ -241,14 +317,13 @@ func is_inside(cell: Vector2i) -> bool:
 
 
 func is_path_cell(cell: Vector2i) -> bool:
-	for c in path_cells:
-		if int(c[0]) == cell.x and int(c[1]) == cell.y:
-			return true
-	return false
+	# Union of ALL entrance routes (M4): secondary paths are real
+	# paths, not buildable grass.
+	return path_union.has(cell)
 
 
 func is_slot_cell(cell: Vector2i) -> bool:
-	return is_inside(cell) and not is_path_cell(cell) and not obstacle_cells.has(cell) and cell != core_cell
+	return is_inside(cell) and not is_path_cell(cell) and not obstacle_cells.has(cell) and cell != core_cell and not locked_cells.has(cell)
 
 
 ## Smooth 2D value noise (hash lattice + smoothstep interpolation).
@@ -447,6 +522,75 @@ func _build_terrain() -> void:
 	# Hidden by default — the field reads as a normal map, not a
 	# checkerboard. Shown only while placing a tower
 	# (see _update_pad_visibility).
+	_build_pad_mesh()
+
+	# Obstacles + core + entrance pillars: built into a temp container
+	# and merged into at most two meshes (matte + ether glow), so the
+	# whole static dressing costs 2 draw calls instead of ~18.
+	var statics := Node3D.new()
+	add_child(statics)
+	for cell in obstacle_cells.keys():
+		var kind: String = obstacle_cells[cell]
+		var w2: Vector3 = cell_to_world(cell)
+		_build_obstacle(kind, Vector3(w2.x, 0.0, w2.z), statics)
+
+	# Core: glowing crystal at the path end.
+	var core_pos: Vector3 = cell_to_world(core_cell)
+	var core: MeshInstance3D = MeshInstance3D.new()
+	var core_mesh: CylinderMesh = CylinderMesh.new()
+	core_mesh.top_radius = 0.35
+	core_mesh.bottom_radius = 0.55
+	core_mesh.height = 1.6
+	core.mesh = core_mesh
+	core.material_override = Tower.make_material(DesignTokens.ETHER, 0.1, 0.3, 1.8)
+	core.position = Vector3(core_pos.x, 0.8, core_pos.z)
+	statics.add_child(core)
+	var core_ring: MeshInstance3D = MeshInstance3D.new()
+	var core_ring_mesh: TorusMesh = TorusMesh.new()
+	core_ring_mesh.inner_radius = 0.9
+	core_ring_mesh.outer_radius = 1.1
+	core_ring.mesh = core_ring_mesh
+	core_ring.material_override = Tower.make_material(DesignTokens.ETHER, 0.0, 0.4, 1.2)
+	# TorusMesh already lies flat (ring in the XZ plane) — no
+	# rotation; the old 90-degree rotation stood it up vertically.
+	core_ring.position = Vector3(core_pos.x, 0.1, core_pos.z)
+	statics.add_child(core_ring)
+
+	# Entrance gates at every path start (GDD 9.6: a portal visual
+	# per entrance). The posts flank the route, perpendicular to its
+	# first step, so a south-facing entrance gets east/west posts.
+	for pi in range(path_worlds.size()):
+		var wpts: Array = path_worlds[pi]
+		if wpts.size() < 2:
+			continue
+		var ent: Vector3 = wpts[0]
+		var edir: Vector3 = (wpts[1] as Vector3) - ent
+		edir.y = 0.0
+		edir = edir.normalized()
+		var perp: Vector3 = Vector3(-edir.z, 0.0, edir.x)
+		for side in [-1.0, 1.0]:
+			var pillar: MeshInstance3D = MeshInstance3D.new()
+			var pillar_mesh: BoxMesh = BoxMesh.new()
+			pillar_mesh.size = Vector3(0.35, 2.2, 0.35)
+			pillar.mesh = pillar_mesh
+			pillar.material_override = Tower.make_material(DesignTokens.BRASS, 0.7, 0.4) # brass gate posts
+			pillar.position = ent + perp * side * 1.1 + Vector3(0, 1.1, 0)
+			statics.add_child(pillar)
+	var merged_statics: Dictionary = MeshMerge.merge_groups(statics, [], [], DesignTokens.ETHER)
+	for key in merged_statics:
+		var smi: MeshInstance3D = merged_statics[key]
+		if smi != null:
+			statics.remove_child(smi)
+			add_child(smi)
+	statics.queue_free()
+
+
+## (Re)builds the merged slot-pad mesh from the current slot set.
+## Sealed (S6) cells are excluded until unlocked; unlocking calls
+## this again so the freed cell gains its pad.
+func _build_pad_mesh() -> void:
+	if _pad_mesh != null and is_instance_valid(_pad_mesh):
+		_pad_mesh.queue_free()
 	_pad_mesh = MeshInstance3D.new()
 	var pst := SurfaceTool.new()
 	pst.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -486,59 +630,60 @@ func _build_terrain() -> void:
 	_pad_mesh.mesh = pst.commit()
 	_pad_mesh.material_override = pad_mat2
 	_pad_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_pad_mesh.visible = false
+	_pad_mesh.visible = not placing_def.is_empty()
 	add_child(_pad_mesh)
 
-	# Obstacles + core + entrance pillars: built into a temp container
-	# and merged into at most two meshes (matte + ether glow), so the
-	# whole static dressing costs 2 draw calls instead of ~18.
-	var statics := Node3D.new()
-	add_child(statics)
-	for cell in obstacle_cells.keys():
-		var kind: String = obstacle_cells[cell]
-		var w2: Vector3 = cell_to_world(cell)
-		_build_obstacle(kind, Vector3(w2.x, 0.0, w2.z), statics)
 
-	# Core: glowing crystal at the path end.
-	var core_pos: Vector3 = cell_to_world(core_cell)
-	var core: MeshInstance3D = MeshInstance3D.new()
-	var core_mesh: CylinderMesh = CylinderMesh.new()
-	core_mesh.top_radius = 0.35
-	core_mesh.bottom_radius = 0.55
-	core_mesh.height = 1.6
-	core.mesh = core_mesh
-	core.material_override = Tower.make_material(DesignTokens.ETHER, 0.1, 0.3, 1.8)
-	core.position = Vector3(core_pos.x, 0.8, core_pos.z)
-	statics.add_child(core)
-	var core_ring: MeshInstance3D = MeshInstance3D.new()
-	var core_ring_mesh: TorusMesh = TorusMesh.new()
-	core_ring_mesh.inner_radius = 0.9
-	core_ring_mesh.outer_radius = 1.1
-	core_ring.mesh = core_ring_mesh
-	core_ring.material_override = Tower.make_material(DesignTokens.ETHER, 0.0, 0.4, 1.2)
-	# TorusMesh already lies flat (ring in the XZ plane) — no
-	# rotation; the old 90-degree rotation stood it up vertically.
-	core_ring.position = Vector3(core_pos.x, 0.1, core_pos.z)
-	statics.add_child(core_ring)
+## S6 sealed rockfall: one MultiMesh of cracked boulders over the
+## locked slots (1 draw call). Unlocking hides that instance.
+func _build_locked_rocks() -> void:
+	if locked_cells.is_empty():
+		return
+	var rock_mesh := SphereMesh.new()
+	rock_mesh.radius = 0.55
+	rock_mesh.height = 1.1
+	rock_mesh.radial_segments = 12
+	var rock_mat := Tower.make_material(Color(0.42, 0.40, 0.44), 0.0, 0.95)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = rock_mesh
+	mm.instance_count = locked_cells_order.size()
+	var rr := RandomNumberGenerator.new()
+	rr.seed = 20261125
+	for i in range(locked_cells_order.size()):
+		var cell: Vector2i = locked_cells_order[i]
+		var w: Vector3 = cell_to_world(cell)
+		var yaw := Basis(Vector3.UP, rr.randf_range(0.0, TAU))
+		var sc: float = rr.randf_range(0.9, 1.2)
+		mm.set_instance_transform(i, Transform3D(yaw.scaled(Vector3(sc, sc * 0.7, sc * 0.9)), w + Vector3(0, 0.3, 0)))
+	_locked_rocks_mm = MultiMeshInstance3D.new()
+	_locked_rocks_mm.multimesh = mm
+	_locked_rocks_mm.material_override = rock_mat
+	_locked_rocks_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_locked_rocks_mm)
 
-	# Entrance gate at the path start.
-	var ent: Vector3 = path_world[0]
-	for side in [-1.0, 1.0]:
-		var pillar: MeshInstance3D = MeshInstance3D.new()
-		var pillar_mesh: BoxMesh = BoxMesh.new()
-		pillar_mesh.size = Vector3(0.35, 2.2, 0.35)
-		pillar.mesh = pillar_mesh
-		pillar.material_override = Tower.make_material(DesignTokens.BRASS, 0.7, 0.4) # brass gate posts
-		var perp: Vector3 = Vector3(0, 0, 1)
-		pillar.position = ent + perp * side * 1.1 + Vector3(0, 1.1, 0)
-		statics.add_child(pillar)
-	var merged_statics: Dictionary = MeshMerge.merge_groups(statics, [], [], DesignTokens.ETHER)
-	for key in merged_statics:
-		var smi: MeshInstance3D = merged_statics[key]
-		if smi != null:
-			statics.remove_child(smi)
-			add_child(smi)
-	statics.queue_free()
+
+## S8 frost: 6 reusable ice discs, repositioned on every re-roll.
+func _build_frost_markers() -> void:
+	if not stage.get("modifiers", []).has("frostDebuff"):
+		return
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.6, 0.85, 1.0, 0.55)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	for i in range(6):
+		var disc := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.85
+		cyl.bottom_radius = 0.85
+		cyl.height = 0.06
+		cyl.radial_segments = 16
+		disc.mesh = cyl
+		disc.material_override = mat
+		disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		disc.visible = false
+		add_child(disc)
+		_frost_markers.append(disc)
 
 
 func _build_scenery() -> void:
@@ -549,6 +694,11 @@ func _build_scenery() -> void:
 	# 5 meadow dressing), all single meshes / MultiMesh.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261125
+	# M4: field half-extents — the tree ring must stay OUTSIDE the
+	# field rectangle on every stage (a fixed 19-24 circle lands on
+	# the field once the field grows past it).
+	var fhw: float = float(cols) * TILE * 0.5 + 1.0
+	var fhd: float = float(rows) * TILE * 0.5 + 1.0
 
 	# Outer ground skirt: hugs the field (76x60) instead of the old
 	# 180x140 lawn — the field used to read as a small island in a big
@@ -614,7 +764,11 @@ func _build_scenery() -> void:
 	var pine_colors: Array = []
 	for i in range(26):
 		var a: float = TAU * float(i) / 26.0 + rng.randf_range(-0.09, 0.09)
-		var r: float = rng.randf_range(19.0, 24.0)
+		# Distance to the field rectangle's edge in this direction,
+		# plus a 2-6 margin — the ring hugs wide fields instead of
+		# standing on them (Stage 1: same 19-24 as before).
+		var edge: float = minf(fhw / maxf(absf(cos(a)), 0.001), fhd / maxf(absf(sin(a)), 0.001))
+		var r: float = edge + rng.randf_range(2.0, 6.0)
 		var s: float = rng.randf_range(1.2, 2.2)
 		var pos := Vector3(cos(a) * r, 0.0, sin(a) * r)
 		var green: Color = DesignTokens.CANOPY.lerp(Color(0.35, 0.55, 0.2), rng.randf_range(0.0, 0.5))
@@ -694,13 +848,13 @@ func _build_scenery() -> void:
 ## clear of the pond. Never on the field itself.
 func _random_meadow_spot(rng: RandomNumberGenerator, half_x: float, half_z: float, pond_pos: Vector3) -> Vector3:
 	for tries in range(40):
-		var p := Vector3(rng.randf_range(-20.0, 20.0), 0.0, rng.randf_range(-17.0, 17.0))
+		var p := Vector3(rng.randf_range(-half_x - 10.0, half_x + 10.0), 0.0, rng.randf_range(-half_z - 10.0, half_z + 10.0))
 		if absf(p.x) < half_x + 0.6 and absf(p.z) < half_z + 0.6:
 			continue # on the slab — never decorate the field itself
 		if Vector2(p.x, p.z).distance_to(Vector2(pond_pos.x, pond_pos.z)) < 3.8:
 			continue # keep the pond clear
 		return p
-	return Vector3(20.0, 0.0, 15.0)
+	return Vector3(half_x + 5.0, 0.0, half_z + 5.0)
 
 
 ## Meadow dressing for Stage 1. The grid is fully used (49 path +
@@ -712,7 +866,9 @@ func _random_meadow_spot(rng: RandomNumberGenerator, half_x: float, half_z: floa
 func _build_field_dressing() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261127
-	var pond_pos := Vector3(-16.5, -0.21, -7.0)
+	# M4: stage-relative — the Stage-1 fixed spot (-16.5, -7) sits
+	# INSIDE the field from Stage 2 on. West of the field, mid-height.
+	var pond_pos := Vector3(-(float(cols) * TILE * 0.5 + 3.5), -0.21, -(float(rows) * TILE * 0.5 + 1.0) * 0.6)
 	# Small pond at the field's edge, beside the entrance: a sunken
 	# blue disc on the skirt (its top sits below the field top, so it
 	# reads as water beside the raised terrace, never as a pad).
@@ -925,7 +1081,9 @@ func _build_meadow_props(rng: RandomNumberGenerator, pond_pos: Vector3) -> void:
 		[Vector3(-11.0, skirt_top, hd + 1.6), Vector3(1, 0, 0), 11], # south edge
 		[Vector3(-12.0, skirt_top, -hd - 1.6), Vector3(1, 0, 0), 10], # north edge
 		[Vector3(hw + 1.6, skirt_top, -6.0), Vector3(0, 0, 1), 5], # east edge
-		[Vector3(-14.2, skirt_top, -1.0), Vector3(0, 0, 1), 5], # stream bank
+		# M4: stream-bank run shifts west with the field (Stage-1 x
+		# is the zero point); the fixed -14.2 stood inside wide fields.
+		[Vector3(-14.2 - (hw - 14.0), skirt_top, -1.0), Vector3(0, 0, 1), 5], # stream bank
 	]
 	for run in runs:
 		var start: Vector3 = run[0]
@@ -1042,11 +1200,16 @@ func _build_meadow_props(rng: RandomNumberGenerator, pond_pos: Vector3) -> void:
 ##      sparkle dots (animated in _process), so it reads as flowing
 ##      water at a glance.
 func _build_stream() -> void:
+	# M4: the whole brook shifts west with the field (Stage-1 x is
+	# the zero point); otherwise it runs across wide later fields.
+	var x_shift: float = -(float(cols) * TILE * 0.5 + 1.0 - 14.0)
 	var ctrl: Array = [
 		Vector2(-16.5, -6.0), Vector2(-18.5, -2.5), Vector2(-16.8, 1.0),
 		Vector2(-18.8, 4.5), Vector2(-17.2, 8.0), Vector2(-15.5, 11.5),
 		Vector2(-16.5, 14.5),
 	]
+	for i in range(ctrl.size()):
+		ctrl[i] = Vector2(ctrl[i].x + x_shift, ctrl[i].y)
 	# Catmull-Rom sampling: ~10 samples per segment, smooth curves.
 	_stream_pts.clear()
 	for i in range(ctrl.size() - 1):
@@ -1376,14 +1539,36 @@ func _build_path_ribbon() -> void:
 	# its length, and edges tinted toward grass so the road blends
 	# softly into the meadow. Rounded end caps at both ends. One mesh,
 	# one draw call — and it replaces 49 separate tile meshes.
-	var pts: Array[Vector3] = []
-	for w in path_world:
-		pts.append(Vector3(w.x, 0.12, w.z))
+	# One mesh for ALL entrance routes (M4): every route is drawn
+	# into the same SurfaceTool, so multi-entrance stages still cost
+	# a single draw call for the road.
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3.UP)
+	for pi in range(path_worlds.size()):
+		var pts: Array[Vector3] = []
+		for w in path_worlds[pi]:
+			pts.append(Vector3(w.x, 0.12, w.z))
+		_add_path_ribbon(st, pts, 20261126 + pi * 101)
+	var ribbon_mat := StandardMaterial3D.new()
+	ribbon_mat.vertex_color_use_as_albedo = true
+	ribbon_mat.metallic = 0.0
+	ribbon_mat.roughness = 0.95
+	ribbon_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var ribbon := MeshInstance3D.new()
+	ribbon.mesh = st.commit()
+	ribbon.material_override = ribbon_mat
+	ribbon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(ribbon)
+
+
+## One entrance route's ribbon, appended to the shared SurfaceTool.
+func _add_path_ribbon(st: SurfaceTool, pts: Array[Vector3], seed: int) -> void:
 	var n: int = pts.size()
 	if n < 2:
 		return
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 20261126
+	rng.seed = seed
 	# Per-point colors: dirt with subtle length variation; edges are
 	# tinted toward grass for a soft blend.
 	var center_cols: Array[Color] = []
@@ -1417,9 +1602,6 @@ func _build_path_ribbon() -> void:
 		centers.append(pts[i])
 		lefts.append(pts[i] + miter * half_w)
 		rights.append(pts[i] - miter * half_w)
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	st.set_normal(Vector3.UP)
 	for i in range(n - 1):
 		# Left quad (edge-center strip).
 		_ribbon_tri(st, lefts[i], centers[i], lefts[i + 1], edge_cols[i], center_cols[i], edge_cols[i + 1])
@@ -1445,16 +1627,6 @@ func _build_path_ribbon() -> void:
 			arc.append(centers[ci] + outward * cos(a) * radius + perp * sin(a) * radius)
 		for k in range(cap_steps):
 			_ribbon_tri(st, centers[ci], arc[k], arc[k + 1], center_cols[ci], edge_cols[ci], edge_cols[ci])
-	var ribbon_mat := StandardMaterial3D.new()
-	ribbon_mat.vertex_color_use_as_albedo = true
-	ribbon_mat.metallic = 0.0
-	ribbon_mat.roughness = 0.95
-	ribbon_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var ribbon := MeshInstance3D.new()
-	ribbon.mesh = st.commit()
-	ribbon.material_override = ribbon_mat
-	ribbon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(ribbon)
 
 
 func _ribbon_tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, ca: Color, cb: Color, cc: Color) -> void:
@@ -2235,29 +2407,63 @@ func _tick_spawns(delta: float) -> void:
 	spawn_timer += delta
 	while not spawn_events.is_empty() and float(spawn_events[0]["time"]) <= spawn_timer:
 		var ev: Dictionary = spawn_events.pop_front()
-		_spawn_enemy(str(ev["enemyId"]))
+		_spawn_enemy(str(ev["enemyId"]), int(ev.get("pathIdx", 0)))
 
 
-func _spawn_enemy(enemy_id: String) -> void:
+func _spawn_enemy(enemy_id: String, path_idx: int = 0) -> void:
 	var edef: Dictionary = data.enemy(enemy_id)
 	if edef.is_empty():
 		return
 	var hp_scale: float = pow(float(data.balance.get("enemyHpScalePerWave", 1.31)), float(wave_index - 1))
 	# Flutter WaveService.scaledSpeed: 1 + (wave-1) * 0.045.
 	var speed_scale: float = 1.0 + float(wave_index - 1) * float(data.balance.get("enemySpeedScalePerWave", 0.045))
+	var wpts: Array = path_world
+	if path_idx >= 0 and path_idx < path_worlds.size():
+		wpts = path_worlds[path_idx]
 	var enemy: Enemy = Enemy.new()
-	enemy.setup(edef, path_world, hp_scale, speed_scale)
+	enemy.setup(edef, wpts, hp_scale, speed_scale)
 	enemy.burn_dps = float(data.balance.get("burnDps", 3.0))
 	enemy.burn_seconds = float(data.balance.get("burnSeconds", 3.0))
 	enemy.slow_seconds = float(data.balance.get("slowSeconds", 2.0))
 	enemy.stun_seconds = float(data.balance.get("stunSeconds", 1.0))
 	enemy.died.connect(_on_enemy_died)
 	add_child(enemy)
-	enemy.position = path_world[0]
+	enemy.position = wpts[0]
 	enemies.append(enemy)
 	if bool(edef.get("isBoss", false)):
 		sound.play("boss_spawn")
 		_show_message("보스 등장! %s" % str(edef.get("name", "")))
+
+
+## M4 multi-entrance split (GDD 9.6): 2 entrances 60:40, 3 entrances
+## 50:30:20 (balance placeholders). The shares always sum to `count`
+## (never multiplied), and when count >= entrances no entrance gets
+## 0 — otherwise the first `count` entrances get one each.
+func _split_spawn_count(count: int, n_paths: int) -> Array:
+	var ratios: Array = [0.6, 0.4] if n_paths == 2 else [0.5, 0.3, 0.2]
+	var shares: Array = []
+	var assigned: int = 0
+	for i in range(n_paths):
+		var s: int = 0
+		if i < n_paths - 1:
+			s = int(round(float(count) * float(ratios[i])))
+		else:
+			s = count - assigned
+		shares.append(s)
+		assigned += s
+	if count >= n_paths:
+		for i in range(n_paths):
+			if int(shares[i]) == 0:
+				var big: int = 0
+				for j in range(n_paths):
+					if int(shares[j]) > int(shares[big]):
+						big = j
+				shares[big] = int(shares[big]) - 1
+				shares[i] = 1
+	else:
+		for i in range(n_paths):
+			shares[i] = 1 if i < count else 0
+	return shares
 
 
 func start_wave(early_bonus: int = -1) -> void:
@@ -2286,11 +2492,30 @@ func start_wave(early_bonus: int = -1) -> void:
 		if int(w.get("waveIndex", 0)) == wave_index:
 			wdef = w
 			break
+	# M4 multi-entrance (GDD 9.6): the wave total is SPLIT across
+	# entrances, never multiplied — 60:40 for 2, 50:30:20 for 3.
+	# Secondary entrances start 2.5s late; the boss always walks
+	# the main entrance alone (escorts split like everything else).
+	var n_paths: int = maxi(1, path_worlds.size())
 	for group in wdef.get("spawns", []):
 		var delay: float = float(group.get("delay", 0.0))
 		var interval: float = float(group.get("interval", 1.0))
-		for i in range(int(group.get("count", 0))):
-			spawn_events.append({"time": delay + float(i) * interval, "enemyId": str(group.get("enemyId", ""))})
+		var eid: String = str(group.get("enemyId", ""))
+		var count: int = int(group.get("count", 0))
+		var is_boss: bool = bool(data.enemy(eid).get("isBoss", false))
+		if n_paths <= 1 or is_boss:
+			for i in range(count):
+				spawn_events.append({"time": delay + float(i) * interval, "enemyId": eid, "pathIdx": 0})
+		else:
+			var shares: Array = _split_spawn_count(count, n_paths)
+			for pi in range(n_paths):
+				var pdelay: float = delay + (0.0 if pi == 0 else SECONDARY_SPAWN_DELAY)
+				for i in range(int(shares[pi])):
+					spawn_events.append({"time": pdelay + float(i) * interval, "enemyId": eid, "pathIdx": pi})
+	# S8 frost: re-roll the 6 frosted slots at the start of every
+	# 5th wave (5, 10, 15, ...).
+	if stage.get("modifiers", []).has("frostDebuff") and wave_index % 5 == 0:
+		_roll_frost_debuff()
 	# Boss scroll (merchant): auto-used at the next boss wave — one
 	# extra boss at 12s, always through the main entrance. Bosses now
 	# come every 5 waves (2026-11-25), so the scroll triggers on any
@@ -2299,7 +2524,7 @@ func start_wave(early_bonus: int = -1) -> void:
 		var stage_num: int = int(str(stage.get("id", "stage-1")).trim_prefix("stage-"))
 		var boss_id: String = "e-s%d-boss-%d" % [stage_num, wave_index]
 		if not data.enemy(boss_id).is_empty():
-			spawn_events.append({"time": 12.0, "enemyId": boss_id})
+			spawn_events.append({"time": 12.0, "enemyId": boss_id, "pathIdx": 0})
 			boss_scrolls -= 1
 			_show_message("스크롤 발동: 추가 보스 등장!")
 	spawn_events.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["time"]) < float(b["time"]))
@@ -2369,7 +2594,9 @@ func _on_enemy_died(enemy: Enemy) -> void:
 			var hp_scale: float = pow(float(data.balance.get("enemyHpScalePerWave", 1.31)), float(wave_index - 1))
 			var speed_scale: float = 1.0 + float(wave_index - 1) * float(data.balance.get("enemySpeedScalePerWave", 0.045))
 			var child: Enemy = Enemy.new()
-			child.setup(edef, path_world, hp_scale, speed_scale)
+			# M4: split children keep the PARENT's route — a slime
+			# splitting on entrance 2 must not teleport to the main path.
+			child.setup(edef, enemy.path_points, hp_scale, speed_scale)
 			child.burn_dps = float(data.balance.get("burnDps", 3.0))
 			child.burn_seconds = float(data.balance.get("burnSeconds", 3.0))
 			child.slow_seconds = float(data.balance.get("slowSeconds", 2.0))
@@ -2416,6 +2643,92 @@ func _support_multipliers(tower: Tower) -> Vector2:
 			aspd += float(other.def.get("buffAttackSpeed", 0.0))
 			dmg += float(other.def.get("buffDamage", 0.0))
 	return Vector2(aspd, dmg)
+
+
+## ---- M4: stage gimmicks (GDD 9.6 / 11장) ----
+
+## S3 altar: +20% damage for towers on the 4 altar cells.
+## (GDD 11장 says 공속·범위 보너스; the M4 spec fixes +20% damage —
+## if the design ever changes, change ALTAR_DAMAGE_MULT only.)
+func _gimmick_damage_mult(cell: Vector2i) -> float:
+	if not altar_cells.is_empty() and altar_cells.has(cell):
+		return ALTAR_DAMAGE_MULT
+	return 1.0
+
+
+## S5 range: full range on the 12 high-ground cells, -15% on flat
+## desert everywhere else (GDD 11장: 평지 사거리 -15%).
+func _gimmick_range(tower: Tower, cell: Vector2i) -> float:
+	var r: float = float(tower.def.get("range", 3.0))
+	if not high_ground_cells.is_empty() and not high_ground_cells.has(cell):
+		return r * FLAT_RANGE_MULT
+	return r
+
+
+## S8 frost: attack-speed x0.6 (-40%) on frosted slots.
+func _gimmick_attack_speed_mult(cell: Vector2i) -> float:
+	if frosted_cells.has(cell):
+		return FROST_ATK_SPEED_MULT
+	return 1.0
+
+
+## S8: pick 6 random buildable slots for the frost debuff. Empty
+## slots can be frosted too — a tower built there later is slowed
+## until the next re-roll (every 5th wave).
+func _roll_frost_debuff() -> void:
+	frosted_cells.clear()
+	var slots: Array = []
+	for y in range(rows):
+		for x in range(cols):
+			var cell: Vector2i = Vector2i(x, y)
+			if is_slot_cell(cell):
+				slots.append(cell)
+	slots.shuffle()
+	for i in range(mini(6, slots.size())):
+		frosted_cells[slots[i]] = true
+	for i in range(_frost_markers.size()):
+		var marker: MeshInstance3D = _frost_markers[i]
+		if i < frosted_cells.size():
+			var cell: Vector2i = frosted_cells.keys()[i]
+			var w: Vector3 = cell_to_world(cell)
+			marker.position = Vector3(w.x, 0.06, w.z)
+			marker.visible = true
+		else:
+			marker.visible = false
+	_show_message("혹한! 무작위 6칸의 타워 공격속도 −40%")
+	_update_hud()
+
+
+## S6: click a sealed slot to break the rockfall open for mana
+## stones. Returns true if the slot was unlocked.
+## (GDD 11장: 16칸 해금 가능, 마력석으로 바위를 부순다 — 비용은
+## 기획서에 없어 마력석 30개(= 소환 1회)로 정했다.)
+func try_unlock_locked_slot(cell: Vector2i) -> bool:
+	if not locked_cells.has(cell):
+		return false
+	if mana < locked_unlock_cost:
+		_show_message("봉인 해금에 마력석 %d개가 필요합니다 (보유 %d개)" % [locked_unlock_cost, mana])
+		return false
+	mana -= locked_unlock_cost
+	locked_cells.erase(cell)
+	# locked_cells_order stays fixed (MultiMesh instance indices
+	# must not shift); hide this instance below the ground.
+	if _locked_rocks_mm != null and _locked_rocks_mm.multimesh != null:
+		var idx: int = locked_cells_order.find(cell)
+		if idx >= 0:
+			_locked_rocks_mm.multimesh.set_instance_transform(idx, Transform3D(Basis(), Vector3(0, -100, 0)))
+	_build_pad_mesh()
+	sound.play("click")
+	_show_message("봉인 해제! 설치 칸이 열렸습니다 (남은 봉인 %d칸)" % locked_cells.size())
+	_update_hud()
+	return true
+
+
+func _field_cell_of(tower: Tower) -> Vector2i:
+	for cell in field.keys():
+		if field[cell] == tower:
+			return cell
+	return Vector2i(-1, -1)
 
 
 func _tick_combat(delta: float) -> void:
@@ -2468,17 +2781,19 @@ func _tick_combat(delta: float) -> void:
 		if atk_speed <= 0.0:
 			continue
 		tower.cooldown -= delta
-		var target: Enemy = _find_target(tower)
+		var target: Enemy = _find_target_at(tower.global_position, _gimmick_range(tower, cell), tower.def.get("tags", []))
 		if target != null:
 			tower.aim_at(target.global_position)
 			if tower.cooldown <= 0.0:
 				var mult: Vector2 = _support_multipliers(tower)
 				# 6-D Deus Ex Machina: attack speed x2 during the buff window.
-				var spd_mul: float = mult.x
+				# S8 frost: x0.6 on frosted slots.
+				var spd_mul: float = mult.x * _gimmick_attack_speed_mult(cell)
 				if wave_time < _atk_buff_until:
 					spd_mul *= 2.0
 				tower.cooldown = 1.0 / (atk_speed * spd_mul)
-				_fire_tower(tower, target, mult.y)
+				# S3 altar: +20% damage on altar cells.
+				_fire_tower(tower, target, mult.y * _gimmick_damage_mult(cell))
 	# 6-A Asgard dummies fire with the real 6-A stats (data-driven,
 	# rendered by one MultiMesh — see _spawn_asgard_dummies).
 	if not _dummy_cells.is_empty():
@@ -3154,6 +3469,9 @@ func _hide_ghost() -> void:
 func _place_tower_at(cell: Vector2i) -> bool:
 	if placing_def.is_empty():
 		return false
+	if locked_cells.has(cell):
+		_show_message("봉인된 칸입니다 — 먼저 클릭해서 마력석 %d개로 해금하세요" % locked_unlock_cost)
+		return false
 	if not is_slot_cell(cell) or field.has(cell):
 		_show_message("여기에는 지을 수 없습니다")
 		return false
@@ -3210,6 +3528,19 @@ func _refresh_selection() -> void:
 		str(tdef.get("role", "-")),
 		(" · 강화 +%d (공격력 +%d%%)" % [enh_lv, enh_lv * 10]) if enh_lv > 0 else "",
 	]
+	# M4 gimmick note for the selected tower's cell.
+	var sel_cell: Vector2i = _field_cell_of(selected_tower)
+	var gimmick_note: String = ""
+	if altar_cells.has(sel_cell):
+		gimmick_note = "\n고대 제단: 공격력 +20%"
+	elif not high_ground_cells.is_empty() and not high_ground_cells.has(sel_cell):
+		gimmick_note = "\n사막 평지: 사거리 −15% (고지대는 정상)"
+	elif high_ground_cells.has(sel_cell):
+		gimmick_note = "\n모래 언덕 고지대: 사거리 정상"
+	if frosted_cells.has(sel_cell):
+		gimmick_note += "\n혹한: 공격속도 −40%"
+	if gimmick_note != "":
+		_select_stats.text += gimmick_note
 	# 강화 button: attack towers only (support towers deal no damage,
 	# so +10% damage would do nothing); disabled without a stone or
 	# at max level.
@@ -3527,6 +3858,11 @@ func _on_click(screen_pos: Vector2) -> void:
 				sound.play("click")
 		return
 	var cell: Vector2i = world_to_cell(ground)
+	# S6 sealed slot: clicking it (while not placing a tower) spends
+	# mana to break the rockfall open. Placing on it stays blocked.
+	if locked_cells.has(cell) and placing_def.is_empty():
+		try_unlock_locked_slot(cell)
+		return
 	# Clicked a placed tower? Select it.
 	for key in field.keys():
 		var t: Tower = field[key]

@@ -7,9 +7,12 @@ extends Node3D
 ## crystals, spark coil, and tier-2 variants of the same parts.
 ## 1-A uses a real Blender hero model (tools/build_hero_1a.py ->
 ## models/tower_1a.obj, smooth lathed body + bevelled gear + helix
-## coil); the rest are code-built primitives with smooth shading,
-## 24-segment cylinders, dome caps and chamfered boxes. Final glTF
-## art for all towers is M4.
+## coil); tier 1 (tools/build_heroes_t1.py), tier 2
+## (tools/build_heroes_t2.py) and tier 3 (tools/build_heroes_t3.py)
+## are real Blender models too, each with a procedural fallback if
+## its .obj is missing. Tier 4+ / hidden towers are still the
+## code-built primitives with smooth shading, 24-segment cylinders,
+## dome caps and chamfered boxes. Final glTF art for all towers is M4.
 ## Interface stays: `def`, `slot`, `head` rotates to aim, `flash()`,
 ## `set_selected()`, `hide_label()` (bench preview mode).
 
@@ -227,6 +230,18 @@ func _build_model() -> void:
 			_build_2h(s, element)
 		"2-I":
 			_build_2i(s, element)
+		"3-A":
+			_build_3a(s, element)
+		"3-B":
+			_build_3b(s, element)
+		"3-C":
+			_build_3c(s, element)
+		"3-D":
+			_build_3d(s, element)
+		"3-E":
+			_build_3e(s, element)
+		"3-F":
+			_build_3f(s, element)
 		_:
 			_build_generic(s, element, damage_type, tower_id, tier)
 
@@ -539,12 +554,22 @@ func _build_1f(s: float, _element: Color) -> void:
 # ---- tier 2 (variants of the tier-1 part builders) ----
 
 func _build_2a(s: float, element: Color) -> void:
-	# 태엽 연사포: rust body + double barrel.
+	# 태엽 연사포: real Blender model (tools/build_heroes_t2.py ->
+	# models/tower_2a.obj): bigger lathed rust body, TWO flank gears,
+	# double coil, rivet band. The double-barrel head stays
+	# procedural. Falls back to procedural if the model is missing.
 	var rust := make_material(Color(0.42, 0.40, 0.38), 0.25, 0.85)
 	var brass := make_material(DesignTokens.BRASS, 0.8, 0.35)
-	_body_column(rust, s)
-	_gear(0.3 * s, 6, 0.09, brass, Vector3(0.55 * s, 0.6 * s, 0.1 * s))
-	_coil(2, 0.3 * s, 0.05, 1.05 * s, 0.09 * s, brass)
+	var hero: Mesh = load("res://models/tower_2a.obj") as Mesh
+	if hero != null:
+		var mi := MeshInstance3D.new()
+		mi.mesh = hero
+		mi.scale = Vector3.ONE * s
+		add_child(mi)
+	else:
+		_body_column(rust, s)
+		_gear(0.3 * s, 6, 0.09, brass, Vector3(0.55 * s, 0.6 * s, 0.1 * s))
+		_coil(2, 0.3 * s, 0.05, 1.05 * s, 0.09 * s, brass)
 	var h := _new_head(1.35 * s)
 	for x in [-0.16, 0.16]:
 		_mi(_box(Vector3(0.18 * s, 0.18 * s, 0.9 * s)), rust, Vector3(x * s, 0, 0.35 * s), h)
@@ -553,11 +578,21 @@ func _build_2a(s: float, element: Color) -> void:
 
 
 func _build_2b(s: float, _element: Color) -> void:
-	# 화염 방사기: copper body + wide nozzle cone + flame tip.
+	# 화염 방사기: real Blender model (tools/build_heroes_t2.py ->
+	# models/tower_2b.obj): copper lathed body, brass rings, side
+	# fuel tank with feed pipe, brazier rim. The nozzle head stays
+	# procedural. Falls back to procedural if the model is missing.
 	var copper := make_material(DesignTokens.COPPER, 0.75, 0.45)
 	var flame := make_material(Color(1.0, 0.48, 0.16), 0.0, 0.4, 2.2)
-	_body_column(copper, s)
-	_mi(_cyl(0.5 * s, 0.5 * s, 0.06), make_material(DesignTokens.BRASS_DARK, 0.6, 0.5), Vector3(0, 0.9 * s, 0))
+	var hero: Mesh = load("res://models/tower_2b.obj") as Mesh
+	if hero != null:
+		var mi := MeshInstance3D.new()
+		mi.mesh = hero
+		mi.scale = Vector3.ONE * s
+		add_child(mi)
+	else:
+		_body_column(copper, s)
+		_mi(_cyl(0.5 * s, 0.5 * s, 0.06), make_material(DesignTokens.BRASS_DARK, 0.6, 0.5), Vector3(0, 0.9 * s, 0))
 	var h := _new_head(1.1 * s)
 	var nozzle := _mi(_cyl(0.34 * s, 0.16 * s, 0.7 * s), copper, Vector3(0, 0, 0.4 * s), h)
 	nozzle.rotation_degrees = Vector3(90, 0, 0)
@@ -566,10 +601,20 @@ func _build_2b(s: float, _element: Color) -> void:
 
 
 func _build_2c(s: float, _element: Color) -> void:
-	# 냉각 분사기: brass body + nozzle + frost shard on top.
+	# 냉각 분사기: real Blender model (tools/build_heroes_t2.py ->
+	# models/tower_2c.obj): brass lathed body, frost ring, coolant
+	# tank with ice shard. The nozzle head stays procedural. Falls
+	# back to procedural if the model is missing.
 	var brass := make_material(DesignTokens.BRASS, 0.8, 0.35)
 	var ice := make_material(Color(0.55, 0.82, 1.0), 0.05, 0.25, 1.0)
-	_body_column(brass, s)
+	var hero: Mesh = load("res://models/tower_2c.obj") as Mesh
+	if hero != null:
+		var mi := MeshInstance3D.new()
+		mi.mesh = hero
+		mi.scale = Vector3.ONE * s
+		add_child(mi)
+	else:
+		_body_column(brass, s)
 	var h := _new_head(1.1 * s)
 	var nozzle := _mi(_cyl(0.2 * s, 0.12 * s, 0.7 * s), brass, Vector3(0, 0, 0.4 * s), h)
 	nozzle.rotation_degrees = Vector3(90, 0, 0)
@@ -579,15 +624,25 @@ func _build_2c(s: float, _element: Color) -> void:
 
 
 func _build_2d(s: float, _element: Color) -> void:
-	# 목각 수호병: totem + round shield + spear.
+	# 목각 수호병: real Blender model (tools/build_heroes_t2.py ->
+	# models/tower_2d.obj): bigger totem pillar, 10-tooth gear base,
+	# round shield on the front, spear on the flank. The totem-face
+	# head stays procedural. Falls back to procedural if missing.
 	var wood := make_material(Color(0.45, 0.32, 0.18), 0.05, 0.9)
 	var brass := make_material(DesignTokens.BRASS, 0.8, 0.35)
-	_box_soft(Vector3(0.44 * s, 1.0 * s, 0.44 * s), wood, Vector3(0, 0.78 * s, 0))
-	_mi(_cyl(0.28 * s, 0.28 * s, 0.07), brass, Vector3(0, 1.08 * s, 0))
-	var shield := _mi(_cyl(0.42 * s, 0.42 * s, 0.06), brass, Vector3(0, 0.75 * s, 0.28 * s))
-	shield.rotation_degrees = Vector3(90, 0, 0)
-	_mi(_cyl(0.12 * s, 0.12 * s, 0.06), make_material(DesignTokens.BRASS_DARK, 0.6, 0.5), Vector3(0, 0.75 * s, 0.33 * s)).rotation_degrees = Vector3(90, 0, 0)
-	_mi(_cyl(0.05 * s, 0.05 * s, 1.3 * s, 12), wood, Vector3(0.5 * s, 0.8 * s, -0.1 * s))
+	var hero: Mesh = load("res://models/tower_2d.obj") as Mesh
+	if hero != null:
+		var mi := MeshInstance3D.new()
+		mi.mesh = hero
+		mi.scale = Vector3.ONE * s
+		add_child(mi)
+	else:
+		_box_soft(Vector3(0.44 * s, 1.0 * s, 0.44 * s), wood, Vector3(0, 0.78 * s, 0))
+		_mi(_cyl(0.28 * s, 0.28 * s, 0.07), brass, Vector3(0, 1.08 * s, 0))
+		var shield := _mi(_cyl(0.42 * s, 0.42 * s, 0.06), brass, Vector3(0, 0.75 * s, 0.28 * s))
+		shield.rotation_degrees = Vector3(90, 0, 0)
+		_mi(_cyl(0.12 * s, 0.12 * s, 0.06), make_material(DesignTokens.BRASS_DARK, 0.6, 0.5), Vector3(0, 0.75 * s, 0.33 * s)).rotation_degrees = Vector3(90, 0, 0)
+		_mi(_cyl(0.05 * s, 0.05 * s, 1.3 * s, 12), wood, Vector3(0.5 * s, 0.8 * s, -0.1 * s))
 	var h := _new_head(1.3 * s)
 	_box_soft(Vector3(0.4 * s, 0.34 * s, 0.4 * s), wood, Vector3(0, 0.05 * s, 0), h)
 	_mi(_cone(0.08 * s, 0.25 * s, 8), brass, Vector3(0, 0.32 * s, 0), h)
@@ -595,10 +650,20 @@ func _build_2d(s: float, _element: Color) -> void:
 
 
 func _build_2e(s: float, _element: Color) -> void:
-	# 전격 철퇴병: iron body + spiked mace head + spark tip.
+	# 전격 철퇴병: real Blender model (tools/build_heroes_t2.py ->
+	# models/tower_2e.obj): dark iron lathed column, riveted copper
+	# bands, heavy foot, top socket. The spiked-mace head stays
+	# procedural. Falls back to procedural if the model is missing.
 	var iron := make_material(Color(0.35, 0.36, 0.4), 0.5, 0.5)
 	var bolt := make_material(Color(1.0, 0.85, 0.24), 0.1, 0.3, 2.4)
-	_body_column(iron, s)
+	var hero: Mesh = load("res://models/tower_2e.obj") as Mesh
+	if hero != null:
+		var mi := MeshInstance3D.new()
+		mi.mesh = hero
+		mi.scale = Vector3.ONE * s
+		add_child(mi)
+	else:
+		_body_column(iron, s)
 	var h := _new_head(1.1 * s)
 	_mi(_cyl(0.07 * s, 0.07 * s, 0.8 * s, 12), iron, Vector3(0, 0, 0.35 * s), h).rotation_degrees = Vector3(90, 0, 0)
 	_mi(_sph(0.24 * s), iron, Vector3(0, 0, 0.8 * s), h)
@@ -611,13 +676,31 @@ func _build_2e(s: float, _element: Color) -> void:
 
 
 func _build_2f(s: float, _element: Color) -> void:
-	# 마그마 토템: stone totem + lava pool disc + glowing cracks.
+	# 마그마 토템: real Blender models (tools/build_heroes_t2.py ->
+	# models/tower_2f.obj: stone totem + dragon horns;
+	# models/tower_2f_lava.obj: glowing lava cracks — separate file
+	# so only the lava gets the emission boost). The lava-disc head
+	# stays procedural. Falls back to procedural if missing.
 	var stone := make_material(Color(0.3, 0.28, 0.26), 0.1, 0.9)
 	var lava := make_material(Color(1.0, 0.35, 0.1), 0.0, 0.4, 2.0)
-	_box_soft(Vector3(0.5 * s, 1.0 * s, 0.5 * s), stone, Vector3(0, 0.75 * s, 0))
-	for i in range(3):
-		var crack := _mi(_box(Vector3(0.06 * s, 0.5 * s, 0.02)), lava, Vector3(-0.15 * s + 0.15 * s * float(i), 0.75 * s, 0.26 * s))
-		crack.rotation_degrees = Vector3(0, 0, 12.0 * float(i - 1))
+	var hero: Mesh = load("res://models/tower_2f.obj") as Mesh
+	if hero != null:
+		var mi := MeshInstance3D.new()
+		mi.mesh = hero
+		mi.scale = Vector3.ONE * s
+		add_child(mi)
+		var lava_mesh: Mesh = load("res://models/tower_2f_lava.obj") as Mesh
+		if lava_mesh != null:
+			_boost_hero_emission(lava_mesh, 2.0)
+			var lmi := MeshInstance3D.new()
+			lmi.mesh = lava_mesh
+			lmi.scale = Vector3.ONE * s
+			add_child(lmi)
+	else:
+		_box_soft(Vector3(0.5 * s, 1.0 * s, 0.5 * s), stone, Vector3(0, 0.75 * s, 0))
+		for i in range(3):
+			var crack := _mi(_box(Vector3(0.06 * s, 0.5 * s, 0.02)), lava, Vector3(-0.15 * s + 0.15 * s * float(i), 0.75 * s, 0.26 * s))
+			crack.rotation_degrees = Vector3(0, 0, 12.0 * float(i - 1))
 	var h := _new_head(1.3 * s)
 	_mi(_cyl(0.42 * s, 0.42 * s, 0.08), lava, Vector3(0, 0.05 * s, 0), h)
 	_mi(_cone(0.2 * s, 0.4 * s, 12), stone, Vector3(0, 0.3 * s, 0), h)
@@ -625,13 +708,30 @@ func _build_2f(s: float, _element: Color) -> void:
 
 
 func _build_2g(s: float, element: Color) -> void:
-	# 마력 증폭탑: crystal base + tall shard + halo rings.
+	# 마력 증폭탑: Blender body (stone base, brass studs, front gear)
+	# + Blender head (taller 3-shard crystal cluster, flat facets).
+	# Support tower: no barrel. Falls back to procedural if missing.
 	var cry := make_material(Color(0.62, 0.35, 0.95), 0.1, 0.3, 1.4)
-	_mi(_box(Vector3(1.0 * s, 0.25 * s, 1.0 * s)), make_material(Color(0.55, 0.55, 0.58), 0.1, 0.9), Vector3(0, 0.12 * s, 0))
+	var hero: Mesh = load("res://models/tower_2g.obj") as Mesh
+	if hero != null:
+		var mi := MeshInstance3D.new()
+		mi.mesh = hero
+		mi.scale = Vector3.ONE * s
+		add_child(mi)
+	else:
+		_mi(_box(Vector3(1.0 * s, 0.25 * s, 1.0 * s)), make_material(Color(0.55, 0.55, 0.58), 0.1, 0.9), Vector3(0, 0.12 * s, 0))
 	var h := _new_head(0.4 * s)
-	_mi(_shard(0.24 * s, 1.3 * s), cry, Vector3(0, 0.65 * s, 0), h)
-	_mi(_shard(0.14 * s, 0.8 * s), cry, Vector3(-0.3 * s, 0.4 * s, 0.12 * s), h)
-	_mi(_shard(0.14 * s, 0.85 * s), cry, Vector3(0.3 * s, 0.42 * s, 0.1 * s), h)
+	var hero_head: Mesh = load("res://models/tower_2g_head.obj") as Mesh
+	if hero_head != null:
+		_boost_hero_emission(hero_head, 1.4)
+		var hmi := MeshInstance3D.new()
+		hmi.mesh = hero_head
+		hmi.scale = Vector3.ONE * s
+		h.add_child(hmi)
+	else:
+		_mi(_shard(0.24 * s, 1.3 * s), cry, Vector3(0, 0.65 * s, 0), h)
+		_mi(_shard(0.14 * s, 0.8 * s), cry, Vector3(-0.3 * s, 0.4 * s, 0.12 * s), h)
+		_mi(_shard(0.14 * s, 0.85 * s), cry, Vector3(0.3 * s, 0.42 * s, 0.1 * s), h)
 	var halo1 := _mi(_torus(0.5 * s, 0.58 * s), make_material(element, 0.2, 0.4, 0.8), Vector3(0, 0.6 * s, 0), h)
 	halo1.rotation_degrees = Vector3(90, 0, 0)
 	var halo2 := _mi(_torus(0.62 * s, 0.7 * s), make_material(element, 0.2, 0.4, 0.6), Vector3(0, 0.9 * s, 0), h)
@@ -640,32 +740,258 @@ func _build_2g(s: float, element: Color) -> void:
 
 
 func _build_2h(s: float, _element: Color) -> void:
-	# 빙결 수정탑: frost pedestal + big ice cluster + snow cap.
+	# 빙결 수정탑: Blender body (frost pedestal + snow cap + ice
+	# ring) + Blender head (bigger 3-shard ice cluster, flat facets).
+	# Falls back to procedural if the model is missing.
 	var ice := make_material(Color(0.55, 0.82, 1.0), 0.05, 0.25, 1.0)
-	_mi(_box(Vector3(0.95 * s, 0.55 * s, 0.95 * s)), make_material(Color(0.62, 0.68, 0.72), 0.05, 0.9), Vector3(0, 0.27 * s, 0))
-	_mi(_cyl(0.5 * s, 0.5 * s, 0.06), make_material(Color(0.9, 0.94, 0.98), 0.0, 0.5), Vector3(0, 0.56 * s, 0))
+	var hero: Mesh = load("res://models/tower_2h.obj") as Mesh
+	if hero != null:
+		var mi := MeshInstance3D.new()
+		mi.mesh = hero
+		mi.scale = Vector3.ONE * s
+		add_child(mi)
+	else:
+		_mi(_box(Vector3(0.95 * s, 0.55 * s, 0.95 * s)), make_material(Color(0.62, 0.68, 0.72), 0.05, 0.9), Vector3(0, 0.27 * s, 0))
+		_mi(_cyl(0.5 * s, 0.5 * s, 0.06), make_material(Color(0.9, 0.94, 0.98), 0.0, 0.5), Vector3(0, 0.56 * s, 0))
 	var h := _new_head(0.6 * s)
-	_mi(_shard(0.22 * s, 1.2 * s), ice, Vector3(0, 0.6 * s, 0), h)
-	_mi(_shard(0.15 * s, 0.85 * s), ice, Vector3(-0.3 * s, 0.42 * s, 0.1 * s), h)
-	_mi(_shard(0.15 * s, 0.9 * s), ice, Vector3(0.3 * s, 0.45 * s, 0.08 * s), h)
+	var hero_head: Mesh = load("res://models/tower_2h_head.obj") as Mesh
+	if hero_head != null:
+		_boost_hero_emission(hero_head, 1.0)
+		var hmi := MeshInstance3D.new()
+		hmi.mesh = hero_head
+		hmi.scale = Vector3.ONE * s
+		h.add_child(hmi)
+	else:
+		_mi(_shard(0.22 * s, 1.2 * s), ice, Vector3(0, 0.6 * s, 0), h)
+		_mi(_shard(0.15 * s, 0.85 * s), ice, Vector3(-0.3 * s, 0.42 * s, 0.1 * s), h)
+		_mi(_shard(0.15 * s, 0.9 * s), ice, Vector3(0.3 * s, 0.45 * s, 0.08 * s), h)
 	_muzzle_offset = Vector3(0, 1.2 * s, 0)
 
 
 func _build_2i(s: float, _element: Color) -> void:
-	# 과충전 피뢰침: tall copper coil + rod + bolt + spark orbs.
+	# 과충전 피뢰침: Blender body (taller copper coil + brass rod +
+	# base disc + stone insulator rings) + Blender head (bigger
+	# zigzag bolt + tip spark + 3 orbiting spark orbs). Falls back
+	# to procedural if the model is missing.
 	var copper := make_material(DesignTokens.COPPER, 0.8, 0.35)
 	var bolt := make_material(Color(1.0, 0.85, 0.24), 0.1, 0.3, 2.6)
-	_coil(4, 0.45 * s, 0.06, 0.25 * s, 0.2 * s, copper)
-	_mi(_cyl(0.08 * s, 0.08 * s, 1.2 * s, 12), make_material(DesignTokens.BRASS, 0.8, 0.35), Vector3(0, 0.9 * s, 0))
+	var hero: Mesh = load("res://models/tower_2i.obj") as Mesh
+	if hero != null:
+		var mi := MeshInstance3D.new()
+		mi.mesh = hero
+		mi.scale = Vector3.ONE * s
+		add_child(mi)
+	else:
+		_coil(4, 0.45 * s, 0.06, 0.25 * s, 0.2 * s, copper)
+		_mi(_cyl(0.08 * s, 0.08 * s, 1.2 * s, 12), make_material(DesignTokens.BRASS, 0.8, 0.35), Vector3(0, 0.9 * s, 0))
 	var h := _new_head(1.5 * s)
-	var b1 := _mi(_box(Vector3(0.12 * s, 0.55 * s, 0.05 * s)), bolt, Vector3(0.08 * s, 0.28 * s, 0), h)
-	b1.rotation_degrees = Vector3(0, 0, 25)
-	var b2 := _mi(_box(Vector3(0.12 * s, 0.45 * s, 0.05 * s)), bolt, Vector3(-0.06 * s, 0.68 * s, 0), h)
-	b2.rotation_degrees = Vector3(0, 0, -30)
-	for i in range(3):
-		var a: float = TAU * float(i) / 3.0
-		_mi(_sph(0.07 * s), bolt, Vector3(cos(a) * 0.4 * s, 0.4 * s, sin(a) * 0.4 * s), h)
+	var hero_head: Mesh = load("res://models/tower_2i_head.obj") as Mesh
+	if hero_head != null:
+		_boost_hero_emission(hero_head, 2.6)
+		var hmi := MeshInstance3D.new()
+		hmi.mesh = hero_head
+		hmi.scale = Vector3.ONE * s
+		h.add_child(hmi)
+	else:
+		var b1 := _mi(_box(Vector3(0.12 * s, 0.55 * s, 0.05 * s)), bolt, Vector3(0.08 * s, 0.28 * s, 0), h)
+		b1.rotation_degrees = Vector3(0, 0, 25)
+		var b2 := _mi(_box(Vector3(0.12 * s, 0.45 * s, 0.05 * s)), bolt, Vector3(-0.06 * s, 0.68 * s, 0), h)
+		b2.rotation_degrees = Vector3(0, 0, -30)
+		for i in range(3):
+			var a: float = TAU * float(i) / 3.0
+			_mi(_sph(0.07 * s), bolt, Vector3(cos(a) * 0.4 * s, 0.4 * s, sin(a) * 0.4 * s), h)
 	_muzzle_offset = Vector3(0, 0.9 * s, 0)
+
+
+# ---- tier 3 (real Blender models; procedural fallback per tower) ----
+
+func _build_3a(s: float, element: Color) -> void:
+	# 개틀링 발리스타: Blender body (heavy rust clockwork + wooden
+	# ballista cheeks, big flank gear, forward limbs + bow bar, ammo
+	# box). Head: 3-barrel gatling cluster (procedural, spins with
+	# aim). Falls back to procedural if the model is missing.
+	var rust := make_material(Color(0.42, 0.40, 0.38), 0.25, 0.85)
+	var brass := make_material(DesignTokens.BRASS, 0.8, 0.35)
+	var hero: Mesh = load("res://models/tower_3a.obj") as Mesh
+	if hero != null:
+		var mi := MeshInstance3D.new()
+		mi.mesh = hero
+		mi.scale = Vector3.ONE * s
+		add_child(mi)
+	else:
+		_body_column(rust, s, 1.0, 0.7)
+		_gear(0.38 * s, 10, 0.1, brass, Vector3(0.68 * s, 0.7 * s, 0.1 * s))
+		_coil(2, 0.2 * s, 0.04, 1.12 * s, 0.09 * s, brass)
+	var h := _new_head(1.35 * s)
+	_mi(_cyl(0.3 * s, 0.3 * s, 0.25 * s), rust, Vector3(0, 0, 0.1 * s), h)
+	for a in [0.0, 120.0, 240.0]:
+		var rad: float = deg_to_rad(a)
+		var bx: float = cos(rad) * 0.16 * s
+		var by: float = sin(rad) * 0.16 * s
+		_mi(_box(Vector3(0.13 * s, 0.13 * s, 0.9 * s)), rust, Vector3(bx, by, 0.45 * s), h)
+		_mi(_sph(0.09 * s), make_material(element, 0.1, 0.3, 2.0), Vector3(bx, by, 0.9 * s), h)
+	_muzzle_offset = Vector3(0, 0, 0.95 * s)
+
+
+func _build_3b(s: float, _element: Color) -> void:
+	# 플라즈마 용광로: Blender body (wide stone/brass furnace,
+	# chimney, feed pipes, horns) + Blender glow (plasma core window
+	# + vent slits, emission-boosted). Head: big nozzle + flame cone
+	# (procedural). Falls back to procedural if missing.
+	var stone := make_material(DesignTokens.STONE_DARK, 0.1, 0.9)
+	var copper := make_material(DesignTokens.COPPER, 0.75, 0.45)
+	var flame := make_material(Color(1.0, 0.48, 0.16), 0.0, 0.4, 2.2)
+	var hero: Mesh = load("res://models/tower_3b.obj") as Mesh
+	if hero != null:
+		var mi := MeshInstance3D.new()
+		mi.mesh = hero
+		mi.scale = Vector3.ONE * s
+		add_child(mi)
+		var glow: Mesh = load("res://models/tower_3b_glow.obj") as Mesh
+		if glow != null:
+			_boost_hero_emission(glow, 2.2)
+			var gmi := MeshInstance3D.new()
+			gmi.mesh = glow
+			gmi.scale = Vector3.ONE * s
+			add_child(gmi)
+	else:
+		_body_column(stone, s, 1.0, 0.7)
+		_mi(_cyl(0.6 * s, 0.6 * s, 0.06), make_material(DesignTokens.BRASS_DARK, 0.6, 0.5), Vector3(0, 1.0 * s, 0))
+		_mi(_sph(0.35 * s), flame, Vector3(0, 0.78 * s, 0.48 * s))
+	var h := _new_head(1.25 * s)
+	var nozzle := _mi(_cyl(0.4 * s, 0.2 * s, 0.8 * s), copper, Vector3(0, 0, 0.45 * s), h)
+	nozzle.rotation_degrees = Vector3(90, 0, 0)
+	_mi(_cone(0.2 * s, 0.5 * s), flame, Vector3(0, 0, 0.95 * s), h).rotation_degrees = Vector3(90, 0, 0)
+	_muzzle_offset = Vector3(0, 0, 1.05 * s)
+
+
+func _build_3c(s: float, element: Color) -> void:
+	# 만년설 기상탑: Blender body (tall tapered frost spire, snow
+	# rings, base ice shards) + Blender head (5-shard ice cluster).
+	# Support tower. Falls back to procedural if missing.
+	var frost_stone := make_material(Color(0.62, 0.68, 0.72), 0.05, 0.9)
+	var ice := make_material(Color(0.55, 0.82, 1.0), 0.05, 0.25, 1.0)
+	var hero: Mesh = load("res://models/tower_3c.obj") as Mesh
+	if hero != null:
+		var mi := MeshInstance3D.new()
+		mi.mesh = hero
+		mi.scale = Vector3.ONE * s
+		add_child(mi)
+	else:
+		_mi(_cyl(0.6 * s, 0.35 * s, 1.5 * s), frost_stone, Vector3(0, 0.9 * s, 0))
+		_mi(_cyl(0.5 * s, 0.5 * s, 0.06), make_material(Color(0.85, 0.92, 0.97), 0.0, 0.5), Vector3(0, 1.55 * s, 0))
+	_mi(_torus(0.55 * s, 0.75 * s), make_material(Color(0.75, 0.88, 0.95, 0.4), 0.0, 0.6, 0.3), Vector3(0, 0.1 * s, 0)).rotation_degrees = Vector3(90, 0, 0)
+	var h := _new_head(0.8 * s)
+	var hero_head: Mesh = load("res://models/tower_3c_head.obj") as Mesh
+	if hero_head != null:
+		_boost_hero_emission(hero_head, 1.2)
+		var hmi := MeshInstance3D.new()
+		hmi.mesh = hero_head
+		hmi.scale = Vector3.ONE * s
+		h.add_child(hmi)
+	else:
+		var shards: Array = [
+			[Vector3(0, 0.55, 0), 0.24, 1.35, 0.0],
+			[Vector3(-0.32, 0.4, 0.12), 0.16, 0.9, 12.0],
+			[Vector3(0.32, 0.42, 0.1), 0.16, 0.95, -12.0],
+			[Vector3(0.1, 0.35, -0.3), 0.14, 0.75, 8.0],
+			[Vector3(-0.12, 0.32, -0.28), 0.13, 0.65, -8.0],
+		]
+		for sd in shards:
+			var sh := _mi(_shard(float(sd[1]) * s, float(sd[2]) * s), ice, (sd[0] as Vector3) * s, h)
+			sh.rotation_degrees = Vector3(float(sd[3]), 0, float(sd[3]) * 0.5)
+	_muzzle_offset = Vector3(0, 1.3 * s, 0)
+
+
+func _build_3d(s: float, element: Color) -> void:
+	# 뇌전 골렘: Blender body (bulky iron torso, copper shoulder
+	# pads, arms, leg blocks, brass belt) + Blender glow (chest
+	# core disc + studs, emission-boosted). Head: blocky golem head
+	# + bolt crown (procedural). Falls back if missing.
+	var iron := make_material(Color(0.35, 0.36, 0.4), 0.5, 0.5)
+	var bolt := make_material(Color(1.0, 0.85, 0.24), 0.1, 0.3, 2.4)
+	var hero: Mesh = load("res://models/tower_3d.obj") as Mesh
+	if hero != null:
+		var mi := MeshInstance3D.new()
+		mi.mesh = hero
+		mi.scale = Vector3.ONE * s
+		add_child(mi)
+		var glow: Mesh = load("res://models/tower_3d_glow.obj") as Mesh
+		if glow != null:
+			_boost_hero_emission(glow, 2.4)
+			var gmi := MeshInstance3D.new()
+			gmi.mesh = glow
+			gmi.scale = Vector3.ONE * s
+			add_child(gmi)
+	else:
+		_box_soft(Vector3(0.95 * s, 1.4 * s, 0.7 * s), iron, Vector3(0, 0.9 * s, 0))
+		_mi(_sph(0.22 * s), bolt, Vector3(0, 1.05 * s, 0.38 * s))
+	var h := _new_head(1.6 * s)
+	_box_soft(Vector3(0.5 * s, 0.4 * s, 0.5 * s), iron, Vector3(0, 0.1 * s, 0), h)
+	var c1 := _mi(_box(Vector3(0.12 * s, 0.5 * s, 0.06 * s)), bolt, Vector3(-0.15 * s, 0.45 * s, 0), h)
+	c1.rotation_degrees = Vector3(0, 0, -20)
+	var c2 := _mi(_box(Vector3(0.12 * s, 0.5 * s, 0.06 * s)), bolt, Vector3(0.15 * s, 0.45 * s, 0), h)
+	c2.rotation_degrees = Vector3(0, 0, 20)
+	_mi(_sph(0.1 * s), make_material(element, 0.1, 0.3, 2.0), Vector3(0, 0.1 * s, 0.3 * s), h)
+	_muzzle_offset = Vector3(0, 0.1 * s, 0.6 * s)
+
+
+func _build_3e(s: float, element: Color) -> void:
+	# 공명하는 오벨리스크: Blender body (square tapered stone
+	# obelisk, brass bands, stone base) + Blender glow (crystal
+	# inlay strips, emission-boosted). Head: floating orb + halo
+	# (procedural). Support tower. Falls back if missing.
+	var stone := make_material(Color(0.55, 0.55, 0.58), 0.1, 0.9)
+	var hero: Mesh = load("res://models/tower_3e.obj") as Mesh
+	if hero != null:
+		var mi := MeshInstance3D.new()
+		mi.mesh = hero
+		mi.scale = Vector3.ONE * s
+		add_child(mi)
+		var glow: Mesh = load("res://models/tower_3e_glow.obj") as Mesh
+		if glow != null:
+			_boost_hero_emission(glow, 1.4)
+			var gmi := MeshInstance3D.new()
+			gmi.mesh = glow
+			gmi.scale = Vector3.ONE * s
+			add_child(gmi)
+	else:
+		_mi(_cyl(0.55 * s, 0.3 * s, 1.6 * s, 4), stone, Vector3(0, 1.0 * s, 0))
+		_mi(_box(Vector3(1.1 * s, 0.28 * s, 1.1 * s)), stone, Vector3(0, 0.14 * s, 0))
+	var h := _new_head(1.9 * s)
+	_mi(_sph(0.34 * s), make_material(element, 0.1, 0.3, 1.6), Vector3(0, 0, 0), h)
+	var halo := _mi(_torus(0.42 * s, 0.52 * s), make_material(element, 0.2, 0.4, 0.8), Vector3(0, 0, 0), h)
+	halo.rotation_degrees = Vector3(90, 0, 0)
+	_muzzle_offset = Vector3(0, 0.4 * s, 0)
+
+
+func _build_3f(s: float, element: Color) -> void:
+	# 망령 소환비: Blender body (dark stone stele, base slab, horned
+	# top, pale cap) + Blender glow (rune strips + eyes,
+	# emission-boosted). Head: floating wraith orb + halo
+	# (procedural). Falls back if missing.
+	var stone := make_material(DesignTokens.STONE_DARK, 0.1, 0.9)
+	var hero: Mesh = load("res://models/tower_3f.obj") as Mesh
+	if hero != null:
+		var mi := MeshInstance3D.new()
+		mi.mesh = hero
+		mi.scale = Vector3.ONE * s
+		add_child(mi)
+		var glow: Mesh = load("res://models/tower_3f_glow.obj") as Mesh
+		if glow != null:
+			_boost_hero_emission(glow, 1.6)
+			var gmi := MeshInstance3D.new()
+			gmi.mesh = glow
+			gmi.scale = Vector3.ONE * s
+			add_child(gmi)
+	else:
+		_box_soft(Vector3(0.7 * s, 1.45 * s, 0.35 * s), stone, Vector3(0, 0.95 * s, 0))
+		_mi(_box(Vector3(1.0 * s, 0.25 * s, 1.0 * s)), stone, Vector3(0, 0.12 * s, 0))
+	var h := _new_head(1.8 * s)
+	_mi(_sph(0.3 * s), make_material(element, 0.1, 0.3, 1.8), Vector3(0, 0, 0), h)
+	var halo := _mi(_torus(0.38 * s, 0.48 * s), make_material(element, 0.2, 0.4, 0.8), Vector3(0, 0, 0), h)
+	halo.rotation_degrees = Vector3(90, 0, 0)
+	_muzzle_offset = Vector3(0, 0.4 * s, 0)
 
 
 # ---- generic fallback (tier 3+, hidden): tier material body + barrel ----

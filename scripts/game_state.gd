@@ -154,9 +154,12 @@ func is_stage_unlocked(n: int) -> bool:
 	return cleared_stages.has("stage-%d" % (n - 1))
 
 
-## Only stage-1 has a battlefield yet; stages 2-10 arrive in M4.
+## M4: all 10 stages have battlefields now (stages.json paths +
+## battle.gd multi-entrance/gimmick support). A stage is "built"
+## when its battlefield exists; unlocks are still sequential
+## (is_stage_unlocked).
 func is_stage_built(id: String) -> bool:
-	return id == "stage-1"
+	return stage_number(id) >= 1 and stage_number(id) <= 10
 
 
 func launch_stage(id: String) -> bool:

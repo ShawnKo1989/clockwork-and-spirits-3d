@@ -320,8 +320,6 @@ func _stage_state_text(sid: String, n: int) -> String:
 		return "🔒 잠김"
 	if _gs.cleared_stages.has(sid):
 		return "✓ 클리어"
-	if not _gs.is_stage_built(sid):
-		return "전장 준비 중 (M4)"
 	return "출전 가능"
 
 
@@ -347,11 +345,6 @@ func _refresh_stage_rows() -> void:
 			name_l.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
 			if art != null:
 				art.modulate = Color.WHITE
-		elif not _gs.is_stage_built(sid):
-			state_l.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
-			name_l.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
-			if art != null:
-				art.modulate = Color(0.7, 0.7, 0.75)
 		else:
 			state_l.add_theme_color_override("font_color", DesignTokens.ETHER)
 			name_l.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
@@ -414,9 +407,6 @@ func _on_launch_pressed() -> void:
 	var n: int = _gs.stage_number(sid)
 	if not _gs.is_stage_unlocked(n):
 		_show_message("이전 스테이지를 클리어해야 합니다")
-		return
-	if not _gs.is_stage_built(sid):
-		_show_message("이 스테이지는 아직 준비 중입니다")
 		return
 	if _gs.beads_now() < 1:
 		_show_message("영혼구슬이 부족합니다 (광고를 보거나 기다리세요)")
