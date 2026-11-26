@@ -43,7 +43,7 @@ func _ready() -> void:
 	# Second apply(): must rebuild identically, not double.
 	var res2: Dictionary = StageScenery.apply(_battle, "stage-1")
 	_check(int(res2.get("stage1_sprites", {}).get("draws", -1)) == 6, "re-apply still reports 6 sprite draws")
-	_check(int(res2.get("stage1_sprites", {}).get("sprites", -1)) == 76, "re-apply still reports 76 sprites")
+	_check(int(res2.get("stage1_sprites", {}).get("sprites", -1)) == 140, "re-apply still reports 140 sprites")
 	_check(bool(_battle.get_meta("stage1_sprites_applied", false)), "flag set after re-apply")
 	var c2: Node = _battle.get_node_or_null("StageThemeProps")
 	var mmis2: int = 0
@@ -64,12 +64,12 @@ func _run_checks() -> void:
 	if container == null:
 		return
 	var origins: PackedVector3Array = container.get_meta("stage1_sprite_origins", PackedVector3Array())
-	_check(origins.size() == 76, "76 sprite origins (got %d)" % origins.size())
+	_check(origins.size() == 140, "140 sprite origins (got %d)" % origins.size())
 	_check(int(container.get_meta("stage1_sprite_count_tree", -1)) == 14, "trees 14")
-	_check(int(container.get_meta("stage1_sprite_count_mushroom", -1)) == 12, "mushrooms 12")
-	_check(int(container.get_meta("stage1_sprite_count_flowers", -1)) == 16, "flowers 16")
-	_check(int(container.get_meta("stage1_sprite_count_grass", -1)) == 24, "grass 24")
-	_check(int(container.get_meta("stage1_sprite_count_rock", -1)) == 10, "rocks 10")
+	_check(int(container.get_meta("stage1_sprite_count_mushroom", -1)) == 18, "mushrooms 18 (12 skirt + 6 rim)")
+	_check(int(container.get_meta("stage1_sprite_count_flowers", -1)) == 38, "flowers 38 (16 skirt + 8 rim + 14 tufts)")
+	_check(int(container.get_meta("stage1_sprite_count_grass", -1)) == 56, "grass 56 (24 skirt + 12 rim + 20 tufts)")
+	_check(int(container.get_meta("stage1_sprite_count_rock", -1)) == 14, "rocks 14 (10 skirt + 4 rim)")
 	_check(int(container.get_meta("stage1_sprite_draws", -1)) == 6, "sprite draws 6")
 	_check(int(container.get_meta("stage1_river_quads", -1)) == 3, "river quads 3")
 	var river_origins: PackedVector3Array = container.get_meta("stage1_river_origins", PackedVector3Array())
@@ -113,39 +113,88 @@ func _run_checks() -> void:
 			alpha_ok = false
 			print("[FAIL] no alpha in source: ", f)
 	_check(alpha_ok, "all 6 source PNGs have real alpha")
-	# Placement: every sprite origin on the skirt and clear of the
-	# pond/well/merchant (>=4.0) and the stream (>=2.0). River
-	# origins are the exception BY DESIGN: they overlay the stream,
-	# so they must be ON it (within 1.0 of a stream point) instead
-	# of clear of it; pond/well/merchant clearance still applies.
+	# Placement (FIX ROUND 2026-11-26: three origin classes now):
+	#  * skirt (y ~ -0.26): outside the slab, clear of the pond/well/
+	#    merchant (>= 4.0) and the stream (>= 2.0);
+	#  * rim (y ~ 0.02, on the slab rim band): clear of the entrance
+	#    gate (>= 3.0) and the core (>= 2.0);
+	#  * corner tuft (y ~ 0.02, inside the grid): on a slot cell,
+	#    >= 0.6 from the cell center (never covers the pad).
+	# River origins are the exception BY DESIGN: they overlay the
+	# stream, so they must be ON it (within 1.0 of a stream point)
+	# instead of clear of it; pond/well/merchant clearance applies.
 	var half_x: float = float(b.cols) * Battle.TILE * 0.5 + 1.0
 	var half_z: float = float(b.rows) * Battle.TILE * 0.5 + 1.0
+	var grid_x: float = float(b.cols) * Battle.TILE * 0.5
+	var grid_z: float = float(b.rows) * Battle.TILE * 0.5
 	var pond := Vector2(-(half_x + 2.5), -half_z * 0.6)
 	var well_pos: Vector3 = b.get("_well_pos")
 	var merch_spot: Vector3 = b.get("_merchant_spot")
 	var stream_pts: Array = b.get("_stream_pts")
+	var gate: Vector3 = (b.path_world[0] as Vector3) if not b.path_world.is_empty() else Vector3.ZERO
+	var core_w: Vector3 = (b.path_world[b.path_world.size() - 1] as Vector3) if not b.path_world.is_empty() else Vector3.ZERO
 	var place_ok: bool = true
+	var n_skirt: int = 0
+	var n_rim: int = 0
+	var n_tuft: int = 0
 	for p in origins:
 		var v: Vector3 = p
-		if absf(v.x) < half_x + 0.8 and absf(v.z) < half_z + 0.8:
-			place_ok = false
-			print("[FAIL] sprite on field slab: ", v)
-		if Vector2(v.x, v.z).distance_to(pond) < 4.0:
-			place_ok = false
-			print("[FAIL] sprite too close to pond: ", v)
-		if Vector2(v.x, v.z).distance_to(Vector2(well_pos.x, well_pos.z)) < 4.0:
-			place_ok = false
-			print("[FAIL] sprite too close to well: ", v)
-		if Vector2(v.x, v.z).distance_to(Vector2(merch_spot.x, merch_spot.z)) < 4.0:
-			place_ok = false
-			print("[FAIL] sprite too close to merchant: ", v)
-		for sp in stream_pts:
-			var sv: Vector3 = sp
-			if Vector2(v.x - sv.x, v.z - sv.z).length() < 2.0:
+		if v.y < -0.1:
+			# Skirt class.
+			n_skirt += 1
+			if absf(v.x) < half_x + 0.8 and absf(v.z) < half_z + 0.8:
 				place_ok = false
-				print("[FAIL] sprite too close to stream: ", v, " near ", sv)
-				break
-	_check(place_ok, "all %d sprite origins on skirt and clear" % origins.size())
+				print("[FAIL] skirt sprite on field slab: ", v)
+			if Vector2(v.x, v.z).distance_to(pond) < 4.0:
+				place_ok = false
+				print("[FAIL] sprite too close to pond: ", v)
+			if Vector2(v.x, v.z).distance_to(Vector2(well_pos.x, well_pos.z)) < 4.0:
+				place_ok = false
+				print("[FAIL] sprite too close to well: ", v)
+			if Vector2(v.x, v.z).distance_to(Vector2(merch_spot.x, merch_spot.z)) < 4.0:
+				place_ok = false
+				print("[FAIL] sprite too close to merchant: ", v)
+			for sp in stream_pts:
+				var sv: Vector3 = sp
+				if Vector2(v.x - sv.x, v.z - sv.z).length() < 2.0:
+					place_ok = false
+					print("[FAIL] sprite too close to stream: ", v, " near ", sv)
+					break
+		elif absf(v.x) <= grid_x and absf(v.z) <= grid_z:
+			# Corner-tuft class: inside the grid.
+			n_tuft += 1
+			var cell: Vector2i = b.world_to_cell(v)
+			if not b.is_slot_cell(cell):
+				place_ok = false
+				print("[FAIL] tuft not on a slot cell: ", v, " cell ", cell)
+			else:
+				var c: Vector3 = b.cell_to_world(cell)
+				if Vector2(v.x - c.x, v.z - c.z).length() < 0.6:
+					place_ok = false
+					print("[FAIL] tuft too close to pad center: ", v)
+			if Vector2(v.x - gate.x, v.z - gate.z).length() < 2.5:
+				place_ok = false
+				print("[FAIL] tuft too close to entrance gate: ", v)
+			if Vector2(v.x - core_w.x, v.z - core_w.z).length() < 2.0:
+				place_ok = false
+				print("[FAIL] tuft too close to core: ", v)
+		else:
+			# Rim class: on the slab rim band.
+			n_rim += 1
+			var on_rim: bool = (absf(v.x) > grid_x and absf(v.x) <= grid_x + 1.0 and absf(v.z) <= grid_z + 1.0) or (absf(v.z) > grid_z and absf(v.z) <= grid_z + 1.0 and absf(v.x) <= grid_x + 1.0)
+			if not on_rim:
+				place_ok = false
+				print("[FAIL] rim sprite off the rim band: ", v)
+			if Vector2(v.x - gate.x, v.z - gate.z).length() < 3.0:
+				place_ok = false
+				print("[FAIL] rim sprite too close to entrance gate: ", v)
+			if Vector2(v.x - core_w.x, v.z - core_w.z).length() < 2.0:
+				place_ok = false
+				print("[FAIL] rim sprite too close to core: ", v)
+	_check(place_ok, "all %d sprite origins placed (skirt %d / rim %d / tuft %d)" % [origins.size(), n_skirt, n_rim, n_tuft])
+	_check(n_skirt == 76, "skirt origins still 76 (got %d)" % n_skirt)
+	_check(n_rim == 30, "rim origins 30 (got %d)" % n_rim)
+	_check(n_tuft == 34, "corner tufts 34 (got %d)" % n_tuft)
 	var river_ok: bool = true
 	for p in river_origins:
 		var v: Vector3 = p

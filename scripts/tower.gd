@@ -312,15 +312,21 @@ func _build_model() -> void:
 	add_child(_select_ring)
 
 	# Name label above the tower (small, subtle — no tier text badges).
+	# FIX ROUND 2026-11-26: labels of adjacent towers overlapped
+	# ("녹슨 태엽" / "고대 목각" stacked) — the old 64/0.012 type was
+	# ~3.5 units wide against 2.0 slot spacing. Smaller type (48 /
+	# 0.009, ~1.9 wide) plus a checkerboard Y stagger by slot parity
+	# so neighbours never share a label height.
 	_label = Label3D.new()
 	_label.font = FONT_KR
 	_label.text = str(def.get("name", ""))
-	_label.font_size = 64
-	_label.pixel_size = 0.012
+	_label.font_size = 48
+	_label.pixel_size = 0.009
 	_label.modulate = Color(0.949, 0.937, 0.902, 0.9) # textPrimary
-	_label.outline_size = 12
+	_label.outline_size = 8
 	_label.outline_modulate = Color(0, 0, 0, 0.9)
-	_label.position = Vector3(0, 1.9 * s, 0)
+	var stagger: float = 0.55 if (slot.x + slot.y) % 2 != 0 else 0.0
+	_label.position = Vector3(0, 1.9 * s + stagger, 0)
 	_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	add_child(_label)
 

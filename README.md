@@ -265,22 +265,38 @@ under `merge-tower-defense-gdd/`. Migration plan:
 - **Stage 1 user-asset sprites (done, 2026-11-26):** the user's 6 RGBA
   prop renders (`assets/art/stage1/`: tree/mushroom/flowers/grass/rock/
   river.png, cropped to alpha bbox + 8 px) are placed as MultiMesh
-  quads by `scripts/stage1_sprites.gd` — 76 sprites (trees 14 /
-  mushrooms 12 / flowers 16 / grass 24 / rocks 10) in 5 vertical
+  quads by `scripts/stage1_sprites.gd` — 140 sprites (trees 14 /
+  mushrooms 18 / flowers 38 / grass 56 / rocks 14) in 5 vertical
   MultiMeshes + 3 flat river-tile quads = 6 draw calls, Stage 1 only
   (wired in `scripts/stage_scenery.gd`, deterministic seed 20261126).
   Materials are unshaded + alpha scissor 0.5 (no black boxes/halos);
   quads are pre-yawed to the fixed isometric camera. The river tiles
   are a fallback overlay (StreamWater has no UVs): flat slabs at
-  y=−0.22 over the stream's north half, with visible seams (tile grass
-  darker than the skirt, blue channel ~22° off the quad axis).
+  y=−0.22 over the stream's north half. Fix round (below) aligned the
+  tile channel with the stream and color-matched its grass.
   Verified by a real-GL render (Xvfb + llvmpipe) and eyeballed
   screenshots — no black boxes; trees/mushrooms read well at gameplay
   zoom. Probe: `STAGE1_SPRITES_PROBE_OK`. Full record: GDD chapter 20.
   **ZIP-ONLY:** these PNGs are not on GitHub (snapshot push is
   text-only); see "After cloning" below.
+- **Stage 1 fix round (done, 2026-11-26):** after the sprite build, a
+  real render checked against the reference jpg showed 4 misses, all
+  fixed and re-verified with fresh renders. (1) Path was bright yellow
+  (255,255,120): S1 theme dirt (0.79,0.53,0.25) → (0.45,0.26,0.08)
+  and the worn-center wash reduced S1-only (0.28/0.45 → 0.12/0.30);
+  now renders warm dirt, median (200,161,64) vs reference (198,153,75).
+  (2) River tiles: river.png rotated 27° (channel now 0.8° off axis),
+  grass recolored to the skirt (median 95,221,101), dark slab-side
+  strips erased; quad height fixed at 2.72. (3) Interior density:
+  +64 instances in the same 5 MultiMeshes (0 draws) — rim band 30 +
+  corner tufts 34 (0.6 scale, pad corners ≥0.65 from center, never on
+  a pad center/path). (4) Tower name labels: 64/0.012 → 48/0.009 plus
+  a checkerboard Y stagger (0.55) by slot parity; neighbours no longer
+  overlap. Probes updated (sprite probe: 3 origin classes;
+  m4_theme_probe skips stage1 sprite meshes in its off-field check).
+  Full record: GDD chapter 21.
 - Verification (integrated tree): SMOKE_TEST_OK (busy snapshot 190, live
-  max 83), M4_STAGES_OK, M4_THEME_PROBE_OK, VERIFY_MODELS_OK (73 models),
+  max 86), M4_STAGES_OK, M4_THEME_PROBE_OK, VERIFY_MODELS_OK (73 models),
   NPC_PROBE_OK, STAGE1_SPRITES_PROBE_OK. Per-stage busy draw calls: S1 164, S2 166, S3 149, S4 155,
   S5 150, S6 149, S7 148, S8 154, S9 150, S10 144 — all < 200.
   (S1's smoke-test busy snapshot rose 185 → 190 with the 6 sprite draws;

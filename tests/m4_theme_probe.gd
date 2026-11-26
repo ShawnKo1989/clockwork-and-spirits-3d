@@ -115,6 +115,9 @@ func _run() -> void:
 ## Every prop the applier added must be outside the field slab
 ## (|x| > half-width or |z| > half-depth). MultiMesh instances are
 ## checked individually; merged meshes by their AABB center.
+## Exception (FIX ROUND 2026-11-26): the Stage 1 user-sprite
+## MultiMeshes are skipped here — their rim/tuft instances are on
+## the field by design and are covered by stage1_sprites_probe.
 func _props_off_field(battle: Battle) -> bool:
 	var container: Node = battle.get_node_or_null("StageThemeProps")
 	if container == null:
@@ -123,6 +126,19 @@ func _props_off_field(battle: Battle) -> bool:
 	var half_z: float = float(battle.rows) * Battle.TILE * 0.5 + 1.0
 	for child in container.get_children():
 		if child is MultiMeshInstance3D:
+			# FIX ROUND 2026-11-26: Stage 1 user sprites live in this
+			# container too, and their rim/corner-tuft instances are
+			# ON the field by design (slab rim + pad corners beside
+			# the path). They are verified by the dedicated
+			# stage1_sprites_probe (three-class placement rules), so
+			# this off-field check skips them: identify by the
+			# stage1 texture on the material.
+			var mmi := child as MultiMeshInstance3D
+			var mat: Material = mmi.material_override
+			if mat is StandardMaterial3D and (mat as StandardMaterial3D).albedo_texture != null:
+				var tp: String = (mat as StandardMaterial3D).albedo_texture.resource_path
+				if tp.begins_with("res://assets/art/stage1/"):
+					continue
 			# Placement is verified from the stored origins (see
 			# _add_mm): get_instance_transform() does not round-trip
 			# in headless Godot 4.4 and reads back (0,0,0).

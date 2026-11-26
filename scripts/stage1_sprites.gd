@@ -4,11 +4,15 @@ extends RefCounted
 ## (assets/art/stage1/*.png, 2026-11-26).
 ##
 ## WHAT IT BUILDS
-##   76 textured quads in 5 MultiMeshes (tree 14 / mushroom 12 /
-##   flowers 16 / grass 24 / rock 10) + 3 flat river-tile quads in
+##   140 textured quads in 5 MultiMeshes (tree 14 / mushroom 18 /
+##   flowers 38 / grass 56 / rock 14) + 3 flat river-tile quads in
 ##   1 MultiMesh at the stream's north end = 6 draw calls total.
-##   All props live on the skirt ring only, clear of the path/pads/
+##   Skirt props live on the skirt ring only, clear of the path/pads/
 ##   pond/well/merchant/stream, like the StageScenery densify step.
+##   FIX ROUND 2026-11-26: +54 instances for interior density — rim
+##   band (slab edge, y=0.02) + small corner tufts on pad corners
+##   beside the path (0.6 scale, never on a pad center / path).
+##   Same 5 MultiMeshes, so still 6 draws total.
 ##
 ## DRAW-CALL TRADEOFF (why MultiMesh quads, not Sprite3D nodes)
 ##   76 Sprite3D nodes would cost 76 draw calls against the <200
@@ -94,6 +98,15 @@ const TARGET_FLOWERS: int = 16
 const TARGET_GRASS: int = 24
 const TARGET_ROCK: int = 10
 const RIVER_QUADS: int = 3
+const FIELD_TOP: float = 0.02 # slab top (ground patches sit at 0.015)
+# FIX ROUND 2026-11-26 interior density (same MultiMeshes, 0 draws):
+# rim band on the slab edge + corner tufts on pads beside the path.
+const RIM_MUSHROOM: int = 6
+const RIM_FLOWERS: int = 8
+const RIM_GRASS: int = 12
+const RIM_ROCK: int = 4
+const TUFT_GRASS: int = 20
+const TUFT_FLOWERS: int = 14
 
 
 ## Build the Stage 1 sprites under `container`. Returns a result
@@ -117,16 +130,38 @@ static func apply(battle: Battle, container: Node3D, _rng: RandomNumberGenerator
 
 	var tree_origins: Array = _tree_origins(rng, battle)
 	var mush_origins: Array = _mushroom_origins(rng, battle, tree_origins)
-	var flower_origins: Array = _near_edge_origins(rng, battle, TARGET_FLOWERS)
-	var grass_origins: Array = _near_edge_origins(rng, battle, TARGET_GRASS)
-	var rock_origins: Array = _rock_origins(rng, battle)
+
+	# Placement sources per texture. Each entry is [origin, size_scale]:
+	# skirt origins scale 1.0, rim origins 0.8, corner tufts 0.6.
+	# One MultiMesh per texture still (1 draw each) — the extra
+	# instances cost 0 draw calls.
+	var by_key: Dictionary = {
+		"tree": [], "mushroom": [], "flowers": [], "grass": [], "rock": [],
+	}
+	_append_entries(by_key["tree"], tree_origins, 1.0)
+	_append_entries(by_key["mushroom"], mush_origins, 1.0)
+	_append_entries(by_key["flowers"], _near_edge_origins(rng, battle, TARGET_FLOWERS), 1.0)
+	_append_entries(by_key["grass"], _near_edge_origins(rng, battle, TARGET_GRASS), 1.0)
+	_append_entries(by_key["rock"], _rock_origins(rng, battle), 1.0)
+	# FIX ROUND 2026-11-26: field interior density — the field read
+	# empty because props were skirt-only. Rim band (slab edge) +
+	# corner tufts (pad corners beside the path) fill the interior
+	# like the reference, without covering any pad center / path.
+	var rim: Dictionary = _rim_origins(rng, battle)
+	_append_entries(by_key["mushroom"], rim["mushroom"], 0.8)
+	_append_entries(by_key["flowers"], rim["flowers"], 0.8)
+	_append_entries(by_key["grass"], rim["grass"], 0.8)
+	_append_entries(by_key["rock"], rim["rock"], 0.8)
+	var tufts: Dictionary = _corner_tuft_origins(rng, battle)
+	_append_entries(by_key["grass"], tufts["grass"], 0.6)
+	_append_entries(by_key["flowers"], tufts["flowers"], 0.6)
 
 	var specs: Array = [
-		{"file": "tree.png", "key": "tree", "origins": tree_origins, "mode": "height", "base": 2.2},
-		{"file": "mushroom.png", "key": "mushroom", "origins": mush_origins, "mode": "height", "base": 0.9},
-		{"file": "flowers.png", "key": "flowers", "origins": flower_origins, "mode": "width", "base": 1.1},
-		{"file": "grass.png", "key": "grass", "origins": grass_origins, "mode": "width", "base": 1.2},
-		{"file": "rock.png", "key": "rock", "origins": rock_origins, "mode": "width", "base": 1.2},
+		{"file": "tree.png", "key": "tree", "mode": "height", "base": 2.2},
+		{"file": "mushroom.png", "key": "mushroom", "mode": "height", "base": 0.9},
+		{"file": "flowers.png", "key": "flowers", "mode": "width", "base": 1.1},
+		{"file": "grass.png", "key": "grass", "mode": "width", "base": 1.2},
+		{"file": "rock.png", "key": "rock", "mode": "width", "base": 1.2},
 	]
 	var all_origins := PackedVector3Array()
 	var counts: Dictionary = {}
@@ -136,11 +171,12 @@ static func apply(battle: Battle, container: Node3D, _rng: RandomNumberGenerator
 		if tex == null:
 			(result["missing"] as Array).append(str(spec["file"]))
 			continue
-		var origins: Array = spec["origins"]
+		var entries: Array = by_key[str(spec["key"])]
 		var transforms: Array = []
 		var aspect: float = float(tex.get_width()) / float(maxi(tex.get_height(), 1))
-		for p in origins:
-			var s: float = rng.randf_range(0.75, 1.25)
+		for e in entries:
+			var p: Vector3 = e[0]
+			var s: float = float(e[1]) * rng.randf_range(0.75, 1.25)
 			var w: float
 			var h: float
 			if str(spec["mode"]) == "height":
@@ -150,11 +186,11 @@ static func apply(battle: Battle, container: Node3D, _rng: RandomNumberGenerator
 				w = float(spec["base"]) * s
 				h = w / aspect
 			var basis := Basis(Vector3.UP, CAM_YAW).scaled(Vector3(w, h, 1.0))
-			transforms.append(Transform3D(basis, (p as Vector3) + Vector3(0, h * 0.5, 0)))
+			transforms.append(Transform3D(basis, p + Vector3(0, h * 0.5, 0)))
 		draws += _add_quad_mm(container, tex, transforms)
-		counts[str(spec["key"])] = origins.size()
-		for p in origins:
-			all_origins.append(p)
+		counts[str(spec["key"])] = entries.size()
+		for e in entries:
+			all_origins.append(e[0])
 	# River source pools (flat, yaw-aligned to the stream).
 	var river_tex: Texture2D = load("res://assets/art/stage1/river.png") as Texture2D
 	var river_origins := PackedVector3Array()
@@ -369,6 +405,87 @@ static func _rock_origins(rng: RandomNumberGenerator, battle: Battle) -> Array:
 	return out
 
 
+## Append [origin, size_scale] entries to a per-texture list.
+static func _append_entries(list: Array, origins: Array, scale: float) -> void:
+	for p in origins:
+		list.append([p as Vector3, scale])
+
+
+## Rim band: props on the slab rim (the 1-unit border inside the
+## fence, y = FIELD_TOP) — the field's own edge reads dressed
+## without touching any pad or the path. Clear of the entrance
+## gate (path start) and the core (path end).
+static func _rim_origins(rng: RandomNumberGenerator, battle: Battle) -> Dictionary:
+	var out := {"mushroom": [], "flowers": [], "grass": [], "rock": []}
+	var half_x: float = float(battle.cols) * Battle.TILE * 0.5
+	var half_z: float = float(battle.rows) * Battle.TILE * 0.5
+	var gate: Vector3 = (battle.path_world[0] as Vector3) if not battle.path_world.is_empty() else Vector3.ZERO
+	var core: Vector3 = (battle.path_world[battle.path_world.size() - 1] as Vector3) if not battle.path_world.is_empty() else Vector3.ZERO
+	var want := {"mushroom": RIM_MUSHROOM, "flowers": RIM_FLOWERS, "grass": RIM_GRASS, "rock": RIM_ROCK}
+	for key in want.keys():
+		var guard := 0
+		while (out[key] as Array).size() < int(want[key]) and guard < 80:
+			guard += 1
+			var p := Vector3.ZERO
+			if rng.randf() < 0.5:
+				p = Vector3(rng.randf_range(-half_x, half_x), FIELD_TOP, (half_z + 0.5) * (1.0 if rng.randf() < 0.5 else -1.0))
+			else:
+				p = Vector3((half_x + 0.5) * (1.0 if rng.randf() < 0.5 else -1.0), FIELD_TOP, rng.randf_range(-half_z, half_z))
+			if Vector2(p.x - gate.x, p.z - gate.z).length() < 3.0:
+				continue
+			if Vector2(p.x - core.x, p.z - core.z).length() < 2.0:
+				continue
+			(out[key] as Array).append(p)
+	return out
+
+
+## Corner tufts: small grass/flower quads at the corners of
+## buildable (pad) cells directly beside the path — the reference
+## lines its dirt road with tufts, and the field interior otherwise
+## stays empty green (the grid is fully used: 49 path + 77 pads + 4
+## obstacles, so there is no free interior grass). A tuft sits at a
+## pad corner >= 0.65 from the cell center at 0.6 scale, so it never
+## covers the slot: towers still place on the pad center and the pad
+## disc reads in place mode. NEVER on a path / obstacle / core /
+## locked cell, never near the entrance gate or the core.
+static func _corner_tuft_origins(rng: RandomNumberGenerator, battle: Battle) -> Dictionary:
+	var out := {"grass": [], "flowers": []}
+	var path_cells: Array = battle.path_cells
+	if path_cells.is_empty():
+		return out
+	var gate: Vector3 = (battle.path_world[0] as Vector3) if not battle.path_world.is_empty() else Vector3.ZERO
+	var core: Vector3 = (battle.path_world[battle.path_world.size() - 1] as Vector3) if not battle.path_world.is_empty() else Vector3.ZERO
+	var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	var seen: Dictionary = {}
+	var guard := 0
+	while ((out["grass"] as Array).size() < TUFT_GRASS or (out["flowers"] as Array).size() < TUFT_FLOWERS) and guard < 500:
+		guard += 1
+		var raw = path_cells[rng.randi_range(0, path_cells.size() - 1)]
+		var c := Vector2i(int(raw[0]), int(raw[1]))
+		var d: Vector2i = dirs[rng.randi_range(0, 3)]
+		var n: Vector2i = c + d
+		if not battle.is_slot_cell(n):
+			continue
+		if seen.has(n):
+			continue
+		seen[n] = true
+		var w: Vector3 = battle.cell_to_world(n)
+		if Vector2(w.x - gate.x, w.z - gate.z).length() < 2.5:
+			continue
+		if Vector2(w.x - core.x, w.z - core.z).length() < 2.0:
+			continue
+		# Corner farthest from the path cell: away along the shared
+		# axis, random side on the other axis.
+		var sx: float = -float(d.x) * 0.7 if d.x != 0 else (0.7 if rng.randf() < 0.5 else -0.7)
+		var sz: float = -float(d.y) * 0.7 if d.y != 0 else (0.7 if rng.randf() < 0.5 else -0.7)
+		var p := Vector3(w.x + sx, FIELD_TOP, w.z + sz)
+		if (out["grass"] as Array).size() < TUFT_GRASS:
+			(out["grass"] as Array).append(p)
+		else:
+			(out["flowers"] as Array).append(p)
+	return out
+
+
 ## River source pools: RIVER_QUADS flat quads over the stream's
 ## north half, each yaw-aligned so the tile's long axis follows
 ## the local stream direction. y = RIVER_Y sits just above the
@@ -382,8 +499,15 @@ static func _river_transforms(battle: Battle, tex: Texture2D) -> Array:
 	var stream_pts: Array = battle.get("_stream_pts")
 	if stream_pts == null or stream_pts.size() < 8:
 		return out
-	var aspect: float = float(tex.get_width()) / float(maxi(tex.get_height(), 1))
-	var h: float = RIVER_W / aspect
+	# FIX ROUND 2026-11-26: river.png was rotated 27 deg in asset
+	# prep so its channel is horizontal (was 27 deg off the quad's
+	# long axis) and its grass recolored to the skirt grass; the
+	# texture is now 516x444 (aspect 1.16), so deriving h from aspect
+	# would stretch the quad to 3.78 tall. Keep the original tile
+	# footprint (4.4 x 2.72) — the texture squashes slightly
+	# vertically, the horizontal channel stays aligned with the
+	# stream. Dark slab-side strips were erased to alpha in prep.
+	var h: float = 2.72
 	var picks: Array[int] = [14, 24, 34]
 	for idx in picks:
 		var i: int = mini(idx, stream_pts.size() - 3)

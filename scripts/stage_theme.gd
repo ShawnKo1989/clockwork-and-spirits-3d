@@ -22,7 +22,7 @@ const S1_GROUND := Color(0.300, 0.580, 0.260)
 const S1_PATCH_DEEP := Color(0.160, 0.470, 0.380)
 const S1_PATCH_LIGHT := Color(0.640, 0.680, 0.300)
 const S1_OUTER := Color(0.230, 0.470, 0.260)
-const S1_DIRT := Color(0.790, 0.530, 0.250)
+const S1_DIRT := Color(0.450, 0.260, 0.080) # FIX ROUND 2026-11-26: was (0.790, 0.530, 0.250), rendered yellow; see table note
 const S1_SKY_TOP := Color(0.30, 0.62, 0.95)
 const S1_SKY_HORIZON := Color(1.00, 0.84, 0.58)
 
@@ -92,7 +92,12 @@ const _TABLE: Array = [
 		"ground": Color(0.300, 0.580, 0.260), "patch_deep": Color(0.160, 0.470, 0.380),
 		"patch_light": Color(0.640, 0.680, 0.300), "ground_outer": Color(0.230, 0.470, 0.260),
 		"hill": Color(0.300, 0.540, 0.340), "canopy": Color(0.150, 0.420, 0.170),
-		"trunk": Color(0.420, 0.290, 0.160), "dirt": Color(0.790, 0.530, 0.250),
+		"trunk": Color(0.420, 0.290, 0.160), "dirt": Color(0.450, 0.260, 0.080),
+		# FIX ROUND 2026-11-26: S1 dirt was (0.790, 0.530, 0.250) — with
+		# the worn-center wash it rendered bright YELLOW (255,255,120)
+		# under the S1 sun + ACES, not the reference's warm orange-brown
+		# dirt (target render ~ (198,153,75)). Deep warm dirt now; the
+		# wash is also reduced for S1 only (stage_scenery.gd).
 		"pad": Color(0.550, 0.440, 0.280),
 		"sky_top": Color(0.30, 0.62, 0.95), "sky_horizon": Color(1.00, 0.84, 0.58),
 		"sky_ground_bottom": Color(0.20, 0.32, 0.22), "sky_ground_horizon": Color(0.85, 0.78, 0.55),

@@ -440,7 +440,15 @@ static func _retint_ground(battle: Battle, cat: Dictionary, theme: Dictionary) -
 	var path_pts: Array = battle.path_world
 	# Sun-bleached worn center: the theme dirt lightened, so every
 	# stage's road gets the same dry walked center in its own hue.
-	var worn: Color = dirt.lerp(Color(1.0, 0.95, 0.85), 0.28)
+	# FIX ROUND 2026-11-26 (S1 only): the old wash (0.28 mix, 0.45
+	# center) lifted the S1 dirt toward pale cream (1.0,0.95,0.85)
+	# and the path clipped to bright yellow (255,255,120) under the
+	# S1 sun + ACES. S1 keeps a faint worn center (0.12 / 0.30);
+	# other stages keep the established wash (untouched).
+	var is_s1: bool = int(theme.get("num", 1)) == 1
+	var worn_mix: float = 0.12 if is_s1 else 0.28
+	var center_mix: float = 0.30 if is_s1 else 0.45
+	var worn: Color = dirt.lerp(Color(1.0, 0.95, 0.85), worn_mix)
 	_rebuild_colors(cat.get("path_ribbon"), func(v: Vector3) -> Color:
 		var best: float = 1e9
 		for i in range(path_pts.size() - 1):
@@ -450,7 +458,7 @@ static func _retint_ground(battle: Battle, cat: Dictionary, theme: Dictionary) -
 			var t: float = clampf((v - a).dot(ab) / maxf(ab.length_squared(), 0.001), 0.0, 1.0)
 			best = minf(best, (v - (a + ab * t)).length())
 		var edge: float = clampf(best / 1.05, 0.0, 1.0)
-		var col: Color = dirt.lerp(worn, clampf(1.0 - best / 0.45, 0.0, 1.0) * 0.45)
+		var col: Color = dirt.lerp(worn, clampf(1.0 - best / 0.45, 0.0, 1.0) * center_mix)
 		col = col.lerp(col.lerp(ground, 0.6), edge)
 		var vv: float = 0.93 + 0.07 * _vnoise(v.x * 0.5 + 3.1, v.z * 0.5 + 8.2)
 		return Color(clampf(col.r * vv, 0.0, 1.0), clampf(col.g * vv, 0.0, 1.0), clampf(col.b * vv, 0.0, 1.0)))
