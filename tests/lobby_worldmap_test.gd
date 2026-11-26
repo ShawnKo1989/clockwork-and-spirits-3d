@@ -42,14 +42,20 @@ func _ready() -> void:
 
 	var data: DataLoader = DataLoader.new()
 	_check(data.load_all(), "data loads")
-	# Island panels: 10, at the ISLAND_POS spots, 152x165, no overlaps.
+	# Island panels: 10, at the ISLAND_POS spots, at the current
+	# ISLAND_SIZE, no overlaps. (Was a hardcoded 152x165 from an
+	# earlier layout — now reads the constant so the layout and the
+	# test stay in sync. NOTE: this check only holds under real GL;
+	# headless font metrics inflate label heights and grow the
+	# panels, so run this test under Xvfb for the size/overlap
+	# checks — see tools/lobby_shot.sh pattern.)
 	# Simpler robust check: count islands via the lobby's own registry.
 	var card_panels: Dictionary = lobby.get("_card_panels")
 	_check(card_panels.size() == 10, "10 island panels registered (got %d)" % card_panels.size())
 	var rects: Array = []
 	for sid in card_panels.keys():
 		var p: PanelContainer = card_panels[sid]
-		_check(p.size == Vector2(152, 165), "%s island size 152x165 (got %s)" % [sid, str(p.size)])
+		_check(p.size == Lobby.ISLAND_SIZE, "%s island size %s (got %s)" % [sid, str(Lobby.ISLAND_SIZE), str(p.size)])
 		var expect: Vector2 = Lobby.ISLAND_POS.get(sid, Vector2(-1, -1))
 		_check(p.position == expect, "%s island at %s (got %s)" % [sid, str(expect), str(p.position)])
 		rects.append(Rect2(p.position, p.size))

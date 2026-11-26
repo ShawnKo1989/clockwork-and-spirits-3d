@@ -17,6 +17,9 @@ extends Node
 ##  * World-map extras (ONLY when the new lobby is present — skipped,
 ##    not failed, on the old card-grid lobby): 10 island nodes, a
 ##    dotted-path node, launch button bottom-right.
+##  * Island art: all 10 transparent island textures load
+##    (assets/art/lobby-islands/), and the 5 converted UI images load
+##    (assets/art/lobby-ui/: orb, ad, recipe, gallery, launch frame).
 ##  * Lobby draw calls < 200 (M1 criterion, same bar as battle).
 ## Works against BOTH lobbies: the old card-grid lobby exposes its
 ## stage nodes via _card_panels, the new world-map lobby via
@@ -198,6 +201,27 @@ func _run_checks() -> void:
 	_check(pv_name != null and str(pv_name.text).contains("푸른 초원"), "preview name shows stage 1 (푸른 초원)")
 	_check(pv_info != null and str(pv_info.text).contains("10웨이브"), "preview info shows 10웨이브")
 	_check(pv_art != null, "preview art node exists")
+	_check(pv_art != null and pv_art.texture != null, "preview art texture loads (stage-1 island)")
+
+	# --- Island + UI art textures all load.
+	var card_art: Dictionary = lobby.get("_card_art")
+	_check(card_art is Dictionary and card_art.size() == 10, "10 island art nodes (got %s)" % str(card_art.size() if card_art is Dictionary else "n/a"))
+	if card_art is Dictionary:
+		for e in EXPECT:
+			var art: TextureRect = card_art.get(str(e[0]))
+			_check(art != null and art.texture != null, "island texture loads: %s" % str(e[0]))
+	var ui_paths: Array = [
+		"res://assets/art/lobby-ui/soul-bead-orb.png",
+		"res://assets/art/lobby-ui/ad-play.png",
+		"res://assets/art/lobby-ui/recipe-flask.png",
+		"res://assets/art/lobby-ui/gallery-book.png",
+		"res://assets/art/lobby-ui/launch-frame.png",
+	]
+	for p in ui_paths:
+		_check(ResourceLoader.exists(p), "UI art exists: %s" % p)
+		if ResourceLoader.exists(p):
+			var t: Texture2D = load(p) as Texture2D
+			_check(t != null, "UI art loads: %s" % p)
 
 	# --- World-map extras: only asserted when the new lobby is present.
 	var worldmap: bool = _detect_worldmap(lobby)
@@ -309,7 +333,13 @@ func _collect_buttons(node: Node) -> Array:
 	_collect(node, all)
 	for n in all:
 		if n is Button:
-			out.append((n as Button).text)
+			var b := n as Button
+			# Icon buttons are textless Buttons over an image; their
+			# label text lives in tooltip_text (see
+			# lobby._make_icon_button).
+			out.append(b.text if b.text != "" else b.tooltip_text)
+		elif n is TextureButton:
+			out.append((n as TextureButton).tooltip_text)
 	return out
 
 

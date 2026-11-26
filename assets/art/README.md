@@ -12,6 +12,19 @@ These images come from the 2D design mockup
 - `towers/sil_*.png` — black silhouettes of the same 13 illustrations,
   generated with PIL (background-distance threshold) for locked gallery
   entries
+- `lobby-islands/lobby_stage1-10-removebg.png` — transparent
+  bg-removed stage island miniatures (user-supplied 2026-11-26):
+  stages 1,2,5,6,7,8,9 are 726×343 wide, stages 3,4,10 are 500×500
+  square; alpha-cropped at the transparent margins to 435–606×222–327
+  (wide) / 417–459×358–381 (square); the lobby fits each into a common
+  230×132 box preserving aspect ratio. Used for the map islands AND the
+  preview panel.
+- `lobby-ui/*.png` — top-bar / launch art, user-supplied
+  bg-removed icons (2026-11-26, real alpha, used as-is — no
+  conversion): `soul-bead-orb.png`, `ad-play.png`,
+  `recipe-flask.png`, `gallery-book.png` (all 500×500),
+  `launch-frame.png` (v2 frame — the clean empty plaque, 866×288,
+  NOT the v1 frame).
 
 ## GitHub snapshot pushes do NOT include these files
 

@@ -64,6 +64,39 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   trail; chains read as a zigzag, not distinct links; padlocks are
   flat drawn icons, not 3D-ish; the map frame is still a dark rounded
   rectangle, not full-bleed terrain.
+- **Lobby island assembly (2026-11-26):** the rectangular cards are
+  gone — the 10 islands are now the user's transparent bg-removed
+  miniatures (`assets/art/lobby-islands/`, wide 726×343 for
+  1,2,5,6,7,8,9, square 500×500 for 3,4,10, alpha-cropped at the
+  transparent margins to 435–606×222–327 / 417–459×358–381, each
+  fitted into a common 230×132 box preserving aspect ratio), tilted ±1–2° with a soft drop
+  shadow, and the dark panel behind the map is removed so the map is
+  full-bleed on the key-art clockwork background. Top-bar art is the
+  user's bg-removed icons (`assets/art/lobby-ui/`, real alpha, used
+  as-is — NO black-to-alpha conversion: the luminance conversion
+  script was written, then deleted when the user returned clean
+  transparent icons): soul-bead orb next to the beads count, three
+  round brass icon buttons (ad / recipe / gallery) with labels below,
+  and the v2 launch plaque (866×288, gears at both ends) with "출전"
+  rendered by Godot on top. The preview panel now shows the selected
+  stage's island art large. Lesson: a TextureButton's minimum size is
+  its texture (500px) and anchors do not shrink a control below its
+  minimum — the icon buttons are TextureRect + a transparent Button
+  overlay instead. Chains are now a sagging curve (alpha 0.6, width
+  2.0) after the straight diagonal read as a crack. Dotted-path
+  spacing widened 24 → 30px (each `draw_circle` is a draw call in
+  gl_compatibility; 24px cost 88 dots and 203 calls). Real-render draw
+  calls: **185 / 175** (fresh / cleared), 15 headroom under the 200
+  bar. Re-verified: `tests/lobby_probe.gd` LOBBY_PROBE_OK (127
+  checks — 105 + 10 island textures + 10 UI-art loads + preview
+  texture + island-node count), `tests/smoke_test.gd`
+  SMOKE_TEST_OK. Honest gaps vs the reference: islands read smaller
+  and sparser than the reference's large lush landmasses; the
+  preview art for wide islands leaves dark bands top/bottom (the
+  276×168 preview box is taller than the wide art, even after the
+  alpha crop); chains are now very
+  subtle; the selection frame hugs the whole island node (name +
+  badge included), not just the art.
 - **Balance pass (2026-11-25, Stage-1 playtest feedback):** economy
   loosened — start mana 90 → 105, wave-clear bonus base 14 → 18, kill
   rewards basic/fast 1 → 2, tank/special 2 → 3 (first fusion ~waves
