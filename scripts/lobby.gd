@@ -5,8 +5,8 @@ extends Control
 ## path — bottom row left->right (1-4), middle row right->left (5-7),
 ## top row left->right (8-10), final stage top-right. Cleared islands
 ## get a green check + gold 클리어 banner, locked islands a lock +
-## chains look (dimmed art), the selected island a glowing brass
-## frame. Stage names/waves come from data/stages.json — never from
+## chains look (dimmed art), the selected island a soft elliptical
+## glow behind the art (no rectangular frame). Stage names/waves come from data/stages.json — never from
 ## the AI reference image (its stage labels are garbled). Right panel
 ## previews the selected stage; the big golden 출전 button sits at
 ## its bottom. Bright 2D UI — the lobby stays 2D art, only the
@@ -17,16 +17,22 @@ extends Control
 ## push). Island art: transparent bg-removed miniatures in
 ## assets/art/lobby-islands/ (user-supplied, 726x343 wide for
 ## stages 1,2,5,6,7,8,9 and 500x500 square for 3,4,10 — alpha-
-## cropped at the transparent margins 2026-11-26, each fitted into
-## a common 230x132 display box preserving aspect ratio). The
-## pre-crop originals are kept in
+## cropped at the transparent margins 2026-11-26).
+## VISUAL-SIZE NORMALIZATION (fix round 2026-11-26): a common
+## bounding box is WRONG here — wide islands (aspect ~2.0) fill
+## the box width while square islands (aspect ~1.1) only fill its
+## height, so the squares render at a much smaller visual AREA.
+## Instead every island is sized by equal DISPLAY AREA: pick a
+## target area A, then w = sqrt(A x aspect), h = sqrt(A / aspect)
+## from the texture's own aspect (loaded at build time, never
+## hardcoded). Stage 10 is deliberately 10% larger in each
+## dimension (final stage). Measured display sizes (px, w x h):
+## 1: 209x107, 2: 212x105, 3: 156x143, 4: 166x135, 5: 210x107,
+## 6: 198x113, 7: 222x101, 8: 196x114, 9: 188x119, 10: 186x145.
+## Areas equal (22,361 px^2) except stage 10 (27,076, 1.21x).
+## The pre-crop originals are kept in
 ## ~/workspace/lobby-verification/orig-islands/ (the pre-bg-removal
-## generations are in ~/workspace/lobby-islands/). After cropping,
-## wide islands are ~435-606x222-327 (aspect ~1.6-2.2, fill the 230
-## width at ~105-134 tall) and square islands ~417-459x358-381
-## (aspect ~1.1-1.3, fill the 132 height at ~144-169 wide), so all
-## 10 read at a similar visual size — and the preview panel no
-## longer shows big dark bands above/below wide islands.
+## generations are in ~/workspace/lobby-islands/).
 ## Top-bar / launch art: user-supplied bg-removed icons in
 ## assets/art/lobby-ui/ (real alpha, used as-is — no conversion):
 ## soul-bead-orb.png, ad-play.png, recipe-flask.png,
@@ -58,29 +64,49 @@ const ROLE_KR: Dictionary = {"dealer": "공격", "support": "지원"}
 
 ## World-map layout (design size 1280x720): serpentine path, bottom
 ## row left->right, middle row right->left, top row left->right.
-## Island nodes are 230x190: a 230x132 art box (the island texture
-## fitted inside, aspect preserved — wide islands fill the width at
-## 230x~105-134, square islands fill the height at ~144-169x132, so
-## all 10 read at a similar visual size), then the name label and
-## the state badge. Real-GL panel height = art height + 58 (name +
-## badge + separations + bottom margin); headless font metrics make
-## it taller, which is why tests must not hardcode the height.
-## The map area is 940x610 at 1280x720 (12px side margins, 300px
-## preview panel): 4 islands across at pitch 235 (5px gaps), rows
-## at y 2 / 200 / 398 (8px gaps) — dense like the reference, no
-## panel overlaps, rotation overhang (~2.7px) stays inside the gaps.
-const ISLAND_SIZE := Vector2(230, 190)
-const ISLAND_ART_SIZE := Vector2(230, 132)
+## Island nodes are 230x166: the art (per-island display size from
+## island_display_size(), widest 222px, tallest 145px) is centered
+## in a 148px art zone at the top of the node, and the name banner
+## + state badge are OVERLAID on the art's lower part (banner
+## bottom 4px above the art's bottom edge, badge hanging 18px
+## below it) — so the node is only ~art height + 18px, and no wide
+## name/state bar sticks out past the island. The map area is
+## 920x610 at 1280x720 (12px side margins, 320px preview panel,
+## 16px separation): 4 islands across at pitch 230 (8px gaps — the
+## widest art is 222px, so no overlap; 300px-wide art cannot fit
+## 4-across in 920px, 230 is the largest that fits), rows at
+## y 22 / 222 / 422 (pitch 200, 34px gaps, block vertically
+## centered). Rotation overhang (~3.6px) stays inside the gaps.
+## MAP_SIZE is the dotted-path bake size (see MapPath).
+const MAP_SIZE := Vector2(920, 610)
+const ISLAND_SIZE := Vector2(230, 166)
+## Art zone inside the node (top 148px): art is vertically
+## centered in it, so every island's art center is at the same
+## node-relative offset (ISLAND_CENTER_OFFSET) whatever its size.
+const ISLAND_ART_ZONE_H := 148.0
+## Target display AREA (px^2) for equal-visual-size islands, and
+## the hard max that fits the 230px column pitch / 148px art zone.
+## The widest source aspect is 2.204 (stage 7): sqrt(22361 x 2.204)
+## = 222px wide, which sets the area — any larger A would overlap
+## the neighbour column.
+const ISLAND_DISPLAY_AREA := 22361.0
+const ISLAND_ART_MAX := Vector2(222, 146)
 const ISLAND_POS: Dictionary = {
-	"stage-1": Vector2(0, 398), "stage-2": Vector2(235, 398),
-	"stage-3": Vector2(470, 398), "stage-4": Vector2(705, 398),
-	"stage-5": Vector2(705, 200), "stage-6": Vector2(470, 200),
-	"stage-7": Vector2(235, 200), "stage-8": Vector2(235, 2),
-	"stage-9": Vector2(470, 2), "stage-10": Vector2(705, 2),
+	"stage-1": Vector2(0, 422), "stage-2": Vector2(230, 422),
+	"stage-3": Vector2(460, 422), "stage-4": Vector2(690, 422),
+	"stage-5": Vector2(690, 222), "stage-6": Vector2(460, 222),
+	"stage-7": Vector2(230, 222), "stage-8": Vector2(230, 22),
+	"stage-9": Vector2(460, 22), "stage-10": Vector2(690, 22),
 }
-## Dotted-path centers = island position + art-box center (the art
-## box is the top 132px of the 190px node).
-const ISLAND_CENTER_OFFSET := Vector2(115, 66)
+## Dotted-path centers = island position + art center (art is
+## centered in the 148px art zone, so the center is the same for
+## every island: x = 230/2, y = 148/2).
+const ISLAND_CENTER_OFFSET := Vector2(115, 74)
+## Locked-island dim (fix round 2026-11-26): 0.70, up from 0.62 —
+## terrain stays visible while the dark badge + chain + padlock
+## still mark it locked. Used in _refresh_stage_rows() and
+## _refresh_preview().
+const LOCKED_DIM := Color(0.70, 0.70, 0.74)
 ## Transparent island miniatures (user-supplied bg-removed art).
 const ISLAND_ART_FMT := "res://assets/art/lobby-islands/lobby_stage%d-removebg.png"
 ## Converted UI art (user-supplied bg-removed icons, real alpha,
@@ -101,34 +127,66 @@ const ISLAND_ANGLES: Array = [
 
 
 ## Dotted route line connecting the island centers, drawn behind
-## the islands. Dots are drawn in _draw (no textures needed).
+## the islands. The dots are BAKED into a single ImageTexture at
+## build time (fix round 2026-11-26): a TextureRect displays it
+## for 1 draw call total. The previous _draw version drew one
+## draw_circle per dot, and in gl_compatibility EVERY draw_circle
+## is its own draw call — 15px spacing would need ~170 dots and
+## ~170 calls, which alone would blow the <200 bar (at 30px
+## spacing it was already 70 dots / 185 calls). Baking keeps the
+## dense 15px trail (radius 6.5 halo + 4.5 core, gold) at the
+## cost of one texture. `points` and set_points() stay so tests
+## and _build_world_map() are unchanged.
 class MapPath:
-	extends Control
+	extends TextureRect
 	var points: PackedVector2Array = PackedVector2Array()
 	var dot_color: Color = Color(0.98, 0.83, 0.45, 1.0)
+	# Bake size = the design map area (Lobby.MAP_SIZE, 920x610);
+	# kept as a local const so the inner class never depends on
+	# outer-class resolution order.
+	const BAKE_SIZE := Vector2i(920, 610)
+	const DOT_SPACING := 15.0
+	const DOT_HALO_R := 6.5
+	const DOT_CORE_R := 4.5
 
 	func set_points(p: PackedVector2Array) -> void:
 		points = p
-		queue_redraw()
+		_bake()
 
-	func _draw() -> void:
+	func _bake() -> void:
 		if points.size() < 2:
+			texture = null
 			return
+		var img := Image.create(BAKE_SIZE.x, BAKE_SIZE.y, false, Image.FORMAT_RGBA8)
 		for i in range(points.size() - 1):
 			var a: Vector2 = points[i]
 			var b: Vector2 = points[i + 1]
-			# Dot spacing 30px (was 24): in gl_compatibility EVERY
-			# draw_circle is its own draw call, so the spacing IS the
-			# draw-call budget — 24px on the wider 2026-11-26 map
-			# (235px pitch) cost 88 dots and pushed the fresh-save
-			# lobby to 203 calls, over the <200 bar. At 30px the
-			# path costs 70 dots (fresh ~185, cleared ~175) and
-			# still reads as a dotted route.
-			var steps: int = int(a.distance_to(b) / 30.0)
+			var steps: int = int(a.distance_to(b) / DOT_SPACING)
 			for s in range(steps + 1):
 				var t: float = float(s) / float(maxi(steps, 1))
-				var p: Vector2 = a.lerp(b, t)
-				draw_circle(p, 5.0, dot_color)
+				_stamp_dot(img, a.lerp(b, t))
+		texture = ImageTexture.create_from_image(img)
+
+	func _stamp_dot(img: Image, c: Vector2) -> void:
+		# Soft halo first (alpha 0.28, blended over what is there),
+		# then the solid gold core — reads as a glowing trail dot.
+		_stamp_disc(img, c, DOT_HALO_R, Color(dot_color.r, dot_color.g, dot_color.b, 0.28))
+		_stamp_disc(img, c, DOT_CORE_R, dot_color)
+
+	func _stamp_disc(img: Image, c: Vector2, r: float, col: Color) -> void:
+		var r_i: int = int(ceil(r))
+		var x0: int = maxi(0, int(c.x) - r_i)
+		var y0: int = maxi(0, int(c.y) - r_i)
+		var x1: int = mini(img.get_width() - 1, int(c.x) + r_i)
+		var y1: int = mini(img.get_height() - 1, int(c.y) + r_i)
+		for y in range(y0, y1 + 1):
+			for x in range(x0, x1 + 1):
+				var d: Vector2 = Vector2(x - c.x, y - c.y)
+				if d.length() <= r:
+					if col.a >= 1.0:
+						img.set_pixel(x, y, col)
+					else:
+						img.set_pixel(x, y, col.blend(img.get_pixel(x, y)))
 
 
 ## Drawn padlock badge (fix 3): the 🔒 emoji renders as a
@@ -215,6 +273,7 @@ var _message_label: Label = null
 var _map_path: MapPath = null
 var _card_panels: Dictionary = {} # stage id -> PanelContainer (island)
 var _card_art: Dictionary = {} # stage id -> TextureRect
+var _card_glow: Dictionary = {} # stage id -> TextureRect (selection glow)
 var _card_name_labels: Dictionary = {} # stage id -> Label
 var _card_state_labels: Dictionary = {} # stage id -> Label (badge text)
 var _card_badge_panels: Dictionary = {} # stage id -> PanelContainer (badge bg)
@@ -336,23 +395,21 @@ func _make_icon_button(tex_path: String, label_text: String, on_pressed: Callabl
 	return vbox
 
 
-## Tight-margin styleboxes for island nodes: the default
-## DesignTokens.stylebox margins (12/6) plus NotoSansKR's tall line
-## height (13px font -> 39px line) would make islands ~197px tall
-## and overlap on the map. Both builders must use these helpers so
-## a state/selection change never resizes an island. The island
-## panel background is fully transparent — the island texture is the
-## island, the panel only carries the soft drop shadow and (when
-## selected) the glowing brass frame. Soft drop shadow (fix 1d).
+## Tight-margin styleboxes for island nodes. The island panel
+## background is fully transparent — the island texture is the
+## island — the panel only carries the soft drop shadow. Selection
+## is the elliptical glow TextureRect behind the art (see
+## _selection_glow_texture), NOT a border on this stylebox: the
+## old 3px rectangular brass frame read as a card again. Content
+## margins are all 0 — the art, banner and badge are positioned
+## absolutely inside the panel by _build_stage_card. Soft drop
+## shadow (fix 1d).
 func _island_stylebox(bg: Color, border: Color, border_width: int) -> StyleBoxFlat:
 	var sb: StyleBoxFlat = DesignTokens.stylebox(bg, border, border_width, 10)
-	# Edge-to-edge art: no inner padding at the top/left/right, so
-	# the island art fills the full panel width; only a 4px bottom
-	# margin remains.
 	sb.content_margin_left = 0.0
 	sb.content_margin_right = 0.0
 	sb.content_margin_top = 0.0
-	sb.content_margin_bottom = 4.0
+	sb.content_margin_bottom = 0.0
 	sb.shadow_color = Color(0, 0, 0, 0.45)
 	sb.shadow_size = 8
 	sb.shadow_offset = Vector2(0, 3)
@@ -376,6 +433,59 @@ func _load_texture(path: String) -> Texture2D:
 	if not ResourceLoader.exists(path):
 		return null
 	return load(path) as Texture2D
+
+
+## Equal-visual-area island display size (fix round 2026-11-26).
+## `aspect` is the texture's own w/h (the caller reads it off the
+## loaded texture — never a hardcoded table). w = sqrt(A x aspect),
+## h = sqrt(A / aspect), so every island covers the same area A
+## whatever its shape. Stage 10 is deliberately 10% larger per
+## dimension (1.21x area) as the final stage. A safety clamp keeps
+## the result inside ISLAND_ART_MAX (the 230px column pitch and
+## the 148px art zone) if a future texture has an extreme aspect.
+static func island_display_size(aspect: float, stage_num: int) -> Vector2:
+	if aspect <= 0.0:
+		aspect = 1.6
+	var w: float = sqrt(ISLAND_DISPLAY_AREA * aspect)
+	var h: float = sqrt(ISLAND_DISPLAY_AREA / aspect)
+	if stage_num == 10:
+		w *= 1.10
+		h *= 1.10
+	var s: float = minf(1.0, minf(ISLAND_ART_MAX.x / w, ISLAND_ART_MAX.y / h))
+	return Vector2(w * s, h * s)
+
+
+## Soft elliptical selection glow (fix round 2026-11-26): a
+## runtime-generated radial-gradient texture, drawn once per
+## selected island (1 draw call), replacing the old 3px rectangular
+## brass StyleBoxFlat frame — no sharp rectangle, and the ellipse
+## hugs the island's own bounds. Generated once and cached.
+static var _glow_texture: Texture2D = null
+
+
+static func _selection_glow_texture() -> Texture2D:
+	if _glow_texture != null:
+		return _glow_texture
+	var size := Vector2i(int(ISLAND_SIZE.x), int(ISLAND_SIZE.y))
+	var img := Image.create(size.x, size.y, false, Image.FORMAT_RGBA8)
+	var cx: float = size.x * 0.5
+	var cy: float = size.y * 0.5
+	for y in range(size.y):
+		for x in range(size.x):
+			var nx: float = (float(x) - cx) / (cx + 10.0)
+			var ny: float = (float(y) - cy) / (cy + 10.0)
+			var d: float = sqrt(nx * nx + ny * ny)
+			if d < 1.0:
+				# Gentle falloff (pow 0.6, peak 0.65): the first
+				# pass used pow 1.8, which made the visible ring
+				# outside the art nearly transparent — the glow
+				# was unreadable in the real render. The halo must
+				# stay visible right up to the node's edge, where
+				# it reads as a golden aura around the island.
+				var a: float = pow(1.0 - d, 0.6) * 0.65
+				img.set_pixel(x, y, Color(0.95, 0.78, 0.45, a))
+	_glow_texture = ImageTexture.create_from_image(img)
+	return _glow_texture
 
 
 # ---------------------------------------------------------------- UI build
@@ -471,8 +581,10 @@ func _build_ui() -> void:
 	_build_world_map(main)
 
 	# Selected stage preview panel (right) with the big launch button.
+	# 320px wide (fix round 2026-11-26: was 300 — the preview art
+	# is width-bound, so the panel has to grow for the art to grow).
 	var preview_panel := PanelContainer.new()
-	preview_panel.custom_minimum_size = Vector2(300, 0)
+	preview_panel.custom_minimum_size = Vector2(320, 0)
 	preview_panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 12))
 	main.add_child(preview_panel)
 	var preview_vbox := VBoxContainer.new()
@@ -481,7 +593,10 @@ func _build_ui() -> void:
 	_preview_art = TextureRect.new()
 	_preview_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_preview_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_preview_art.custom_minimum_size = Vector2(276, 168)
+	# Fix round 2026-11-26: was 276x168 — the art is width-bound,
+	# so a taller minimum alone did nothing; the wider 320px panel
+	# lets it render 296 wide and expand-fill the panel height.
+	_preview_art.custom_minimum_size = Vector2(296, 240)
 	_preview_art.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	preview_vbox.add_child(_preview_art)
 	_preview_name = _make_label()
@@ -497,11 +612,11 @@ func _build_ui() -> void:
 	preview_vbox.add_child(_preview_info)
 	# Launch button: the v2 golden plaque frame with "출전" rendered
 	# by Godot on top (no baked-in text). The frame is 866x288
-	# (3.01:1), so at 276px wide it is 92px tall and fills the wrap;
+	# (3.01:1), so at 296px wide it is 98px tall and fills the wrap;
 	# the Button itself is a transparent flat button over the whole
 	# wrap (empty styleboxes, dark text on the light-gold plaque).
 	var launch_wrap := Control.new()
-	launch_wrap.custom_minimum_size = Vector2(276, 92)
+	launch_wrap.custom_minimum_size = Vector2(296, 98)
 	preview_vbox.add_child(launch_wrap)
 	var launch_frame := TextureRect.new()
 	launch_frame.texture = _load_texture(str(UI_ART["launch"]))
@@ -539,13 +654,18 @@ func _build_ui() -> void:
 ## stage islands sit directly in this Control.
 func _build_world_map(parent: Control) -> void:
 	var map_area := Control.new()
-	map_area.custom_minimum_size = Vector2(800, 544)
+	map_area.custom_minimum_size = Vector2(880, 544)
 	map_area.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	map_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	map_area.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(map_area)
 	# Dotted path behind the islands, through island art centers.
+	# Baked ImageTexture (see MapPath): one TextureRect, 1 draw
+	# call; STRETCH_SCALE so the 920x610 bake fills the map area
+	# whatever its real size is.
 	_map_path = MapPath.new()
+	_map_path.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_map_path.stretch_mode = TextureRect.STRETCH_SCALE
 	_map_path.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_map_path.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	map_area.add_child(_map_path)
@@ -559,13 +679,18 @@ func _build_world_map(parent: Control) -> void:
 
 
 ## One stage island on the world map: the transparent island
-## miniature fitted into the 230x132 art box, name, and a state
-## badge (gold 클리어 banner / 출전 가능 / 잠김 with a drawn
-## padlock). Positioned absolutely at `pos` inside the map area.
+## miniature at its equal-visual-area display size (see
+## island_display_size), with the name as a small banner OVERLAID
+## on the art's lower part and a compact state badge hanging just
+## below it (gold 클리어 banner / 출전 가능 / 잠김 with a drawn
+## padlock) — both narrower than the island art, so nothing reads
+## as a UI row. Positioned absolutely at `pos` inside the map area.
 ## The panel behind the art is transparent — the island texture IS
-## the island — and only carries the drop shadow and (when selected)
-## the glowing brass frame. The whole island carries a small
-## deterministic rotation (ISLAND_ANGLES, pivot at panel center).
+## the island — and only carries the drop shadow; selection is the
+## elliptical glow TextureRect behind the art. The whole island
+## carries a small deterministic rotation (ISLAND_ANGLES, pivot at
+## panel center). All inner children ignore the mouse so clicks
+## reach the panel's gui_input (click-to-select).
 func _build_stage_card(s: Dictionary, parent: Control, pos: Vector2) -> void:
 	var sid: String = str(s.get("id", ""))
 	var n: int = _gs.stage_number(sid)
@@ -575,37 +700,88 @@ func _build_stage_card(s: Dictionary, parent: Control, pos: Vector2) -> void:
 	panel.pivot_offset = ISLAND_SIZE * 0.5
 	panel.rotation = deg_to_rad(float(ISLAND_ANGLES[n]))
 	panel.add_theme_stylebox_override("panel", _island_stylebox(Color(0, 0, 0, 0), DesignTokens.OUTLINE, 0))
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 3)
-	panel.add_child(vbox)
+	var inner := Control.new()
+	inner.set_anchors_preset(Control.PRESET_FULL_RECT)
+	inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(inner)
+	# Selection glow behind the art (visible only when selected).
+	var glow := TextureRect.new()
+	glow.texture = _selection_glow_texture()
+	glow.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	glow.stretch_mode = TextureRect.STRETCH_SCALE
+	glow.set_anchors_preset(Control.PRESET_FULL_RECT)
+	glow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	glow.visible = false
+	inner.add_child(glow)
+	# Art at its equal-area display size, centered in the 148px
+	# art zone at the top of the node.
+	var tex: Texture2D = _load_texture(ISLAND_ART_FMT % n)
+	var aspect: float = 1.6
+	if tex != null and tex.get_height() > 0:
+		aspect = float(tex.get_width()) / float(tex.get_height())
+	var disp: Vector2 = island_display_size(aspect, n)
 	var art := IslandArt.new()
-	art.texture = _load_texture(ISLAND_ART_FMT % n)
+	art.texture = tex
 	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	art.custom_minimum_size = ISLAND_ART_SIZE
-	vbox.add_child(art)
+	art.position = Vector2((ISLAND_SIZE.x - disp.x) * 0.5, (ISLAND_ART_ZONE_H - disp.y) * 0.5)
+	art.size = disp
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	inner.add_child(art)
+	var art_bottom: float = art.position.y + disp.y
+	# Name banner overlaid on the art's lower part: no wider than
+	# the art (capped at 170px), dark translucent with a brass edge.
+	var banner_w: float = minf(disp.x, 170.0)
+	var banner := PanelContainer.new()
+	banner.add_theme_stylebox_override("panel", _name_banner_stylebox())
+	banner.position = Vector2((ISLAND_SIZE.x - banner_w) * 0.5, art_bottom - 28.0)
+	banner.size = Vector2(banner_w, 24.0)
+	banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	inner.add_child(banner)
 	var name_l: Label = _make_label()
 	name_l.add_theme_font_override("font", FONT_KR_BOLD)
 	name_l.add_theme_font_size_override("font_size", 13)
 	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	name_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	name_l.clip_text = true
+	name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	name_l.text = "%d. %s" % [n, str(s.get("name", sid))]
-	vbox.add_child(name_l)
+	banner.add_child(name_l)
+	# Compact state badge hanging just below the banner (its top
+	# overlaps the art's bottom edge by 2px).
 	var badge := LockBadge.new()
 	badge.add_theme_stylebox_override("panel", _badge_stylebox(DesignTokens.SURFACE_RAISED, DesignTokens.OUTLINE))
-	vbox.add_child(badge)
+	badge.position = Vector2((ISLAND_SIZE.x - 104.0) * 0.5, art_bottom - 2.0)
+	badge.size = Vector2(104.0, 20.0)
+	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	inner.add_child(badge)
 	var state_l: Label = _make_label()
 	state_l.add_theme_font_override("font", FONT_KR_BOLD)
 	state_l.add_theme_font_size_override("font_size", 12)
 	state_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	state_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	state_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	badge.add_child(state_l)
 	panel.gui_input.connect(_on_row_gui_input.bind(sid))
 	parent.add_child(panel)
 	_card_panels[sid] = panel
 	_card_art[sid] = art
+	_card_glow[sid] = glow
 	_card_name_labels[sid] = name_l
 	_card_state_labels[sid] = state_l
 	_card_badge_panels[sid] = badge
+
+
+## Dark translucent banner behind an overlaid island name: the
+## name sits ON the art (like the reference), so the banner needs
+## its own readable background.
+func _name_banner_stylebox() -> StyleBoxFlat:
+	var sb: StyleBoxFlat = DesignTokens.stylebox(Color(0.07, 0.08, 0.11, 0.82), DesignTokens.BRASS, 1, 6)
+	sb.content_margin_left = 6.0
+	sb.content_margin_right = 6.0
+	sb.content_margin_top = 2.0
+	sb.content_margin_bottom = 2.0
+	return sb
 
 
 func _stage_state_text(sid: String, n: int) -> String:
@@ -640,11 +816,11 @@ func _refresh_stage_rows() -> void:
 			if badge != null:
 				badge.add_theme_stylebox_override("panel", _badge_stylebox(DesignTokens.DISABLED_BG, DesignTokens.OUTLINE))
 			if art != null:
-				# Locked: light dim (0.62) so the terrain art still
-				# reads — the old 0.35 turned stages 2/3/4/7 into
-				# near-black blobs. The dark lock badge + chain on
-				# top still mark it locked.
-				art.modulate = Color(0.62, 0.62, 0.68)
+				# Locked: light dim (LOCKED_DIM 0.70, was 0.62) so
+				# the terrain art still reads — the old 0.35 turned
+				# stages 2/3/4/7 into near-black blobs. The dark
+				# lock badge + chain on top still mark it locked.
+				art.modulate = LOCKED_DIM
 				if art is IslandArt:
 					(art as IslandArt).locked = true
 		elif _gs.cleared_stages.has(sid):
@@ -666,14 +842,13 @@ func _refresh_stage_rows() -> void:
 				art.modulate = Color.WHITE
 				if art is IslandArt:
 					(art as IslandArt).locked = false
-		# Selection highlight: glowing brass frame on the selected island.
-		if sid == _selected_stage:
-			var sel_sb: StyleBoxFlat = _island_stylebox(Color(0, 0, 0, 0), DesignTokens.BRASS, 3)
-			sel_sb.shadow_color = Color(0.91, 0.737, 0.416, 0.45)
-			sel_sb.shadow_size = 12
-			panel.add_theme_stylebox_override("panel", sel_sb)
-		else:
-			panel.add_theme_stylebox_override("panel", _island_stylebox(Color(0, 0, 0, 0), DesignTokens.OUTLINE, 0))
+		# Selection highlight: the soft elliptical glow behind the
+		# art (fix round 2026-11-26) — no rectangular frame. The
+		# panel stylebox never changes on selection, so a state
+		# change can never resize an island.
+		var glow: TextureRect = _card_glow.get(sid)
+		if glow != null:
+			glow.visible = (sid == _selected_stage)
 	_refresh_preview()
 
 
@@ -687,7 +862,7 @@ func _refresh_preview() -> void:
 	_preview_art.texture = _load_texture(ISLAND_ART_FMT % n)
 	if not _gs.is_stage_unlocked(n):
 		# Same light locked dim as the map islands (see above).
-		_preview_art.modulate = Color(0.62, 0.62, 0.68)
+		_preview_art.modulate = LOCKED_DIM
 	else:
 		_preview_art.modulate = Color.WHITE
 	_preview_name.text = "%d. %s" % [n, str(s.get("name", _selected_stage))]

@@ -27,7 +27,8 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   left→right), cleared islands get a green check + gold 클리어 banner,
   locked islands are dimmed with a drawn brass padlock + 잠김 badge
   (no emoji — the 🔒 glyph rendered as a placeholder circle), the selected island
-  gets a glowing 3px brass frame. Right preview panel (stage art +
+  gets a soft elliptical glow behind the art (fix round 2 replaced the
+  original glowing 3px brass frame, which read as a card again). Right preview panel (stage art +
   name + waves + state) with the big golden 출전 button bottom-right;
   Soul Beads top-left, ad / recipe / gallery buttons top-right.
   Sequential unlock, bead economy and the recipe/gallery overlays are
@@ -97,6 +98,36 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   alpha crop); chains are now very
   subtle; the selection frame hugs the whole island node (name +
   badge included), not just the art.
+- **Lobby fix round 2 (2026-11-26):** the 7 gaps from the
+  island-assembly render review, all in `scripts/lobby.gd` (+ tests).
+  Islands enlarged to the largest that fits 4-across in the 920px map
+  (nodes 230×166, rows y 22/222/422, pitch 230; 300px-wide art cannot
+  fit — 300×4=1200>920 — widest is 222px) and, per the user's
+  point-blank question, sized by equal DISPLAY AREA, not a common
+  bounding box: `island_display_size()` computes w = sqrt(A × aspect),
+  h = sqrt(A / aspect) from each texture's own aspect, A = 22,361px²,
+  stage 10 deliberately 10% larger per dimension (1.21× area) —
+  display sizes 209×107 / 212×105 / 156×143 / 166×135 / 210×107 /
+  198×113 / 222×101 / 196×114 / 188×119 / 186×145. The dotted path is
+  now BAKED into one ImageTexture (15px spacing, halo r6.5 α0.28 +
+  core r4.5, gold) displayed by a TextureRect = 1 draw call, instead
+  of ~170 `draw_circle` calls. The name is a small banner OVERLAID on
+  the island's lower part (≤170px wide) with a compact 104×20 state
+  badge below it — no wide UI rows. The 3px rectangular selection
+  frame is gone, replaced by a runtime-generated radial-gradient
+  elliptical glow behind the art (1 draw call; first pass at pow 1.8
+  was invisible in the real render, fixed to pow 0.6 / α0.65 and
+  verified by crop zoom). Preview panel widened 300→320 so its art
+  grows to 296 wide. Locked dim raised 0.62→0.70. Real-render draw
+  calls: **127 / 117** (fresh / cleared), 73 headroom under the 200
+  bar. Re-verified: `tests/lobby_probe.gd` LOBBY_PROBE_OK (127),
+  `tests/lobby_worldmap_test.tscn` LOBBY_PROBE_OK (125 — now asserts
+  equal-area sizes, the glow, the baked path and no rectangular
+  frame), `tests/smoke_test.gd` SMOKE_TEST_OK (116). Honest gaps
+  remain (GDD ch. 25): islands are still separate miniatures, not one
+  continuous landmass; chains are a thin zigzag, not links; wide
+  islands still leave vertical dark space in the preview; the padlock
+  is flat-drawn, not 3D-ish.
 - **Balance pass (2026-11-25, Stage-1 playtest feedback):** economy
   loosened — start mana 90 → 105, wave-clear bonus base 14 → 18, kill
   rewards basic/fast 1 → 2, tank/special 2 → 3 (first fusion ~waves

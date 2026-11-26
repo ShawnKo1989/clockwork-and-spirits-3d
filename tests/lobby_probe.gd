@@ -292,9 +292,10 @@ func _detect_worldmap(lobby: Control) -> bool:
 
 
 func _find_dotted_path(lobby: Control) -> Node:
-	# Primary: the lobby's own _map_path (MapPath inner class, draws the
-	# dots in _draw). Its runtime node name is not "MapPath", so a name
-	# walk alone misses it.
+	# Primary: the lobby's own _map_path (MapPath inner class, a
+	# TextureRect showing the dots baked into one ImageTexture).
+	# Its runtime node name is not "MapPath", so a name walk alone
+	# misses it.
 	var mp: Variant = lobby.get("_map_path")
 	if mp is Node:
 		return mp

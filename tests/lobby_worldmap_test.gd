@@ -96,10 +96,40 @@ func _ready() -> void:
 		lobby._select_stage(locked_sid)
 		_check(lobby.get("_selected_stage") == "stage-1", "locked %s refuses selection" % locked_sid)
 		_check(str(lobby.get("_message_label").text) != "", "locked select shows a message")
-	# Selected island has the 3px glowing frame.
+	# Selected island has the soft elliptical glow behind the art
+	# (fix round 2026-11-26 — the old 3px rectangular brass frame
+	# is gone); no other island glows.
+	var glows: Dictionary = lobby.get("_card_glow")
+	_check(glows.size() == 10, "10 selection-glow nodes registered (got %d)" % glows.size())
+	for sid in glows.keys():
+		var g: TextureRect = glows[sid]
+		_check(g.visible == (sid == "stage-1"), "%s glow visible=%s (selected is stage-1)" % [sid, str(g.visible)])
 	var sel_panel: PanelContainer = card_panels["stage-1"]
 	var sb: StyleBoxFlat = sel_panel.get_theme_stylebox("panel") as StyleBoxFlat
-	_check(sb != null and sb.border_width_left == 3, "selected island has 3px brass frame (got %s)" % str(sb.border_width_left if sb != null else -1))
+	_check(sb != null and sb.border_width_left == 0, "selected island has NO rectangular frame (border %s)" % str(sb.border_width_left if sb != null else -1))
+	# Visual-size normalization: every island's art covers the same
+	# display AREA (equal-area sizing, not a common bounding box),
+	# stage 10 deliberately ~1.21x area (10% larger per dimension),
+	# and no art is wider than the 230px column pitch.
+	var arts: Dictionary = lobby.get("_card_art")
+	var areas: Array = []
+	for sid in arts.keys():
+		var a: TextureRect = arts[sid]
+		_check(a.size.x <= 230.0 and a.size.y <= 146.0, "%s art %s fits the column/art zone" % [sid, str(a.size)])
+		if sid != "stage-10":
+			areas.append(a.size.x * a.size.y)
+	areas.sort()
+	var median_area: float = float(areas[areas.size() / 2])
+	for sid in arts.keys():
+		var a2: TextureRect = arts[sid]
+		var area: float = a2.size.x * a2.size.y
+		if sid == "stage-10":
+			_check(absf(area / median_area - 1.21) < 0.03, "stage-10 art area is 1.21x median (got %.2fx)" % (area / median_area))
+		else:
+			_check(absf(area / median_area - 1.0) < 0.02, "%s art area equals median (got %.3fx)" % [sid, area / median_area])
+	# Dotted path is a baked texture now (1 draw call), not _draw
+	# circles: the node is a TextureRect with a texture.
+	_check(path is TextureRect and path.texture != null, "dotted path is a baked texture (got %s)" % str(path.texture != null if path != null else "no path"))
 	# Preview + launch button live in the right panel.
 	_check(str(lobby.get("_preview_name").text) == "1. 푸른 초원", "preview shows selected stage")
 	var buttons: Array = _find(lobby, "Button")
