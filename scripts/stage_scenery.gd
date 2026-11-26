@@ -57,6 +57,11 @@ static func apply(battle: Battle, stage_id: String) -> Dictionary:
 	var old: Node = battle.get_node_or_null("StageThemeProps")
 	if old != null:
 		old.queue_free()
+		# The Stage 1 sprites live in this container, so freeing it
+		# invalidates the "already applied" flag — a re-apply must
+		# rebuild them (Stage1Sprites.apply is idempotent per
+		# container, not per battle lifetime).
+		battle.remove_meta("stage1_sprites_applied")
 	var container := Node3D.new()
 	container.name = "StageThemeProps"
 	battle.add_child(container)
@@ -71,6 +76,12 @@ static func apply(battle: Battle, stage_id: String) -> Dictionary:
 	# existing meshes — 0 new draw calls; see _densify_meadow).
 	if int(theme.get("num", 1)) == 1:
 		_densify_meadow(battle, cat, rng, theme, result)
+		# Stage 1 only: user-supplied sprite props (textured quads,
+		# 6 draws — reported separately under "stage1_sprites", NOT
+		# folded into draws_added: the M4 probe asserts S1 theme
+		# props cost 0 draws, and the sprites are a different layer
+		# from the per-stage theme prop sets).
+		result["stage1_sprites"] = Stage1Sprites.apply(battle, container, rng)
 	var built: Dictionary = _build_props(battle, container, rng, theme)
 	result["props_instances"] = int(built.get("instances", 0))
 	result["draws_added"] = int(built.get("draws", 0))

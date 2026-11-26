@@ -262,15 +262,35 @@ under `merge-tower-defense-gdd/`. Migration plan:
   draw calls to 205 — fixed by reusing materials (back to 2 per mob).
 - **Floating trees fixed:** battle.gd ring/hero trees sat at y=0, ~0.25
   above the skirt top (−0.26); bases now sit at −0.26.
-- Verification (integrated tree): SMOKE_TEST_OK (busy snapshot 185, live
-  max 71), M4_STAGES_OK, M4_THEME_PROBE_OK, VERIFY_MODELS_OK (73 models),
-  NPC_PROBE_OK. Per-stage busy draw calls: S1 164, S2 166, S3 149, S4 155,
+- **Stage 1 user-asset sprites (done, 2026-11-26):** the user's 6 RGBA
+  prop renders (`assets/art/stage1/`: tree/mushroom/flowers/grass/rock/
+  river.png, cropped to alpha bbox + 8 px) are placed as MultiMesh
+  quads by `scripts/stage1_sprites.gd` — 76 sprites (trees 14 /
+  mushrooms 12 / flowers 16 / grass 24 / rocks 10) in 5 vertical
+  MultiMeshes + 3 flat river-tile quads = 6 draw calls, Stage 1 only
+  (wired in `scripts/stage_scenery.gd`, deterministic seed 20261126).
+  Materials are unshaded + alpha scissor 0.5 (no black boxes/halos);
+  quads are pre-yawed to the fixed isometric camera. The river tiles
+  are a fallback overlay (StreamWater has no UVs): flat slabs at
+  y=−0.22 over the stream's north half, with visible seams (tile grass
+  darker than the skirt, blue channel ~22° off the quad axis).
+  Verified by a real-GL render (Xvfb + llvmpipe) and eyeballed
+  screenshots — no black boxes; trees/mushrooms read well at gameplay
+  zoom. Probe: `STAGE1_SPRITES_PROBE_OK`. Full record: GDD chapter 20.
+  **ZIP-ONLY:** these PNGs are not on GitHub (snapshot push is
+  text-only); see "After cloning" below.
+- Verification (integrated tree): SMOKE_TEST_OK (busy snapshot 190, live
+  max 83), M4_STAGES_OK, M4_THEME_PROBE_OK, VERIFY_MODELS_OK (73 models),
+  NPC_PROBE_OK, STAGE1_SPRITES_PROBE_OK. Per-stage busy draw calls: S1 164, S2 166, S3 149, S4 155,
   S5 150, S6 149, S7 148, S8 154, S9 150, S10 144 — all < 200.
+  (S1's smoke-test busy snapshot rose 185 → 190 with the 6 sprite draws;
+  headroom to the 200 budget is now only 10.)
 - Still short of the reference: no real textures (procedural assemblies,
   flat colors); torches are static matte flames (no flicker/glow); path
-  is still a flat ribbon; river width/shape unchanged from M5. All
-  verification is headless — the real in-game look needs a web-build
-  check. Full record: GDD chapter 19.
+  is still a flat ribbon; river width/shape unchanged from M5. Stage 1
+  has now had a real-GL eyeball check (Xvfb + llvmpipe screenshots, GDD
+  ch. 20), but stages 2–10 are still headless-only and the real-device
+  (iPad Safari) check is still pending. Full record: GDD chapter 19.
 
 ## Known limitations (after M5)
 
@@ -297,4 +317,10 @@ curl -sL -o fonts/NotoSansKR-Regular.otf \
   "https://github.com/googlefonts/noto-cjk/raw/main/Sans/SubsetOTF/KR/NotoSansKR-Regular.otf"
 curl -sL -o fonts/NotoSansKR-Bold.otf \
   "https://github.com/googlefonts/noto-cjk/raw/main/Sans/SubsetOTF/KR/NotoSansKR-Bold.otf"
+# 3. Stage 1 user-asset sprites (6 PNGs, ZIP-ONLY — not on GitHub)
+#    Copy from the web-export zip into assets/art/stage1/:
+#    tree.png, mushroom.png, flowers.png, grass.png, rock.png, river.png
+#    Godot generates the .import files on first open. Without them the
+#    Stage 1 sprites are skipped (probe reports them missing); the rest
+#    of the game still runs.
 ```

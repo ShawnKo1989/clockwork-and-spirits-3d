@@ -373,11 +373,12 @@ func _check_stage_scene(b: Battle, n: int) -> void:
 	var hd: float = float(b.rows) * Battle.TILE * 0.5 + 1.0
 	var well_out: bool = absf(b._well_pos.x) > hw or absf(b._well_pos.z) > hd
 	_check(well_out, "S%d well outside field (%s)" % [n, str(b._well_pos)])
-	var spots_out: bool = true
-	for spot in b._merchant_spots:
-		if absf(spot.x) <= hw and absf(spot.z) <= hd:
-			spots_out = false
-	_check(spots_out, "S%d merchant spots outside field" % n)
+	# Battle keeps a single fixed stall spot (_merchant_spot, singular);
+	# the old plural name never existed, so this check used to error
+	# and pass vacuously. (Fixed 2026-11-26 during Stage 1 sprite verification.)
+	var spot: Vector3 = b._merchant_spot
+	var spots_out: bool = absf(spot.x) > hw or absf(spot.z) > hd
+	_check(spots_out, "S%d merchant spot outside field (%s)" % [n, str(spot)])
 	if n == 10:
 		_check_panning(b)
 	_check_gimmicks(b, n)
