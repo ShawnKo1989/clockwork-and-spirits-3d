@@ -128,6 +128,42 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   continuous landmass; chains are a thin zigzag, not links; wide
   islands still leave vertical dark space in the preview; the padlock
   is flat-drawn, not 3D-ish.
+- **Lobby preview-panel redesign + game logo (2026-11-26):** the
+  preview panel no longer shows the island miniature — it shows the
+  stage's full battlefield art (`assets/art/stages/bg-stageN.webp`,
+  the same 1920×1280 terrain the battle uses), full-bleed across the
+  panel (TextureRect `STRETCH_KEEP_ASPECT_COVERED`, panel stylebox
+  content margins 0, 1px margin so the brass border stays visible),
+  with a dark-translucent info chip overlaid top-left: drawn 5-point
+  polygon stars (`StarRow`, no emoji / no ★ glyph — font coverage)
+  + difficulty label + "N웨이브 · 입구 M개" (from `data/stages.json`)
+  + a one-line gimmick (S3 제단 +20%, S5 고지대 사거리 −15%, S6 봉인
+  슬롯 16개/30마력석, S8 서리 5웨이브마다 6슬롯 공속 ×0.6; other
+  stages "기믹 없음"). The art wrap is min 240 tall + EXPAND_FILL so
+  the art claims the panel's spare height and the launch button stays
+  at the bottom. The difficulty table is a **PROPOSAL, not
+  user-approved** (stars 1,1,2,2,3,3,4,4,5,5; labels 가장 쉬움 /
+  쉬움 / 보통 / 보통 / 어려움 / 어려움 / 매우 어려움 / 매우 어려움 /
+  가장 어려움 / 가장 어려움 — GDD ch. 26). The top text title is
+  replaced by the user's bg-removed golden clockwork logo
+  (`assets/art/lobby-ui/game-logo.png`): the 1003×249 source was
+  alpha-cropped to its content bbox (702×229) and is shown 300×98
+  top-center in a CenterContainer, clear of the beads (left) and the
+  icon buttons (right); the old title/subtitle labels are gone and
+  the subtitle lives inside the image. Real-render draw calls:
+  **134 / 124 / 89** (stage 1 fresh / stage 3 cleared / stage 10
+  dark art), 66 headroom under the 200 bar. Re-verified:
+  `tests/lobby_probe.gd` LOBBY_PROBE_OK (172 — now checks all 10
+  overlay texts, star counts, difficulty labels and 6 UI images),
+  `tests/lobby_worldmap_test.tscn` LOBBY_PROBE_OK (125),
+  `tests/smoke_test.gd` SMOKE_TEST_OK (116); renders read at
+  `~/workspace/lobby-verification/lobby_shot.png` (stage 1),
+  `lobby_shot_cleared.png` (stage 3) and `lobby_shot_stage10.png`
+  (stage 10). Honest gaps remain (GDD ch. 26): the portrait-ish art
+  area (~318×360) center-crops the 3:2 terrain, so only a slice of
+  the meadow shows; islands are still separate miniatures; chains
+  are a thin zigzag; the launch button is still the plaque inside
+  the panel, not the reference's oval gear button.
 - **Balance pass (2026-11-25, Stage-1 playtest feedback):** economy
   loosened — start mana 90 → 105, wave-clear bonus base 14 → 18, kill
   rewards basic/fast 1 → 2, tank/special 2 → 3 (first fusion ~waves

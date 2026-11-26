@@ -39,6 +39,14 @@ extends Control
 ## gallery-book.png, launch-frame.png (v2 frame, 866x288).
 ## The map is full-bleed on the key-art clockwork background — no
 ## dark panel box behind the islands (removed 2026-11-26).
+## PREVIEW PANEL (redesign 2026-11-26): the right panel shows the
+## stage's full battlefield art (assets/art/stages/bg-stageN.webp,
+## 1920x1280 isometric terrain — the same art the battle uses),
+## FULL-BLEED across the panel width, cover-fit center-cropped, with
+## a dark-translucent info chip overlaid top-left (drawn difficulty
+## stars + label, waves / entrances / gimmick). The island miniature
+## is gone from the panel (it stays on the map itself). Below the art:
+## stage name, waves + clear status, golden launch frame — unchanged.
 
 const FONT_KR: Font = preload("res://fonts/NotoSansKR-Regular.otf")
 const FONT_KR_BOLD: Font = preload("res://fonts/NotoSansKR-Bold.otf")
@@ -109,6 +117,37 @@ const ISLAND_CENTER_OFFSET := Vector2(115, 74)
 const LOCKED_DIM := Color(0.70, 0.70, 0.74)
 ## Transparent island miniatures (user-supplied bg-removed art).
 const ISLAND_ART_FMT := "res://assets/art/lobby-islands/lobby_stage%d-removebg.png"
+## Preview-panel art: the full per-stage battlefield terrain
+## (1920x1280). All 10 exist (verified 2026-11-26); if one ever goes
+## missing, fall back to the old preview-stageN.webp (stages 1–4 only).
+const PREVIEW_ART_FMT := "res://assets/art/stages/bg-stage%d.webp"
+const PREVIEW_ART_FALLBACK_FMT := "res://assets/art/stages/preview-stage%d.webp"
+## Difficulty ratings (PROPOSAL 2026-11-26 — NOT user-approved yet:
+## first-pass guess from wave counts + gimmicks, adjust when
+## playtesting says otherwise). Stars S1–S10 = 1,1,2,2,3,3,4,4,5,5.
+const STAGE_DIFFICULTY: Dictionary = {
+	1: [1, "가장 쉬움"], 2: [1, "쉬움"], 3: [2, "보통"], 4: [2, "보통"],
+	5: [3, "어려움"], 6: [3, "어려움"], 7: [4, "매우 어려움"],
+	8: [4, "매우 어려움"], 9: [5, "가장 어려움"], 10: [5, "가장 어려움"],
+}
+
+
+## One-line gimmick summary for the preview overlay, from the stage's
+## own modifiers in data/stages.json (numbers match battle.gd:
+## ALTAR_DAMAGE_MULT 1.2, FLAT_RANGE_MULT 0.85, 16 locked slots at 30
+## mana, frost re-roll of 6 slots every 5 waves at x0.6). Stages with
+## no gimmick modifier say so — no gimmick is ever invented here.
+static func stage_gimmick_text(s: Dictionary) -> String:
+	var mods: Array = s.get("modifiers", [])
+	if mods.has("altar"):
+		return "기믹: 제단 — 앞쪽 슬롯 데미지 +20%"
+	if mods.has("flatRangePenalty"):
+		return "기믹: 고지대 — 언덕 밖 타워 사거리 −15%"
+	if mods.has("unlockableSlots"):
+		return "기믹: 봉인된 슬롯 16개 (마력석 30에 해제)"
+	if mods.has("frostDebuff"):
+		return "기믹: 서리 — 5웨이브마다 6개 슬롯 공속 ×0.6"
+	return "기믹 없음"
 ## Converted UI art (user-supplied bg-removed icons, real alpha,
 ## used as-is — see assets/art/README.md).
 const UI_ART: Dictionary = {
@@ -117,6 +156,7 @@ const UI_ART: Dictionary = {
 	"recipe": "res://assets/art/lobby-ui/recipe-flask.png",
 	"gallery": "res://assets/art/lobby-ui/gallery-book.png",
 	"launch": "res://assets/art/lobby-ui/launch-frame.png",
+	"logo": "res://assets/art/lobby-ui/game-logo.png",
 }
 ## Small deterministic rotation per island (degrees, index = stage
 ## number): +/-2 deg max. Rows are nudged apart in ISLAND_POS so the
@@ -225,6 +265,39 @@ class LockBadge:
 		draw_rect(Rect2(cx - 7.0, cy - 1.0, 14.0, 11.0), brass)
 
 
+## Difficulty stars for the preview-panel info chip (redesign
+## 2026-11-26): drawn 5-pointed polygons, NOT emoji and NOT the ★
+## text glyph — font coverage is unreliable (the 🔒 emoji rendered
+## as a placeholder before). One _draw, one polygon per star (5
+## draw calls worst case); filled gold up to `stars`, dim for the
+## rest. Fixed 96x18 so the chip sizes deterministically.
+class StarRow:
+	extends Control
+	var stars: int = 1:
+		set(v):
+			stars = clampi(v, 0, 5)
+			queue_redraw()
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(96, 18)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		var gold := Color(0.98, 0.83, 0.45)
+		var dim := Color(0.55, 0.55, 0.58, 0.6)
+		for i in range(5):
+			var c := Vector2(9.0 + float(i) * 19.0, 9.0)
+			_draw_star(c, 8.0, 3.4, gold if i < stars else dim)
+
+	func _draw_star(center: Vector2, outer_r: float, inner_r: float, col: Color) -> void:
+		var pts := PackedVector2Array()
+		for i in range(10):
+			var r: float = outer_r if i % 2 == 0 else inner_r
+			var a: float = -PI / 2.0 + float(i) * PI / 5.0
+			pts.append(center + Vector2(cos(a), sin(a)) * r)
+		draw_colored_polygon(pts, col)
+
+
 ## Island art (fix 5): a TextureRect that can draw a diagonal chain
 ## across itself when the island is locked. The texture still draws
 ## natively; _draw only adds the chain links on top.
@@ -278,6 +351,10 @@ var _card_name_labels: Dictionary = {} # stage id -> Label
 var _card_state_labels: Dictionary = {} # stage id -> Label (badge text)
 var _card_badge_panels: Dictionary = {} # stage id -> PanelContainer (badge bg)
 var _preview_art: TextureRect = null
+var _preview_overlay: PanelContainer = null
+var _preview_stars: StarRow = null
+var _preview_diff_label: Label = null
+var _preview_overlay_info: Label = null
 var _preview_name: Label = null
 var _preview_info: Label = null
 var _selected_stage: String = "stage-1"
@@ -552,23 +629,25 @@ func _build_ui() -> void:
 	_timer_label.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
 	_timer_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	beads_row.add_child(_timer_label)
-	var title_vbox := VBoxContainer.new()
-	title_vbox.add_theme_constant_override("separation", 0)
-	title_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(title_vbox)
-	var title: Label = _make_label()
-	title.add_theme_font_override("font", FONT_KR_BOLD)
-	title.add_theme_font_size_override("font_size", 34)
-	title.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
-	title.text = "태엽과 정령"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title_vbox.add_child(title)
-	var subtitle: Label = _make_label()
-	subtitle.add_theme_font_size_override("font_size", 16)
-	subtitle.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
-	subtitle.text = "융합 타워 디펜스"
-	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title_vbox.add_child(subtitle)
+	# Game logo (user-supplied bg-removed art, 2026-11-26): the
+	# golden clockwork "태엽과 정령 / 융합 타워 디펜스" logo
+	# replaces the old text title — no duplicate title text, and
+	# no separate subtitle label (the subtitle is part of the
+	# image). Alpha-cropped to its content bbox (702x229, 3.07:1)
+	# and shown at 300x98 top-center: prominent, but clear of the
+	# beads (left) and the icon buttons (right). The
+	# CenterContainer claims the middle space so the logo stays
+	# centered between them.
+	var title_center := CenterContainer.new()
+	title_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(title_center)
+	var logo := TextureRect.new()
+	logo.texture = _load_texture(str(UI_ART["logo"]))
+	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	logo.custom_minimum_size = Vector2(300, 98)
+	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	title_center.add_child(logo)
 	top.add_child(_make_icon_button(str(UI_ART["ad"]), AdService.ad_button_text(), _on_ad_button_pressed))
 	top.add_child(_make_icon_button(str(UI_ART["recipe"]), "조합식", _open_recipe_book))
 	top.add_child(_make_icon_button(str(UI_ART["gallery"]), "타워 도감", _open_gallery))
@@ -581,35 +660,107 @@ func _build_ui() -> void:
 	_build_world_map(main)
 
 	# Selected stage preview panel (right) with the big launch button.
-	# 320px wide (fix round 2026-11-26: was 300 — the preview art
-	# is width-bound, so the panel has to grow for the art to grow).
+	# 320px wide. REDESIGN 2026-11-26: the art is the stage's full
+	# battlefield terrain (bg-stageN.webp), FULL-BLEED across the
+	# panel width — cover-fit, center-cropped, no dark bars. The
+	# panel stylebox has 0 content margins so the art touches the
+	# panel edges; a 1px MarginContainer around the art keeps the
+	# brass border visible at the rounded corners. The info chip
+	# (stars + difficulty + waves/entrances/gimmick) is overlaid on
+	# the art's top-left. Below the art, in a padded inner vbox:
+	# stage name, waves + clear status, launch frame — unchanged.
 	var preview_panel := PanelContainer.new()
 	preview_panel.custom_minimum_size = Vector2(320, 0)
-	preview_panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 12))
+	var preview_sb := DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 12)
+	preview_sb.content_margin_left = 0.0
+	preview_sb.content_margin_right = 0.0
+	preview_sb.content_margin_top = 0.0
+	preview_sb.content_margin_bottom = 0.0
+	preview_panel.add_theme_stylebox_override("panel", preview_sb)
 	main.add_child(preview_panel)
 	var preview_vbox := VBoxContainer.new()
-	preview_vbox.add_theme_constant_override("separation", 10)
+	preview_vbox.add_theme_constant_override("separation", 0)
 	preview_panel.add_child(preview_vbox)
+	# Art wrap: full panel width, min 240 tall, expand-fills the
+	# panel height. The TextureRect is COVERED (center crop) so the
+	# 1920x1280 art fills the area with no letterboxing.
+	var art_margin := MarginContainer.new()
+	art_margin.add_theme_constant_override("margin_left", 1)
+	art_margin.add_theme_constant_override("margin_right", 1)
+	art_margin.add_theme_constant_override("margin_top", 1)
+	art_margin.add_theme_constant_override("margin_bottom", 0)
+	# The margin is the vbox's expanding child (the art itself was
+	# before the redesign): it claims the panel's spare height so
+	# the art fills the panel and the launch button stays at the
+	# bottom. Without EXPAND_FILL the margin only takes its minimum
+	# height and the whole lower block floats up.
+	art_margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	preview_vbox.add_child(art_margin)
+	var art_wrap := Control.new()
+	art_wrap.custom_minimum_size = Vector2(0, 240)
+	art_wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	art_wrap.clip_contents = true
+	art_margin.add_child(art_wrap)
 	_preview_art = TextureRect.new()
 	_preview_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_preview_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	# Fix round 2026-11-26: was 276x168 — the art is width-bound,
-	# so a taller minimum alone did nothing; the wider 320px panel
-	# lets it render 296 wide and expand-fill the panel height.
-	_preview_art.custom_minimum_size = Vector2(296, 240)
-	_preview_art.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	preview_vbox.add_child(_preview_art)
+	_preview_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_preview_art.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_preview_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art_wrap.add_child(_preview_art)
+	# Info chip overlaid top-left on the art: drawn stars +
+	# difficulty label on the first row, waves / entrances / gimmick
+	# below. The chip sizes to its content (see _refresh_preview,
+	# which re-measures after every text change); it ignores the
+	# mouse so it never blocks clicks on the panel.
+	_preview_overlay = PanelContainer.new()
+	_preview_overlay.add_theme_stylebox_override("panel", _info_chip_stylebox())
+	_preview_overlay.position = Vector2(10, 10)
+	_preview_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art_wrap.add_child(_preview_overlay)
+	var chip_vbox := VBoxContainer.new()
+	chip_vbox.add_theme_constant_override("separation", 4)
+	chip_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_preview_overlay.add_child(chip_vbox)
+	var diff_row := HBoxContainer.new()
+	diff_row.add_theme_constant_override("separation", 8)
+	diff_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	chip_vbox.add_child(diff_row)
+	_preview_stars = StarRow.new()
+	diff_row.add_child(_preview_stars)
+	_preview_diff_label = _make_label()
+	_preview_diff_label.add_theme_font_override("font", FONT_KR_BOLD)
+	_preview_diff_label.add_theme_font_size_override("font_size", 15)
+	_preview_diff_label.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
+	_preview_diff_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_preview_diff_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	diff_row.add_child(_preview_diff_label)
+	_preview_overlay_info = _make_label()
+	_preview_overlay_info.add_theme_font_size_override("font_size", 14)
+	_preview_overlay_info.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
+	_preview_overlay_info.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	chip_vbox.add_child(_preview_overlay_info)
+	# Below the art: padded inner vbox — name, waves + status,
+	# launch frame, message. Unchanged from before the redesign.
+	var lower_margin := MarginContainer.new()
+	lower_margin.add_theme_constant_override("margin_left", 12)
+	lower_margin.add_theme_constant_override("margin_right", 12)
+	lower_margin.add_theme_constant_override("margin_top", 10)
+	lower_margin.add_theme_constant_override("margin_bottom", 12)
+	preview_vbox.add_child(lower_margin)
+	var lower_vbox := VBoxContainer.new()
+	lower_vbox.add_theme_constant_override("separation", 10)
+	lower_margin.add_child(lower_vbox)
 	_preview_name = _make_label()
 	_preview_name.add_theme_font_override("font", FONT_KR_BOLD)
 	_preview_name.add_theme_font_size_override("font_size", 24)
 	_preview_name.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
 	_preview_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	preview_vbox.add_child(_preview_name)
+	lower_vbox.add_child(_preview_name)
 	_preview_info = _make_label()
 	_preview_info.add_theme_font_size_override("font_size", 17)
 	_preview_info.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
 	_preview_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	preview_vbox.add_child(_preview_info)
+	lower_vbox.add_child(_preview_info)
 	# Launch button: the v2 golden plaque frame with "출전" rendered
 	# by Godot on top (no baked-in text). The frame is 866x288
 	# (3.01:1), so at 296px wide it is 98px tall and fills the wrap;
@@ -617,7 +768,7 @@ func _build_ui() -> void:
 	# wrap (empty styleboxes, dark text on the light-gold plaque).
 	var launch_wrap := Control.new()
 	launch_wrap.custom_minimum_size = Vector2(296, 98)
-	preview_vbox.add_child(launch_wrap)
+	lower_vbox.add_child(launch_wrap)
 	var launch_frame := TextureRect.new()
 	launch_frame.texture = _load_texture(str(UI_ART["launch"]))
 	launch_frame.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -646,7 +797,7 @@ func _build_ui() -> void:
 	_message_label.add_theme_color_override("font_color", DesignTokens.WARNING)
 	_message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_message_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	preview_vbox.add_child(_message_label)
+	lower_vbox.add_child(_message_label)
 
 
 ## World map: full-bleed on the key-art clockwork background — no
@@ -784,6 +935,19 @@ func _name_banner_stylebox() -> StyleBoxFlat:
 	return sb
 
 
+## Dark translucent chip behind the preview-panel info overlay: the
+## chip sits ON the battlefield art, so the stars + text need their
+## own readable background (same fill as the name banner, roomier
+## padding for two text rows).
+func _info_chip_stylebox() -> StyleBoxFlat:
+	var sb: StyleBoxFlat = DesignTokens.stylebox(Color(0.07, 0.08, 0.11, 0.82), DesignTokens.BRASS, 1, 8)
+	sb.content_margin_left = 10.0
+	sb.content_margin_right = 10.0
+	sb.content_margin_top = 8.0
+	sb.content_margin_bottom = 8.0
+	return sb
+
+
 func _stage_state_text(sid: String, n: int) -> String:
 	if not _gs.is_stage_unlocked(n):
 		return "잠김" # No emoji: the 🔒 glyph renders as a missing-glyph
@@ -859,7 +1023,12 @@ func _refresh_preview() -> void:
 	if s.is_empty():
 		return
 	var n: int = _gs.stage_number(_selected_stage)
-	_preview_art.texture = _load_texture(ISLAND_ART_FMT % n)
+	# Full battlefield art (bg-stageN.webp), with the old
+	# preview-stageN.webp as fallback (stages 1–4 only).
+	var tex: Texture2D = _load_texture(PREVIEW_ART_FMT % n)
+	if tex == null:
+		tex = _load_texture(PREVIEW_ART_FALLBACK_FMT % n)
+	_preview_art.texture = tex
 	if not _gs.is_stage_unlocked(n):
 		# Same light locked dim as the map islands (see above).
 		_preview_art.modulate = LOCKED_DIM
@@ -867,6 +1036,21 @@ func _refresh_preview() -> void:
 		_preview_art.modulate = Color.WHITE
 	_preview_name.text = "%d. %s" % [n, str(s.get("name", _selected_stage))]
 	_preview_info.text = "%d웨이브 · %s" % [int(s.get("totalWaves", 10)), _stage_state_text(_selected_stage, n)]
+	# Info chip on the art (top-left): drawn stars + difficulty
+	# label, then waves / entrances / gimmick. Entrance count comes
+	# from the stage's own paths in data/stages.json (1/1/1/1/2/2/2/
+	# 3/3/3); the gimmick line from its modifiers (see
+	# stage_gimmick_text). The chip is NOT in a container, so its
+	# size is re-measured here after every text change.
+	if _preview_stars != null and _preview_diff_label != null and _preview_overlay_info != null:
+		var diff: Array = STAGE_DIFFICULTY.get(n, [1, "보통"])
+		_preview_stars.stars = int(diff[0])
+		_preview_diff_label.text = str(diff[1])
+		var paths: Array = s.get("paths", [])
+		var entrances: int = maxi(1, paths.size())
+		_preview_overlay_info.text = "%d웨이브 · 입구 %d개\n%s" % [int(s.get("totalWaves", 10)), entrances, stage_gimmick_text(s)]
+	if _preview_overlay != null:
+		_preview_overlay.size = _preview_overlay.get_combined_minimum_size()
 
 
 func _refresh_beads() -> void:

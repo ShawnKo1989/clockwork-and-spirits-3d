@@ -18,8 +18,8 @@ extends Node
 ##    not failed, on the old card-grid lobby): 10 island nodes, a
 ##    dotted-path node, launch button bottom-right.
 ##  * Island art: all 10 transparent island textures load
-##    (assets/art/lobby-islands/), and the 5 converted UI images load
-##    (assets/art/lobby-ui/: orb, ad, recipe, gallery, launch frame).
+##    (assets/art/lobby-islands/), and the 6 converted UI images load
+##    (assets/art/lobby-ui/: orb, ad, recipe, gallery, launch frame, logo).
 ##  * Lobby draw calls < 200 (M1 criterion, same bar as battle).
 ## Works against BOTH lobbies: the old card-grid lobby exposes its
 ## stage nodes via _card_panels, the new world-map lobby via
@@ -38,6 +38,23 @@ const EXPECT: Array = [
 	["stage-8", "얼어붙은 설원", 30],
 	["stage-9", "불타는 마을", 30],
 	["stage-10", "군주의 심연", 30],
+]
+
+## Preview-panel overlay expectations (redesign 2026-11-26): per stage,
+## [stage id, entrance count (from paths in stages.json), gimmick keyword].
+const EXPECT_OVERLAY: Array = [
+	["stage-1", 1, "기믹 없음"], ["stage-2", 1, "기믹 없음"],
+	["stage-3", 1, "제단"], ["stage-4", 1, "기믹 없음"],
+	["stage-5", 2, "고지대"], ["stage-6", 2, "봉인"],
+	["stage-7", 2, "기믹 없음"], ["stage-8", 3, "서리"],
+	["stage-9", 3, "기믹 없음"], ["stage-10", 3, "기믹 없음"],
+]
+
+## Difficulty ratings (PROPOSAL — must match Lobby.STAGE_DIFFICULTY).
+const EXPECT_DIFF: Array = [
+	[1, "가장 쉬움"], [1, "쉬움"], [2, "보통"], [2, "보통"],
+	[3, "어려움"], [3, "어려움"], [4, "매우 어려움"], [4, "매우 어려움"],
+	[5, "가장 어려움"], [5, "가장 어려움"],
 ]
 
 var _failures: Array = []
@@ -151,14 +168,26 @@ func _run_checks() -> void:
 
 	# --- Waves per stage, via the preview panel: unlock everything
 	# temporarily, select each stage, check preview name + waves.
+	# Also checks the redesigned preview overlay (2026-11-26): drawn
+	# stars + difficulty label, waves / entrances / gimmick lines.
 	if lobby.has_method("_select_stage"):
 		_gs.cleared_stages = ["stage-1", "stage-2", "stage-3", "stage-4", "stage-5", "stage-6", "stage-7", "stage-8", "stage-9"]
 		var pv_n: Label = lobby.get("_preview_name")
 		var pv_i: Label = lobby.get("_preview_info")
-		for e in EXPECT:
+		var pv_ov: Label = lobby.get("_preview_overlay_info")
+		var pv_stars = lobby.get("_preview_stars")
+		var pv_diff: Label = lobby.get("_preview_diff_label")
+		for ei in range(EXPECT.size()):
+			var e: Array = EXPECT[ei]
+			var eo: Array = EXPECT_OVERLAY[ei]
+			var ed: Array = EXPECT_DIFF[ei]
 			lobby.call("_select_stage", str(e[0]))
 			_check(pv_n != null and str(pv_n.text).contains(str(e[1])), "preview name for %s is '%s'" % [str(e[0]), str(e[1])])
 			_check(pv_i != null and str(pv_i.text).contains("%d웨이브" % int(e[2])), "preview info for %s shows '%d웨이브'" % [str(e[0]), int(e[2])])
+			_check(pv_ov != null and str(pv_ov.text).contains("입구 %d개" % int(eo[1])), "preview overlay for %s shows '입구 %d개'" % [str(e[0]), int(eo[1])])
+			_check(pv_ov != null and str(pv_ov.text).contains(str(eo[2])), "preview overlay for %s shows gimmick '%s'" % [str(e[0]), str(eo[2])])
+			_check(pv_stars != null and int(pv_stars.get("stars")) == int(ed[0]), "preview stars for %s is %d" % [str(e[0]), int(ed[0])])
+			_check(pv_diff != null and str(pv_diff.text) == str(ed[1]), "preview difficulty for %s is '%s'" % [str(e[0]), str(ed[1])])
 		# Back to the fresh state for the remaining checks.
 		_gs.cleared_stages = []
 		_gs.selected_stage = "stage-1"
@@ -201,7 +230,11 @@ func _run_checks() -> void:
 	_check(pv_name != null and str(pv_name.text).contains("푸른 초원"), "preview name shows stage 1 (푸른 초원)")
 	_check(pv_info != null and str(pv_info.text).contains("10웨이브"), "preview info shows 10웨이브")
 	_check(pv_art != null, "preview art node exists")
-	_check(pv_art != null and pv_art.texture != null, "preview art texture loads (stage-1 island)")
+	_check(pv_art != null and pv_art.texture != null, "preview art texture loads (stage-1 bg art)")
+	_check(pv_art != null and pv_art.texture != null and str(pv_art.texture.resource_path).contains("bg-stage1.webp"), "preview art is bg-stage1.webp (got %s)" % str(pv_art.texture.resource_path if pv_art != null and pv_art.texture != null else "none"))
+	_check(pv_art != null and pv_art.stretch_mode == TextureRect.STRETCH_KEEP_ASPECT_COVERED, "preview art is cover-fit (no letterboxing)")
+	var pv_ov2: Label = lobby.get("_preview_overlay_info")
+	_check(pv_ov2 != null and str(pv_ov2.text).contains("10웨이브") and str(pv_ov2.text).contains("입구 1개"), "preview overlay shows waves + entrances (got '%s')" % str(pv_ov2.text if pv_ov2 != null else "none"))
 
 	# --- Island + UI art textures all load.
 	var card_art: Dictionary = lobby.get("_card_art")
@@ -216,6 +249,7 @@ func _run_checks() -> void:
 		"res://assets/art/lobby-ui/recipe-flask.png",
 		"res://assets/art/lobby-ui/gallery-book.png",
 		"res://assets/art/lobby-ui/launch-frame.png",
+		"res://assets/art/lobby-ui/game-logo.png",
 	]
 	for p in ui_paths:
 		_check(ResourceLoader.exists(p), "UI art exists: %s" % p)

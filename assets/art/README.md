@@ -24,7 +24,10 @@ These images come from the 2D design mockup
   conversion): `soul-bead-orb.png`, `ad-play.png`,
   `recipe-flask.png`, `gallery-book.png` (all 500×500),
   `launch-frame.png` (v2 frame — the clean empty plaque, 866×288,
-  NOT the v1 frame).
+  NOT the v1 frame), `game-logo.png` (the golden clockwork
+  "태엽과 정령 / 융합 타워 디펜스" logo, 1003×249 source
+  alpha-cropped to its content bbox 702×229, shown 300×98
+  top-center as the lobby title).
 
 ## GitHub snapshot pushes do NOT include these files
 
