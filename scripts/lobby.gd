@@ -45,12 +45,18 @@ const ROLE_KR: Dictionary = {"dealer": "공격", "support": "지원"}
 ## stacked art + name + badge only just fits — see _island_stylebox.
 const ISLAND_SIZE := Vector2(152, 165)
 const ISLAND_POS: Dictionary = {
-	"stage-1": Vector2(8, 368), "stage-2": Vector2(178, 352),
-	"stage-3": Vector2(348, 376), "stage-4": Vector2(518, 360),
-	"stage-5": Vector2(628, 189), "stage-6": Vector2(448, 192),
-	"stage-7": Vector2(268, 184), "stage-8": Vector2(268, 10),
-	"stage-9": Vector2(448, 22), "stage-10": Vector2(628, 8),
+	"stage-1": Vector2(8, 372), "stage-2": Vector2(178, 356),
+	"stage-3": Vector2(348, 380), "stage-4": Vector2(518, 364),
+	"stage-5": Vector2(628, 185), "stage-6": Vector2(448, 188),
+	"stage-7": Vector2(268, 180), "stage-8": Vector2(268, 4),
+	"stage-9": Vector2(448, 16), "stage-10": Vector2(628, 2),
 }
+## Small deterministic rotation per island (degrees, index = stage
+## number): +/-2 deg max. Rows are nudged apart in ISLAND_POS so the
+## rotated corners (max ~2.7px overhang) never touch a neighbour row.
+const ISLAND_ANGLES: Array = [
+	0.0, -2.0, 1.5, -1.5, 2.0, -2.0, 1.5, -1.0, 2.0, -1.0, 1.0,
+]
 
 
 ## Dotted route line connecting the island centers, drawn behind
@@ -58,7 +64,7 @@ const ISLAND_POS: Dictionary = {
 class MapPath:
 	extends Control
 	var points: PackedVector2Array = PackedVector2Array()
-	var dot_color: Color = Color(0.91, 0.737, 0.416, 0.9)
+	var dot_color: Color = Color(0.98, 0.83, 0.45, 1.0)
 
 	func set_points(p: PackedVector2Array) -> void:
 		points = p
@@ -70,10 +76,95 @@ class MapPath:
 		for i in range(points.size() - 1):
 			var a: Vector2 = points[i]
 			var b: Vector2 = points[i + 1]
-			var steps: int = int(a.distance_to(b) / 15.0)
+			var steps: int = int(a.distance_to(b) / 24.0)
 			for s in range(steps + 1):
 				var t: float = float(s) / float(maxi(steps, 1))
-				draw_circle(a.lerp(b, t), 3.0, dot_color)
+				var p: Vector2 = a.lerp(b, t)
+				draw_circle(p, 5.0, dot_color)
+
+
+## Drawn padlock badge (fix 3): the 🔒 emoji renders as a
+## missing-glyph circle in NotoSansKR, so the lock is drawn with
+## _draw primitives instead. The PanelContainer still draws its
+## stylebox natively; _draw only adds on top. The padlock sits at
+## the badge's left; the label stays centered and never overlaps it.
+class LockBadge:
+	extends PanelContainer
+	var show_lock: bool = false:
+		set(v):
+			show_lock = v
+			queue_redraw()
+
+	func _draw() -> void:
+		if not show_lock:
+			return
+		var brass := Color(0.91, 0.737, 0.416)
+		var cx: float = 16.0
+		var cy: float = size.y * 0.5
+		# Shackle: one ring-segment polygon (a single draw call — a
+		# draw_arc would cost ~3). Body: one rect. Keyhole omitted:
+		# at this size the shackle + body already reads as a lock.
+		var pts := PackedVector2Array()
+		var outer_r: float = 5.5
+		var inner_r: float = 3.0
+		var segs: int = 8
+		for i in range(segs + 1):
+			var a: float = PI + float(i) / float(segs) * PI
+			pts.append(Vector2(cx, cy - 1.0) + Vector2(cos(a), sin(a)) * outer_r)
+		for i in range(segs + 1):
+			var a: float = TAU - float(i) / float(segs) * PI
+			pts.append(Vector2(cx, cy - 1.0) + Vector2(cos(a), sin(a)) * inner_r)
+		draw_colored_polygon(pts, brass)
+		# Body.
+		draw_rect(Rect2(cx - 7.0, cy - 1.0, 14.0, 11.0), brass)
+
+
+## Soul Bead orb (fix 4): a small glowing orb drawn inside the
+## beads panel's own _draw — no new canvas item, no new draw call.
+## The panel stylebox's left content margin is widened (40px) so the
+## label row starts right of the orb.
+class BeadsPanel:
+	extends PanelContainer
+
+	func _draw() -> void:
+		var c := Vector2(19.0, size.y * 0.5)
+		var soul := DesignTokens.SOUL
+		draw_circle(c, 13.0, Color(soul.r, soul.g, soul.b, 0.22))
+		draw_circle(c, 7.0, soul)
+		draw_circle(c + Vector2(-2.0, -2.5), 2.4, Color.WHITE)
+
+
+## Island art (fix 5): a TextureRect that can draw a diagonal chain
+## across itself when the island is locked. The texture still draws
+## natively; _draw only adds the chain links on top.
+class IslandArt:
+	extends TextureRect
+	var locked: bool = false:
+		set(v):
+			locked = v
+			queue_redraw()
+
+	func _draw() -> void:
+		if not locked:
+			return
+		# One zigzag polyline (a single draw call) along the diagonal:
+		# reads as a chain draped across the island. Per-primitive
+		# circles/arcs would cost ~13 calls per island and blow the
+		# <200 draw-call budget.
+		var chain := Color(0.72, 0.66, 0.48, 0.95)
+		var a := Vector2(10.0, 10.0)
+		var b := Vector2(size.x - 10.0, size.y - 10.0)
+		var dir: Vector2 = (b - a).normalized()
+		var perp := Vector2(-dir.y, dir.x)
+		var pts := PackedVector2Array()
+		var links: int = 8
+		for i in range(links + 1):
+			var t: float = float(i) / float(links)
+			var off: float = 4.0 if i % 2 == 0 else -4.0
+			if i == 0 or i == links:
+				off = 0.0
+			pts.append(a.lerp(b, t) + perp * off)
+		draw_polyline(pts, chain, 2.5, true)
 
 var data: DataLoader = null
 # GameState autoload, fetched by node lookup (same defensive pattern as
@@ -170,10 +261,16 @@ func _make_symbol_label(text: String) -> Label:
 ## a state/selection change never resizes an island.
 func _island_stylebox(bg: Color, border: Color, border_width: int) -> StyleBoxFlat:
 	var sb: StyleBoxFlat = DesignTokens.stylebox(bg, border, border_width, 10)
-	sb.content_margin_left = 8.0
-	sb.content_margin_right = 8.0
-	sb.content_margin_top = 4.0
+	# Edge-to-edge art (fix 1a): no inner padding at the top/left/right,
+	# so the island art fills the full panel width; only a 4px bottom
+	# margin remains. Soft drop shadow (fix 1d).
+	sb.content_margin_left = 0.0
+	sb.content_margin_right = 0.0
+	sb.content_margin_top = 0.0
 	sb.content_margin_bottom = 4.0
+	sb.shadow_color = Color(0, 0, 0, 0.45)
+	sb.shadow_size = 8
+	sb.shadow_offset = Vector2(0, 3)
 	return sb
 
 
@@ -243,8 +340,12 @@ func _build_ui() -> void:
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 16)
 	root.add_child(top)
-	var beads_panel := PanelContainer.new()
-	beads_panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 8))
+	var beads_panel := BeadsPanel.new()
+	var beads_sb: StyleBoxFlat = DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 8)
+	# Left margin widened so the drawn orb (fix 4, center x=19, r=13)
+	# has room and the label row starts right of it.
+	beads_sb.content_margin_left = 40.0
+	beads_panel.add_theme_stylebox_override("panel", beads_sb)
 	beads_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	top.add_child(beads_panel)
 	var beads_row := HBoxContainer.new()
@@ -362,23 +463,29 @@ func _build_world_map(parent: Control) -> void:
 
 
 ## One stage island on the world map: its own stage art, name, and
-## a state badge (gold 클리어 banner / 출전 가능 / 🔒 잠김).
-## Positioned absolutely at `pos` inside the map area.
+## a state badge (gold 클리어 banner / 출전 가능 / 잠김 with a drawn
+## padlock). Positioned absolutely at `pos` inside the map area.
+## The art is edge-to-edge (full 152px panel width, zero side/top
+## margins — see _island_stylebox) with large rounded corners from
+## _rounded_island_texture, and the whole island carries a small
+## deterministic rotation (ISLAND_ANGLES, pivot at panel center).
 func _build_stage_card(s: Dictionary, parent: Control, pos: Vector2) -> void:
 	var sid: String = str(s.get("id", ""))
 	var n: int = _gs.stage_number(sid)
 	var panel := PanelContainer.new()
 	panel.position = pos
 	panel.size = ISLAND_SIZE
+	panel.pivot_offset = ISLAND_SIZE * 0.5
+	panel.rotation = deg_to_rad(float(ISLAND_ANGLES[n]))
 	panel.add_theme_stylebox_override("panel", _island_stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1))
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 3)
 	panel.add_child(vbox)
-	var art := TextureRect.new()
-	art.texture = _load_texture(_stage_art_path(n))
+	var art := IslandArt.new()
+	art.texture = _rounded_island_texture(_stage_art_path(n))
 	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	art.custom_minimum_size = Vector2(128, 72)
+	art.custom_minimum_size = Vector2(152, 72)
 	vbox.add_child(art)
 	var name_l: Label = _make_label()
 	name_l.add_theme_font_override("font", FONT_KR_BOLD)
@@ -387,7 +494,7 @@ func _build_stage_card(s: Dictionary, parent: Control, pos: Vector2) -> void:
 	name_l.clip_text = true
 	name_l.text = "%d. %s" % [n, str(s.get("name", sid))]
 	vbox.add_child(name_l)
-	var badge := PanelContainer.new()
+	var badge := LockBadge.new()
 	badge.add_theme_stylebox_override("panel", _badge_stylebox(DesignTokens.SURFACE_RAISED, DesignTokens.OUTLINE))
 	vbox.add_child(badge)
 	var state_l: Label = _make_label()
@@ -404,9 +511,76 @@ func _build_stage_card(s: Dictionary, parent: Control, pos: Vector2) -> void:
 	_card_badge_panels[sid] = badge
 
 
+## Island art with large rounded corners (fix 1b, island art ONLY —
+## the right preview panel art stays rectangular). The mask is applied
+## in image space to the corners of the STRETCH_KEEP_ASPECT_COVERED
+## visible rect (source aspects vary 1.5-4.0 vs the 152x72 target, so
+## masking the raw image corners would be cropped away). Only the
+## corner quadrants are touched, so the load-time cost is small.
+func _rounded_island_texture(path: String) -> Texture2D:
+	var tex: Texture2D = _load_texture(path)
+	if tex == null:
+		return null
+	var img: Image = tex.get_image()
+	if img == null:
+		return tex
+	img = img.duplicate()
+	img.convert(Image.FORMAT_RGBA8)
+	var w: int = img.get_width()
+	var h: int = img.get_height()
+	var target := Vector2(152, 72)
+	var scale: float = maxf(target.x / float(w), target.y / float(h))
+	var vis := Vector2(target.x / scale, target.y / scale)
+	var off := Vector2((float(w) - vis.x) * 0.5, (float(h) - vis.y) * 0.5)
+	var r: float = 14.0 / scale # 14 display px corner radius
+	var r2: float = r * r
+	var r1: float = r - 1.0
+	var r1sq: float = r1 * r1
+	# Corner arc centers, in image space (visible rect's corners).
+	var centers: Array = [
+		Vector2(off.x + r, off.y + r),
+		Vector2(off.x + vis.x - r, off.y + r),
+		Vector2(off.x + r, off.y + vis.y - r),
+		Vector2(off.x + vis.x - r, off.y + vis.y - r),
+	]
+	# Quadrant bounds per corner: (x0, y0, x_step, y_step) toward the
+	# image corner from the arc center.
+	var quads: Array = [
+		[Vector2(off.x, off.y), Vector2(1, 1)],
+		[Vector2(off.x + vis.x, off.y), Vector2(-1, 1)],
+		[Vector2(off.x, off.y + vis.y), Vector2(1, -1)],
+		[Vector2(off.x + vis.x, off.y + vis.y), Vector2(-1, -1)],
+	]
+	for ci in range(4):
+		var c: Vector2 = centers[ci]
+		var q: Array = quads[ci]
+		var start: Vector2 = q[0]
+		var step: Vector2 = q[1]
+		var steps: int = int(ceil(r)) + 1
+		for j in range(steps):
+			for i in range(steps):
+				var x: int = int(start.x) + int(step.x) * i
+				var y: int = int(start.y) + int(step.y) * j
+				if x < 0 or y < 0 or x >= w or y >= h:
+					continue
+				var dx: float = (float(x) + 0.5) - c.x
+				var dy: float = (float(y) + 0.5) - c.y
+				var d2: float = dx * dx + dy * dy
+				if d2 <= r1sq:
+					continue # Fully inside: stays opaque.
+				var px: Color = img.get_pixel(x, y)
+				if d2 >= r2:
+					px.a = 0.0
+				else:
+					px.a *= clampf(r - sqrt(d2), 0.0, 1.0)
+				img.set_pixel(x, y, px)
+	return ImageTexture.create_from_image(img)
+
+
 func _stage_state_text(sid: String, n: int) -> String:
 	if not _gs.is_stage_unlocked(n):
-		return "🔒 잠김"
+		return "잠김" # No emoji: the 🔒 glyph renders as a missing-glyph
+		# circle in NotoSansKR — the lock is drawn by LockBadge instead.
 	if _gs.cleared_stages.has(sid):
 		return "✓ 클리어"
 	return "출전 가능"
@@ -425,14 +599,19 @@ func _refresh_stage_rows() -> void:
 			continue
 		var unlocked: bool = _gs.is_stage_unlocked(n)
 		state_l.text = _stage_state_text(sid, n)
+		var lb: LockBadge = badge as LockBadge
+		if lb != null:
+			lb.show_lock = not unlocked
 		if not unlocked:
-			# Locked: dimmed art, greyed name, dark lock badge.
+			# Locked: dimmed art, greyed name, dark lock badge, chain.
 			state_l.add_theme_color_override("font_color", DesignTokens.TEXT_DISABLED)
 			name_l.add_theme_color_override("font_color", DesignTokens.TEXT_DISABLED)
 			if badge != null:
 				badge.add_theme_stylebox_override("panel", _badge_stylebox(DesignTokens.DISABLED_BG, DesignTokens.OUTLINE))
 			if art != null:
 				art.modulate = Color(0.35, 0.35, 0.4)
+				if art is IslandArt:
+					(art as IslandArt).locked = true
 		elif _gs.cleared_stages.has(sid):
 			# Cleared: gold 클리어 banner, green check.
 			state_l.add_theme_color_override("font_color", DesignTokens.TEXT_ON_BRASS)
@@ -441,6 +620,8 @@ func _refresh_stage_rows() -> void:
 				badge.add_theme_stylebox_override("panel", _badge_stylebox(DesignTokens.BRASS, DesignTokens.BRASS_LIGHT))
 			if art != null:
 				art.modulate = Color.WHITE
+				if art is IslandArt:
+					(art as IslandArt).locked = false
 		else:
 			state_l.add_theme_color_override("font_color", DesignTokens.ETHER)
 			name_l.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
@@ -448,6 +629,8 @@ func _refresh_stage_rows() -> void:
 				badge.add_theme_stylebox_override("panel", _badge_stylebox(DesignTokens.SURFACE_RAISED, DesignTokens.OUTLINE))
 			if art != null:
 				art.modulate = Color.WHITE
+				if art is IslandArt:
+					(art as IslandArt).locked = false
 		# Selection highlight: glowing brass frame on the selected island.
 		if sid == _selected_stage:
 			var sel_sb: StyleBoxFlat = _island_stylebox(DesignTokens.SURFACE, DesignTokens.BRASS, 3)

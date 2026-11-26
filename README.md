@@ -25,7 +25,8 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   are terrain islands along one winding dotted path (serpentine: bottom
   row 1–4 left→right, middle row 5–7 right→left, top row 8–10
   left→right), cleared islands get a green check + gold 클리어 banner,
-  locked islands are dimmed with a 🔒 잠김 badge, the selected island
+  locked islands are dimmed with a drawn brass padlock + 잠김 badge
+  (no emoji — the 🔒 glyph rendered as a placeholder circle), the selected island
   gets a glowing 3px brass frame. Right preview panel (stage art +
   name + waves + state) with the big golden 출전 button bottom-right;
   Soul Beads top-left, ad / recipe / gallery buttons top-right.
@@ -35,10 +36,34 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   unlock, preview waves per stage, dotted path with 10 centers) and
   real-render screenshots (`tools/lobby_shot.sh` →
   `~/workspace/lobby-verification/lobby_shot.png`, 1280×720). Lobby
-  draw calls are 191–193 in the real render — under the 200 bar, but
-  with only ~7 headroom. Islands are still rectangular cards (not
-  organic terrain shapes) and locked islands have no chains yet; see
-  GDD ch. 22 for the honest gap list.
+  draw calls were 191–193 in the real render at redesign time; the
+  fix round below brought them to 181–191. Islands are still
+  rectangular cards (not organic terrain shapes); see GDD ch. 22–23
+  for the honest gap lists.
+- **Lobby fix round (2026-11-26):** real-render review of the world-map
+  lobby found 5 gaps; all fixed in `scripts/lobby.gd` only (+204/−21).
+  Islands now fill the card edge-to-edge (art 128×72 → 152×72,
+  stylebox margins 0 left/right/top, 14px rounded alpha mask), tilt
+  ±1–2° per stage around the center pivot, sit nudged (top −3, middle
+  −4, bottom +4) and cast a shadow ((0,0,0,0.45), size 8, offset
+  (0,3)). Dotted path dots grew (radius 3.0 → 5.0, gold
+  (0.98,0.83,0.45,1.0), spacing 24). The lock badge is now a drawn
+  brass padlock (`LockBadge`, ring-segment shackle + rect body, no
+  keyhole) with "잠김" text; the beads panel paints a glowing orb
+  (`BeadsPanel`: halo r13 α0.22, core r7, highlight r2.4, 40px left
+  margin); locked islands get a diagonal zigzag chain (`IslandArt`,
+  one `draw_polyline`, width 2.5). Lesson: each `_draw` primitive
+  costs ~1 draw call (`draw_arc` ~3) — an outline-dot first pass hit
+  494. Real-render draw calls after the fix: **191 / 181** (fresh /
+  cleared), below the pre-fix baseline 193 / 191, 9 headroom under the
+  200 bar. Re-verified: `tests/lobby_probe.gd` LOBBY_PROBE_OK (105),
+  `tests/smoke_test.gd` SMOKE_TEST_OK (116),
+  `tests/lobby_worldmap_test.tscn` LOBBY_PROBE_OK (93). Honest gaps
+  remain (GDD ch. 23): islands are rounded rectangles, not organic
+  landmasses; dots at 24px spacing are sparser than the reference
+  trail; chains read as a zigzag, not distinct links; padlocks are
+  flat drawn icons, not 3D-ish; the map frame is still a dark rounded
+  rectangle, not full-bleed terrain.
 - **Balance pass (2026-11-25, Stage-1 playtest feedback):** economy
   loosened — start mana 90 → 105, wave-clear bonus base 14 → 18, kill
   rewards basic/fast 1 → 2, tank/special 2 → 3 (first fusion ~waves
