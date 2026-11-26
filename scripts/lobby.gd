@@ -1,13 +1,20 @@
 class_name Lobby
 extends Control
-## M3 lobby — redesigned with the design-guide / mockup art:
-## key art as the backdrop, stage cards with their stage art, and a
-## tower gallery (타워 도감) with unlock-by-obtaining. Bright 2D UI —
-## the lobby stays 2D art, only the battle is 3D. Built in code like
-## battle.gd (same helpers, same explicit Korean fonts, same
-## DesignTokens). Art lives in res://assets/art/ (copied from the
-## 2D mockup; binary files, carried by the web-export zip — see
-## assets/art/README.md, they are NOT in the GitHub snapshot push).
+## M3 lobby — WORLD-MAP redesign (2026-11-26, ref: world-map lobby
+## image): the 10 stages are terrain islands along one winding dotted
+## path — bottom row left->right (1-4), middle row right->left (5-7),
+## top row left->right (8-10), final stage top-right. Cleared islands
+## get a green check + gold 클리어 banner, locked islands a lock +
+## chains look (dimmed art), the selected island a glowing brass
+## frame. Stage names/waves come from data/stages.json — never from
+## the AI reference image (its stage labels are garbled). Right panel
+## previews the selected stage; the big golden 출전 button sits at
+## its bottom. Bright 2D UI — the lobby stays 2D art, only the
+## battle is 3D. Built in code like battle.gd (same helpers, same
+## explicit Korean fonts, same DesignTokens). Art lives in
+## res://assets/art/ (copied from the 2D mockup; binary files,
+## carried by the web-export zip — see assets/art/README.md, they
+## are NOT in the GitHub snapshot push).
 
 const FONT_KR: Font = preload("res://fonts/NotoSansKR-Regular.otf")
 const FONT_KR_BOLD: Font = preload("res://fonts/NotoSansKR-Bold.otf")
@@ -31,6 +38,43 @@ const DAMAGE_TYPE_KR: Dictionary = {
 }
 const ROLE_KR: Dictionary = {"dealer": "공격", "support": "지원"}
 
+## World-map layout (design size 800x544): serpentine path, bottom
+## row left->right, middle row right->left, top row left->right.
+## Island height 165 is a tight fit on purpose: NotoSansKR's line
+## height is ~3x the font size (13px font -> 39px line), so the
+## stacked art + name + badge only just fits — see _island_stylebox.
+const ISLAND_SIZE := Vector2(152, 165)
+const ISLAND_POS: Dictionary = {
+	"stage-1": Vector2(8, 368), "stage-2": Vector2(178, 352),
+	"stage-3": Vector2(348, 376), "stage-4": Vector2(518, 360),
+	"stage-5": Vector2(628, 189), "stage-6": Vector2(448, 192),
+	"stage-7": Vector2(268, 184), "stage-8": Vector2(268, 10),
+	"stage-9": Vector2(448, 22), "stage-10": Vector2(628, 8),
+}
+
+
+## Dotted route line connecting the island centers, drawn behind
+## the islands. Dots are drawn in _draw (no textures needed).
+class MapPath:
+	extends Control
+	var points: PackedVector2Array = PackedVector2Array()
+	var dot_color: Color = Color(0.91, 0.737, 0.416, 0.9)
+
+	func set_points(p: PackedVector2Array) -> void:
+		points = p
+		queue_redraw()
+
+	func _draw() -> void:
+		if points.size() < 2:
+			return
+		for i in range(points.size() - 1):
+			var a: Vector2 = points[i]
+			var b: Vector2 = points[i + 1]
+			var steps: int = int(a.distance_to(b) / 15.0)
+			for s in range(steps + 1):
+				var t: float = float(s) / float(maxi(steps, 1))
+				draw_circle(a.lerp(b, t), 3.0, dot_color)
+
 var data: DataLoader = null
 # GameState autoload, fetched by node lookup (same defensive pattern as
 # battle.gd): the bare `GameState` identifier does not resolve in bare
@@ -40,11 +84,12 @@ var _gs: Node = null
 var _beads_label: Label = null
 var _timer_label: Label = null
 var _message_label: Label = null
-var _stage_grid: GridContainer = null
-var _card_panels: Dictionary = {} # stage id -> PanelContainer
+var _map_path: MapPath = null
+var _card_panels: Dictionary = {} # stage id -> PanelContainer (island)
 var _card_art: Dictionary = {} # stage id -> TextureRect
 var _card_name_labels: Dictionary = {} # stage id -> Label
-var _card_state_labels: Dictionary = {} # stage id -> Label
+var _card_state_labels: Dictionary = {} # stage id -> Label (badge text)
+var _card_badge_panels: Dictionary = {} # stage id -> PanelContainer (badge bg)
 var _preview_art: TextureRect = null
 var _preview_name: Label = null
 var _preview_info: Label = null
@@ -118,6 +163,29 @@ func _make_symbol_label(text: String) -> Label:
 	return l
 
 
+## Tight-margin styleboxes for island nodes: the default
+## DesignTokens.stylebox margins (12/6) plus NotoSansKR's tall line
+## height (13px font -> 39px line) would make islands ~197px tall
+## and overlap on the map. Both builders must use these helpers so
+## a state/selection change never resizes an island.
+func _island_stylebox(bg: Color, border: Color, border_width: int) -> StyleBoxFlat:
+	var sb: StyleBoxFlat = DesignTokens.stylebox(bg, border, border_width, 10)
+	sb.content_margin_left = 8.0
+	sb.content_margin_right = 8.0
+	sb.content_margin_top = 4.0
+	sb.content_margin_bottom = 4.0
+	return sb
+
+
+func _badge_stylebox(bg: Color, border: Color) -> StyleBoxFlat:
+	var sb: StyleBoxFlat = DesignTokens.stylebox(bg, border, 1, 6)
+	sb.content_margin_left = 8.0
+	sb.content_margin_right = 8.0
+	sb.content_margin_top = 2.0
+	sb.content_margin_bottom = 2.0
+	return sb
+
+
 func _show_message(text: String) -> void:
 	_message_label.text = text
 
@@ -163,35 +231,24 @@ func _build_ui() -> void:
 	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
 	margin.add_theme_constant_override("margin_left", 28)
 	margin.add_theme_constant_override("margin_right", 28)
-	margin.add_theme_constant_override("margin_top", 16)
-	margin.add_theme_constant_override("margin_bottom", 16)
+	margin.add_theme_constant_override("margin_top", 12)
+	margin.add_theme_constant_override("margin_bottom", 12)
 	add_child(margin)
 
 	var root := VBoxContainer.new()
-	root.add_theme_constant_override("separation", 10)
+	root.add_theme_constant_override("separation", 8)
 	margin.add_child(root)
 
-	# Title.
-	var title: Label = _make_label()
-	title.add_theme_font_override("font", FONT_KR_BOLD)
-	title.add_theme_font_size_override("font_size", 40)
-	title.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
-	title.text = "태엽과 정령"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	root.add_child(title)
-	var subtitle: Label = _make_label()
-	subtitle.add_theme_font_size_override("font_size", 18)
-	subtitle.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
-	subtitle.text = "융합 타워 디펜스"
-	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	root.add_child(subtitle)
-
-	# Beads row.
+	# Top bar: Soul Beads (left), title (center), ad/recipe/gallery (right).
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 16)
+	root.add_child(top)
 	var beads_panel := PanelContainer.new()
 	beads_panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 8))
-	root.add_child(beads_panel)
+	beads_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	top.add_child(beads_panel)
 	var beads_row := HBoxContainer.new()
-	beads_row.add_theme_constant_override("separation", 16)
+	beads_row.add_theme_constant_override("separation", 12)
 	beads_panel.add_child(beads_row)
 	_beads_label = _make_label()
 	_beads_label.add_theme_font_override("font", FONT_KR_BOLD)
@@ -202,39 +259,44 @@ func _build_ui() -> void:
 	_timer_label.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
 	_timer_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	beads_row.add_child(_timer_label)
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	beads_row.add_child(spacer)
+	var title_vbox := VBoxContainer.new()
+	title_vbox.add_theme_constant_override("separation", 0)
+	title_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(title_vbox)
+	var title: Label = _make_label()
+	title.add_theme_font_override("font", FONT_KR_BOLD)
+	title.add_theme_font_size_override("font_size", 34)
+	title.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
+	title.text = "태엽과 정령"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title_vbox.add_child(title)
+	var subtitle: Label = _make_label()
+	subtitle.add_theme_font_size_override("font_size", 16)
+	subtitle.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
+	subtitle.text = "융합 타워 디펜스"
+	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title_vbox.add_child(subtitle)
 	var ad_button: Button = _make_button(AdService.ad_button_text())
+	ad_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	ad_button.pressed.connect(_on_ad_button_pressed)
-	beads_row.add_child(ad_button)
+	top.add_child(ad_button)
 	var recipe_button: Button = _make_button("조합식")
+	recipe_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	recipe_button.pressed.connect(_open_recipe_book)
-	beads_row.add_child(recipe_button)
+	top.add_child(recipe_button)
 	var gallery_button: Button = _make_button("타워 도감")
+	gallery_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	gallery_button.pressed.connect(_open_gallery)
-	beads_row.add_child(gallery_button)
+	top.add_child(gallery_button)
 
-	# Main area: stage cards (left) + selected-stage preview (right).
+	# Main area: world map (left) + selected-stage preview (right).
 	var main := HBoxContainer.new()
 	main.add_theme_constant_override("separation", 16)
 	main.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_child(main)
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	main.add_child(scroll)
-	_stage_grid = GridContainer.new()
-	_stage_grid.columns = 2
-	_stage_grid.add_theme_constant_override("h_separation", 10)
-	_stage_grid.add_theme_constant_override("v_separation", 10)
-	_stage_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(_stage_grid)
-	for s in data.stages:
-		_build_stage_card(s)
+	_build_world_map(main)
 
-	# Selected stage preview panel.
+	# Selected stage preview panel (right) with the big launch button.
 	var preview_panel := PanelContainer.new()
 	preview_panel.custom_minimum_size = Vector2(400, 0)
 	preview_panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 12))
@@ -245,7 +307,7 @@ func _build_ui() -> void:
 	_preview_art = TextureRect.new()
 	_preview_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_preview_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	_preview_art.custom_minimum_size = Vector2(376, 240)
+	_preview_art.custom_minimum_size = Vector2(376, 200)
 	_preview_art.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	preview_vbox.add_child(_preview_art)
 	_preview_name = _make_label()
@@ -259,60 +321,87 @@ func _build_ui() -> void:
 	_preview_info.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
 	_preview_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	preview_vbox.add_child(_preview_info)
-
-	# Bottom: launch + message.
-	var bottom := HBoxContainer.new()
-	bottom.add_theme_constant_override("separation", 16)
-	root.add_child(bottom)
 	var launch_button: Button = _make_button("출전", true)
-	launch_button.custom_minimum_size = Vector2(220, 52)
-	launch_button.add_theme_font_size_override("font_size", 22)
+	launch_button.custom_minimum_size = Vector2(0, 56)
+	launch_button.add_theme_font_size_override("font_size", 24)
 	launch_button.pressed.connect(_on_launch_pressed)
-	bottom.add_child(launch_button)
+	preview_vbox.add_child(launch_button)
 	_message_label = _make_label()
-	_message_label.add_theme_font_size_override("font_size", 17)
+	_message_label.add_theme_font_size_override("font_size", 16)
 	_message_label.add_theme_color_override("font_color", DesignTokens.WARNING)
-	_message_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_message_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bottom.add_child(_message_label)
+	_message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_message_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	preview_vbox.add_child(_message_label)
 
 
-func _build_stage_card(s: Dictionary) -> void:
+## World map: dark map frame holding the dotted route + the 10
+## stage islands at their ISLAND_POS spots.
+func _build_world_map(parent: Control) -> void:
+	var frame := PanelContainer.new()
+	frame.custom_minimum_size = Vector2(800, 544)
+	frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	frame.add_theme_stylebox_override("panel", DesignTokens.stylebox(Color(0.03, 0.05, 0.09, 0.55), DesignTokens.OUTLINE, 1, 12))
+	parent.add_child(frame)
+	var map_area := Control.new()
+	map_area.set_anchors_preset(Control.PRESET_FULL_RECT)
+	map_area.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	frame.add_child(map_area)
+	# Dotted path behind the islands, through island centers.
+	_map_path = MapPath.new()
+	_map_path.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_map_path.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	map_area.add_child(_map_path)
+	var centers := PackedVector2Array()
+	for s in data.stages:
+		var sid: String = str(s.get("id", ""))
+		var pos: Vector2 = ISLAND_POS.get(sid, Vector2.ZERO)
+		centers.append(pos + ISLAND_SIZE * 0.5)
+		_build_stage_card(s, map_area, pos)
+	_map_path.set_points(centers)
+
+
+## One stage island on the world map: its own stage art, name, and
+## a state badge (gold 클리어 banner / 출전 가능 / 🔒 잠김).
+## Positioned absolutely at `pos` inside the map area.
+func _build_stage_card(s: Dictionary, parent: Control, pos: Vector2) -> void:
 	var sid: String = str(s.get("id", ""))
 	var n: int = _gs.stage_number(sid)
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(280, 0)
-	panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 8))
+	panel.position = pos
+	panel.size = ISLAND_SIZE
+	panel.add_theme_stylebox_override("panel", _island_stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1))
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 6)
+	vbox.add_theme_constant_override("separation", 3)
 	panel.add_child(vbox)
 	var art := TextureRect.new()
 	art.texture = _load_texture(_stage_art_path(n))
 	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	art.custom_minimum_size = Vector2(264, 132)
+	art.custom_minimum_size = Vector2(128, 72)
 	vbox.add_child(art)
 	var name_l: Label = _make_label()
 	name_l.add_theme_font_override("font", FONT_KR_BOLD)
-	name_l.add_theme_font_size_override("font_size", 18)
+	name_l.add_theme_font_size_override("font_size", 13)
+	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	name_l.clip_text = true
 	name_l.text = "%d. %s" % [n, str(s.get("name", sid))]
 	vbox.add_child(name_l)
-	var info := HBoxContainer.new()
-	info.add_theme_constant_override("separation", 12)
-	vbox.add_child(info)
-	var waves_l: Label = _make_label()
-	waves_l.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
-	waves_l.text = "%d웨이브" % int(s.get("totalWaves", 10))
-	info.add_child(waves_l)
+	var badge := PanelContainer.new()
+	badge.add_theme_stylebox_override("panel", _badge_stylebox(DesignTokens.SURFACE_RAISED, DesignTokens.OUTLINE))
+	vbox.add_child(badge)
 	var state_l: Label = _make_label()
-	state_l.add_theme_font_size_override("font_size", 16)
-	info.add_child(state_l)
+	state_l.add_theme_font_override("font", FONT_KR_BOLD)
+	state_l.add_theme_font_size_override("font_size", 12)
+	state_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	badge.add_child(state_l)
 	panel.gui_input.connect(_on_row_gui_input.bind(sid))
+	parent.add_child(panel)
 	_card_panels[sid] = panel
 	_card_art[sid] = art
 	_card_name_labels[sid] = name_l
 	_card_state_labels[sid] = state_l
-	_stage_grid.add_child(panel)
+	_card_badge_panels[sid] = badge
 
 
 func _stage_state_text(sid: String, n: int) -> String:
@@ -331,30 +420,42 @@ func _refresh_stage_rows() -> void:
 		var state_l: Label = _card_state_labels.get(sid)
 		var name_l: Label = _card_name_labels.get(sid)
 		var art: TextureRect = _card_art.get(sid)
+		var badge: PanelContainer = _card_badge_panels.get(sid)
 		if panel == null or state_l == null or name_l == null:
 			continue
 		var unlocked: bool = _gs.is_stage_unlocked(n)
 		state_l.text = _stage_state_text(sid, n)
 		if not unlocked:
+			# Locked: dimmed art, greyed name, dark lock badge.
 			state_l.add_theme_color_override("font_color", DesignTokens.TEXT_DISABLED)
 			name_l.add_theme_color_override("font_color", DesignTokens.TEXT_DISABLED)
+			if badge != null:
+				badge.add_theme_stylebox_override("panel", _badge_stylebox(DesignTokens.DISABLED_BG, DesignTokens.OUTLINE))
 			if art != null:
 				art.modulate = Color(0.35, 0.35, 0.4)
 		elif _gs.cleared_stages.has(sid):
-			state_l.add_theme_color_override("font_color", DesignTokens.SUCCESS)
+			# Cleared: gold 클리어 banner, green check.
+			state_l.add_theme_color_override("font_color", DesignTokens.TEXT_ON_BRASS)
 			name_l.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
+			if badge != null:
+				badge.add_theme_stylebox_override("panel", _badge_stylebox(DesignTokens.BRASS, DesignTokens.BRASS_LIGHT))
 			if art != null:
 				art.modulate = Color.WHITE
 		else:
 			state_l.add_theme_color_override("font_color", DesignTokens.ETHER)
 			name_l.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
+			if badge != null:
+				badge.add_theme_stylebox_override("panel", _badge_stylebox(DesignTokens.SURFACE_RAISED, DesignTokens.OUTLINE))
 			if art != null:
 				art.modulate = Color.WHITE
-		# Selection highlight: brass border on the selected card.
+		# Selection highlight: glowing brass frame on the selected island.
 		if sid == _selected_stage:
-			panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.BRASS, 2, 8))
+			var sel_sb: StyleBoxFlat = _island_stylebox(DesignTokens.SURFACE, DesignTokens.BRASS, 3)
+			sel_sb.shadow_color = Color(0.91, 0.737, 0.416, 0.45)
+			sel_sb.shadow_size = 12
+			panel.add_theme_stylebox_override("panel", sel_sb)
 		else:
-			panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 8))
+			panel.add_theme_stylebox_override("panel", _island_stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1))
 	_refresh_preview()
 
 

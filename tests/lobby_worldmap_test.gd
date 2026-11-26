@@ -1,0 +1,105 @@
+extends Node
+## World-map lobby layout test (2026-11-26 redesign).
+## Run: godot --headless --path <project> res://tests/lobby_worldmap_test.tscn
+## Prints LOBBY_PROBE_OK on success, LOBBY_PROBE_FAIL otherwise.
+
+var _failures: Array = []
+
+
+func _check(cond: bool, label: String) -> void:
+	if cond:
+		print("[ok] ", label)
+	else:
+		_failures.append(label)
+		print("[FAIL] ", label)
+
+
+func _finish() -> void:
+	if _failures.is_empty():
+		print("LOBBY_PROBE_OK")
+		get_tree().quit(0)
+	else:
+		print("LOBBY_PROBE_FAIL: %s" % str(_failures))
+		get_tree().quit(1)
+
+
+func _find(node: Node, cls: String) -> Array:
+	var out: Array = []
+	for c in node.get_children():
+		if c.get_class() == cls:
+			out.append(c)
+		out.append_array(_find(c, cls))
+	return out
+
+
+func _ready() -> void:
+	var packed: PackedScene = load("res://scenes/lobby.tscn")
+	_check(packed != null, "lobby scene loads")
+	var lobby: Control = packed.instantiate() as Control
+	add_child(lobby)
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+	var data: DataLoader = DataLoader.new()
+	_check(data.load_all(), "data loads")
+	# Island panels: 10, at the ISLAND_POS spots, 152x165, no overlaps.
+	# Simpler robust check: count islands via the lobby's own registry.
+	var card_panels: Dictionary = lobby.get("_card_panels")
+	_check(card_panels.size() == 10, "10 island panels registered (got %d)" % card_panels.size())
+	var rects: Array = []
+	for sid in card_panels.keys():
+		var p: PanelContainer = card_panels[sid]
+		_check(p.size == Vector2(152, 165), "%s island size 152x165 (got %s)" % [sid, str(p.size)])
+		var expect: Vector2 = Lobby.ISLAND_POS.get(sid, Vector2(-1, -1))
+		_check(p.position == expect, "%s island at %s (got %s)" % [sid, str(expect), str(p.position)])
+		rects.append(Rect2(p.position, p.size))
+	for i in range(rects.size()):
+		for j in range(i + 1, rects.size()):
+			_check(not rects[i].intersects(rects[j]), "islands %d and %d do not overlap" % [i + 1, j + 1])
+	# Names come from data (not the garbled reference image).
+	var names: Dictionary = lobby.get("_card_name_labels")
+	_check(str(names["stage-1"].text) == "1. 푸른 초원", "stage-1 name from data: %s" % names["stage-1"].text)
+	_check(str(names["stage-3"].text) == "3. 이끼 고대 유적", "stage-3 name from data: %s" % names["stage-3"].text)
+	_check(str(names["stage-4"].text) == "4. 안개 낀 늪지대", "stage-4 name from data: %s" % names["stage-4"].text)
+	_check(str(names["stage-5"].text) == "5. 황금빛 사막", "stage-5 name from data: %s" % names["stage-5"].text)
+	_check(str(names["stage-8"].text) == "8. 얼어붙은 설원", "stage-8 name from data: %s" % names["stage-8"].text)
+	_check(str(names["stage-10"].text) == "10. 군주의 심연", "stage-10 name from data: %s" % names["stage-10"].text)
+	# Dotted path: 10 centers, stage-10 top-right (highest, rightmost).
+	var path = lobby.get("_map_path")
+	_check(path != null, "MapPath node exists")
+	_check(path.points.size() == 10, "path has 10 points (got %d)" % path.points.size())
+	if path.points.size() == 10:
+		var last: Vector2 = path.points[9]
+		var first: Vector2 = path.points[0]
+		_check(last.y < first.y and last.x > first.x, "stage-10 center is up-right of stage-1 (%s vs %s)" % [str(last), str(first)])
+	# Badge text always matches the state text (locked/cleared/available).
+	var states: Dictionary = lobby.get("_card_state_labels")
+	for sid in states.keys():
+		var n: int = int(str(sid).trim_prefix("stage-"))
+		_check(str(states[sid].text) == lobby._stage_state_text(sid, n), "%s badge matches state (%s)" % [sid, str(states[sid].text)])
+	# Selection: stage-1 selectable; a locked stage refuses with a message.
+	var gs: Node = get_tree().root.get_node_or_null("GameState")
+	var locked_sid: String = ""
+	for i in range(2, 11):
+		if not gs.is_stage_unlocked(i):
+			locked_sid = "stage-%d" % i
+			break
+	lobby._select_stage("stage-1")
+	_check(lobby.get("_selected_stage") == "stage-1", "stage-1 selects")
+	if locked_sid != "":
+		lobby._select_stage(locked_sid)
+		_check(lobby.get("_selected_stage") == "stage-1", "locked %s refuses selection" % locked_sid)
+		_check(str(lobby.get("_message_label").text) != "", "locked select shows a message")
+	# Selected island has the 3px glowing frame.
+	var sel_panel: PanelContainer = card_panels["stage-1"]
+	var sb: StyleBoxFlat = sel_panel.get_theme_stylebox("panel") as StyleBoxFlat
+	_check(sb != null and sb.border_width_left == 3, "selected island has 3px brass frame (got %s)" % str(sb.border_width_left if sb != null else -1))
+	# Preview + launch button live in the right panel.
+	_check(str(lobby.get("_preview_name").text) == "1. 푸른 초원", "preview shows selected stage")
+	var buttons: Array = _find(lobby, "Button")
+	var launch_found: bool = false
+	for b in buttons:
+		if b.text == "출전":
+			launch_found = true
+	_check(launch_found, "출전 button exists")
+	_finish()

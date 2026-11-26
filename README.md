@@ -20,6 +20,25 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   lobby (stage select + unlock), Soul Beads + regen, campaign carryover
   + checkpoint save, visual recipe book. Stages 2–10 are playable
   since M4 (below).
+- **Lobby world-map redesign (2026-11-26):** the card-grid lobby is now
+  a world map (`scripts/lobby.gd`, `scenes/lobby.tscn`): the 10 stages
+  are terrain islands along one winding dotted path (serpentine: bottom
+  row 1–4 left→right, middle row 5–7 right→left, top row 8–10
+  left→right), cleared islands get a green check + gold 클리어 banner,
+  locked islands are dimmed with a 🔒 잠김 badge, the selected island
+  gets a glowing 3px brass frame. Right preview panel (stage art +
+  name + waves + state) with the big golden 출전 button bottom-right;
+  Soul Beads top-left, ad / recipe / gallery buttons top-right.
+  Sequential unlock, bead economy and the recipe/gallery overlays are
+  unchanged. Verified by `tests/lobby_probe.gd` (LOBBY_PROBE_OK, 105
+  checks: 10 island names/waves vs `data/stages.json`, fresh-save
+  unlock, preview waves per stage, dotted path with 10 centers) and
+  real-render screenshots (`tools/lobby_shot.sh` →
+  `~/workspace/lobby-verification/lobby_shot.png`, 1280×720). Lobby
+  draw calls are 191–193 in the real render — under the 200 bar, but
+  with only ~7 headroom. Islands are still rectangular cards (not
+  organic terrain shapes) and locked islands have no chains yet; see
+  GDD ch. 22 for the honest gap list.
 - **Balance pass (2026-11-25, Stage-1 playtest feedback):** economy
   loosened — start mana 90 → 105, wave-clear bonus base 14 → 18, kill
   rewards basic/fast 1 → 2, tank/special 2 → 3 (first fusion ~waves
@@ -171,7 +190,8 @@ so iPad Safari taps arrive as mouse events. The old HUD text buttons
 
 ```
 project.godot          Godot 4.4, GL Compatibility renderer, landscape
-scenes/main.tscn       Battle scene (any stage 1-10) + lobby
+scenes/main.tscn       Battle scene (any stage 1-10)
+scenes/lobby.tscn      World-map lobby (10 stage islands + dotted path)
 scripts/
   data_loader.gd       JSON data loading + validation
   battle.gd            Terrain gen, camera, game loop, combat, HUD,
