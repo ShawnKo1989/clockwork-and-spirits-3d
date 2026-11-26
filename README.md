@@ -164,6 +164,36 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   the meadow shows; islands are still separate miniatures; chains
   are a thin zigzag; the launch button is still the plaque inside
   the panel, not the reference's oval gear button.
+- **Lobby polish round (2026-11-26):** user review of the ch. 26 lobby
+  asked for 4 changes, all in `scripts/lobby.gd` (+302/−31) + tests.
+  (1) Logo shrunk ~15%: 300×98 → **255×83** top-center. (2) Preview
+  panel now shows per-stage **concept art** (`assets/art/concept/
+  concept-stageN.webp`, 1920×1280 WebP, 438–671 KB each) — each image
+  shows the stage's environment and 2–3 of its real roster mobs
+  (from `data/enemies.json`, nothing invented; S1 leaf slime / wind
+  rabbit / boar … S10 abyss shard soldier / colossus / Lord of the
+  Abyss). The battlefield art stays in the game; only the lobby
+  preview switched. Missing concept art falls back to bg-stage art,
+  then preview-stageN.webp (`_resolve_preview_art_path`). (3) Preview
+  art edges are feathered with a `canvas_item` shader (UV smoothstep
+  fade ~10% + 0.22 vignette) so the art blends into the panel; the
+  info chip is a separate node and stays fully opaque. (4) Smooth
+  feel: hover lift (~1.05 scale + brightness, 0.12s) on the bead
+  panel, all 3 icon buttons, launch button and all 10 islands;
+  press feedback = `audio/click.wav` + scale 0.96 bounce (~0.17s);
+  stage-select crossfades the preview (0.13s out → swap → 0.18s in,
+  ~0.31s total, rapid re-clicks restart from current alpha). Draw
+  calls unchanged: **134 / 124** (shader and tweens cost 0). Re-verified:
+  `tests/lobby_probe.gd` LOBBY_PROBE_OK (231 — new polish checks),
+  `tests/lobby_worldmap_test.tscn` LOBBY_PROBE_OK (125),
+  `tests/smoke_test.gd` SMOKE_TEST_OK; renders at
+  `~/workspace/lobby-verification/lobby_shot.png`,
+  `lobby_shot_cleared.png`, `lobby_shot_stage10.png` (stage-10 shot
+  added to `tests/lobby_shot.gd`). Honest gaps (GDD ch. 27): 3:2 art
+  is cropped left/right by the portrait panel; the feather is most
+  visible at the art's bottom edge; hover/click/crossfade feel is
+  verified headlessly (paths + tweens + sound calls) and needs the
+  user's hands to judge.
 - **Balance pass (2026-11-25, Stage-1 playtest feedback):** economy
   loosened — start mana 90 → 105, wave-clear bonus base 14 → 18, kill
   rewards basic/fast 1 → 2, tank/special 2 → 3 (first fusion ~waves

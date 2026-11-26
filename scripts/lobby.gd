@@ -39,14 +39,30 @@ extends Control
 ## gallery-book.png, launch-frame.png (v2 frame, 866x288).
 ## The map is full-bleed on the key-art clockwork background — no
 ## dark panel box behind the islands (removed 2026-11-26).
-## PREVIEW PANEL (redesign 2026-11-26): the right panel shows the
-## stage's full battlefield art (assets/art/stages/bg-stageN.webp,
-## 1920x1280 isometric terrain — the same art the battle uses),
-## FULL-BLEED across the panel width, cover-fit center-cropped, with
-## a dark-translucent info chip overlaid top-left (drawn difficulty
-## stars + label, waves / entrances / gimmick). The island miniature
-## is gone from the panel (it stays on the map itself). Below the art:
-## stage name, waves + clear status, golden launch frame — unchanged.
+## PREVIEW PANEL (redesign 2026-11-26, concept art 2026-11-26):
+## the right panel shows the stage's CONCEPT art
+## (assets/art/concept/concept-stageN.webp — the stage image + the
+## mobs that appear there), NOT the playable battlefield terrain:
+## the panel previews the stage's concept, the battle shows the map.
+## If the concept file is not there yet, fall back to the full
+## battlefield art (bg-stageN.webp), then preview-stageN.webp —
+## never a broken/missing texture (see _resolve_preview_art_path).
+## FULL-BLEED across the panel width, cover-fit center-cropped,
+## with a canvas_item feather shader fading the art's edges into
+## the panel (see PREVIEW_FEATHER_SHADER_CODE) and a
+## dark-translucent info chip overlaid top-left (drawn difficulty
+## stars + label, waves / entrances / gimmick). The chip is a
+## separate node above the art: the shader never touches it, so it
+## stays fully opaque. The island miniature is gone from the panel
+## (it stays on the map itself). Below the art: stage name, waves +
+## clear status, golden launch frame — unchanged.
+## SMOOTH FEEL (polish round 2026-11-26): every lobby button and
+## island lifts on hover (scale ~1.05, ~0.12s tween), every press
+## plays the UI click sound (audio/click.wav) plus a quick
+## scale-down press effect, and changing stages crossfades the
+## preview (fade out ~0.13s, swap, fade in ~0.18s — "스르륵");
+## rapid re-clicks kill/restart the in-flight tween so the panel
+## can never be left invisible (see _crossfade_preview).
 
 const FONT_KR: Font = preload("res://fonts/NotoSansKR-Regular.otf")
 const FONT_KR_BOLD: Font = preload("res://fonts/NotoSansKR-Bold.otf")
@@ -54,6 +70,9 @@ const FONT_KR_BOLD: Font = preload("res://fonts/NotoSansKR-Bold.otf")
 # the editor's global class cache to be rebuilt, and headless runs do
 # not reliably refresh it — the preload resolves either way.
 const AdService = preload("res://scripts/ad_service.gd")
+# Same reason as AdService above: the bare class name does not
+# reliably resolve in headless/standalone script checks.
+const SoundManager = preload("res://scripts/sound_manager.gd")
 
 ## Tower illustration files from the mockup (tower id -> art stem).
 ## Only 13 towers have illustrations; the rest use the 3D model preview.
@@ -117,11 +136,40 @@ const ISLAND_CENTER_OFFSET := Vector2(115, 74)
 const LOCKED_DIM := Color(0.70, 0.70, 0.74)
 ## Transparent island miniatures (user-supplied bg-removed art).
 const ISLAND_ART_FMT := "res://assets/art/lobby-islands/lobby_stage%d-removebg.png"
-## Preview-panel art: the full per-stage battlefield terrain
-## (1920x1280). All 10 exist (verified 2026-11-26); if one ever goes
-## missing, fall back to the old preview-stageN.webp (stages 1–4 only).
+## Preview-panel art: the per-stage CONCEPT art
+## (assets/art/concept/concept-stageN.webp — stage image + the mobs
+## that appear there, generated separately). If a concept file is
+## not there yet, fall back to the full battlefield terrain
+## (bg-stageN.webp), then the old preview-stageN.webp (stages 1–4
+## only) — see _resolve_preview_art_path, which never returns a
+## path that does not exist unless all three are missing.
+const PREVIEW_CONCEPT_FMT := "res://assets/art/concept/concept-stage%d.webp"
 const PREVIEW_ART_FMT := "res://assets/art/stages/bg-stage%d.webp"
 const PREVIEW_ART_FALLBACK_FMT := "res://assets/art/stages/preview-stage%d.webp"
+## Feather shader for the preview art (polish round 2026-11-26):
+## fades alpha near the borders (smoothstep, ~10% of width/height)
+## plus a subtle dark vignette, so the art blends into the panel
+## instead of reading as a hard full rectangle. UV-based only, no
+## textures or screen reads — works in gl_compatibility. Applied
+## ONLY to _preview_art's material: the info chip is a separate
+## node above the art and is never faded by this shader.
+const PREVIEW_FEATHER_SHADER_CODE := """
+shader_type canvas_item;
+
+uniform float fade_x : hint_range(0.0, 0.45) = 0.10;
+uniform float fade_y : hint_range(0.0, 0.45) = 0.10;
+uniform float vignette : hint_range(0.0, 1.0) = 0.22;
+
+void fragment() {
+	vec4 tex = texture(TEXTURE, UV);
+	float fx = smoothstep(0.0, fade_x, UV.x) * smoothstep(1.0, 1.0 - fade_x, UV.x);
+	float fy = smoothstep(0.0, fade_y, UV.y) * smoothstep(1.0, 1.0 - fade_y, UV.y);
+	float edge = fx * fy;
+	float d = distance(UV, vec2(0.5, 0.5));
+	float vig = 1.0 - vignette * smoothstep(0.35, 0.75, d);
+	COLOR = vec4(tex.rgb * vig, tex.a * edge);
+}
+"""
 ## Difficulty ratings (PROPOSAL 2026-11-26 — NOT user-approved yet:
 ## first-pass guess from wave counts + gimmicks, adjust when
 ## playtesting says otherwise). Stars S1–S10 = 1,1,2,2,3,3,4,4,5,5.
@@ -359,6 +407,20 @@ var _preview_name: Label = null
 var _preview_info: Label = null
 var _selected_stage: String = "stage-1"
 var _refresh_timer: float = 0.0
+# Polish round 2026-11-26: nodes the tests (and the hover/press
+# wiring) need by name, the click SFX, and the hover/press +
+# crossfade tween bookkeeping.
+var _logo: TextureRect = null
+var _beads_panel: PanelContainer = null
+var _icon_buttons: Array = [] # VBoxContainer per top-right icon button
+var _launch_wrap: Control = null
+var _launch_button: Button = null
+var _sound: SoundManager = null
+var _click_plays: int = 0 # times _play_click ran (test-visible)
+var _hover_tweens: Dictionary = {} # Control -> Tween (hover or press)
+var _hover_state: Dictionary = {} # Control -> bool (mouse inside now)
+var _hover_lift: Dictionary = {} # Control -> float (hover scale)
+var _preview_fade_tween: Tween = null
 
 var _recipe_overlay: Control = null
 var _recipe_vbox: VBoxContainer = null
@@ -374,6 +436,10 @@ func _ready() -> void:
 	ThemeDB.fallback_font = FONT_KR
 	_gs = get_tree().root.get_node_or_null("GameState")
 	_gs.settle_beads()
+	# Own SoundManager instance (same pattern as battle.gd — it is
+	# not an autoload): the lobby's click SFX comes from here.
+	_sound = SoundManager.new()
+	add_child(_sound)
 	data = DataLoader.new()
 	if not data.load_all():
 		push_error("Lobby: failed to load game data")
@@ -407,6 +473,9 @@ func _make_button(text: String, primary: bool = false) -> Button:
 		DesignTokens.style_button_secondary(b)
 	b.text = text
 	b.focus_mode = Control.FOCUS_NONE
+	# Every lobby button gets the click sound + press effect
+	# (polish round 2026-11-26).
+	b.pressed.connect(_on_lobby_button_pressed.bind(b))
 	return b
 
 
@@ -463,6 +532,13 @@ func _make_icon_button(tex_path: String, label_text: String, on_pressed: Callabl
 	btn.set_anchors_preset(Control.PRESET_FULL_RECT)
 	btn.pressed.connect(on_pressed)
 	wrap.add_child(btn)
+	# Click sound + press effect on the whole vbox (icon + label
+	# scale together), hover lift on the vbox too (polish round
+	# 2026-11-26). The vbox's own mouse_filter is STOP, so it emits
+	# mouse_entered/exited; the Button child still gets the click.
+	btn.pressed.connect(_on_lobby_button_pressed.bind(vbox))
+	_wire_hover(vbox)
+	_icon_buttons.append(vbox)
 	var lab: Label = _make_label()
 	lab.add_theme_font_size_override("font_size", 13)
 	lab.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
@@ -510,6 +586,139 @@ func _load_texture(path: String) -> Texture2D:
 	if not ResourceLoader.exists(path):
 		return null
 	return load(path) as Texture2D
+
+
+## Preview-art source (polish round 2026-11-26): concept art first,
+## then the battlefield art, then the old preview art. Returns the
+## first path that actually exists — never a missing texture.
+func _resolve_preview_art_path(n: int) -> String:
+	var concept: String = PREVIEW_CONCEPT_FMT % n
+	if ResourceLoader.exists(concept):
+		return concept
+	var bg: String = PREVIEW_ART_FMT % n
+	if ResourceLoader.exists(bg):
+		return bg
+	return PREVIEW_ART_FALLBACK_FMT % n
+
+
+## Feather shader material for the preview art (see
+## PREVIEW_FEATHER_SHADER_CODE): soft-fades the art's edges into
+## the panel. Built once per lobby; a shader costs no extra draw
+## calls, only the one TextureRect draw.
+static func _make_preview_fade_material() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = PREVIEW_FEATHER_SHADER_CODE
+	var mat := ShaderMaterial.new()
+	mat.shader = sh
+	return mat
+
+
+## UI click sound (audio/click.wav via this lobby's SoundManager).
+## _click_plays counts the calls so tests can verify the press path
+## headless (no audio device is needed to prove the call ran).
+func _play_click() -> void:
+	_click_plays += 1
+	if _sound != null:
+		_sound.play("click")
+
+
+## Shared press handler for every lobby button: click sound plus a
+## quick scale-down press effect. `root` is the visual root to
+## scale — the button itself for plain Buttons, the vbox/wrap for
+## icon/launch buttons (so frame + label scale together with the
+## text). Connected in _make_button / _make_icon_button / launch.
+func _on_lobby_button_pressed(root: Control) -> void:
+	_press_feedback(root)
+
+
+func _press_feedback(c: Control) -> void:
+	_play_click()
+	if c == null:
+		return
+	var old: Tween = _hover_tweens.get(c, null)
+	if old is Tween and old.is_valid():
+		old.kill()
+	c.pivot_offset = c.size * 0.5
+	# Bounce back to the hover lift if the mouse is still over the
+	# control, else to 1.0 — the press never leaves the control
+	# stuck small or big.
+	var target: float = 1.0
+	if bool(_hover_state.get(c, false)):
+		target = float(_hover_lift.get(c, 1.05))
+	var tw := create_tween()
+	tw.tween_property(c, "scale", Vector2(0.96, 0.96), 0.05).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_property(c, "scale", Vector2(target, target), 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_hover_tweens[c] = tw
+
+
+## Hover lift (polish round 2026-11-26): on mouse_entered, tween a
+## subtle scale lift + brightness lift (~0.12s); on mouse_exited,
+## tween back. The control's own mouse_filter must let the events
+## through — PanelContainer / Button / VBoxContainer default to
+## MOUSE_FILTER_STOP, so they emit mouse_entered natively; children
+## that must not block clicks keep MOUSE_FILTER_IGNORE (the hover
+## still fires on the parent, which is rect-based, not topmost-based).
+func _wire_hover(c: Control, lift: float = 1.05) -> void:
+	_hover_lift[c] = lift
+	_hover_state[c] = false
+	c.mouse_entered.connect(_on_hover_entered.bind(c))
+	c.mouse_exited.connect(_on_hover_exited.bind(c))
+
+
+func _on_hover_entered(c: Control) -> void:
+	_hover_state[c] = true
+	_apply_hover_lift(c, true)
+
+
+func _on_hover_exited(c: Control) -> void:
+	_hover_state[c] = false
+	_apply_hover_lift(c, false)
+
+
+func _apply_hover_lift(c: Control, lifted: bool) -> void:
+	var old: Tween = _hover_tweens.get(c, null)
+	if old is Tween and old.is_valid():
+		old.kill()
+	c.pivot_offset = c.size * 0.5
+	var lift: float = float(_hover_lift.get(c, 1.05)) if lifted else 1.0
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(c, "scale", Vector2(lift, lift), 0.12).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(c, "modulate", Color(1.08, 1.08, 1.08) if lifted else Color.WHITE, 0.12).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_hover_tweens[c] = tw
+
+
+## Preview crossfade (polish round 2026-11-26): fade the preview
+## art + info content 1→0 (~0.13s), run `swap` (which replaces the
+## content), then fade 0→1 (~0.18s) — total ~0.3s, "스르륵". A
+## rapid re-click kills the in-flight tween and restarts from the
+## CURRENT alpha (no snap, no stacked tweens), so the panel can
+## never be left invisible. The fade uses self_modulate on the art
+## (modulate stays reserved for the locked dim) and modulate on the
+## chip + name/info labels; the launch button and message label are
+## not faded.
+func _crossfade_preview(swap: Callable) -> void:
+	if _preview_art == null:
+		swap.call()
+		return
+	if _preview_fade_tween != null and _preview_fade_tween.is_valid():
+		_preview_fade_tween.kill()
+	var start_a: float = clampf(_preview_art.self_modulate.a, 0.0, 1.0)
+	_preview_fade_tween = create_tween()
+	_preview_fade_tween.tween_method(_set_preview_fade, start_a, 0.0, 0.13).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	_preview_fade_tween.tween_callback(swap)
+	_preview_fade_tween.tween_method(_set_preview_fade, 0.0, 1.0, 0.18).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+
+func _set_preview_fade(a: float) -> void:
+	var v: float = clampf(a, 0.0, 1.0)
+	if _preview_art != null:
+		_preview_art.self_modulate = Color(1, 1, 1, v)
+	if _preview_overlay != null:
+		_preview_overlay.modulate = Color(1, 1, 1, v)
+	if _preview_name != null:
+		_preview_name.modulate = Color(1, 1, 1, v)
+	if _preview_info != null:
+		_preview_info.modulate = Color(1, 1, 1, v)
 
 
 ## Equal-visual-area island display size (fix round 2026-11-26).
@@ -607,6 +816,10 @@ func _build_ui() -> void:
 	var beads_panel := PanelContainer.new()
 	beads_panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 8))
 	beads_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	# Hover lift (polish round 2026-11-26): the beads panel is not
+	# a button, but it gets the same lift as the buttons.
+	_wire_hover(beads_panel)
+	_beads_panel = beads_panel
 	top.add_child(beads_panel)
 	var beads_row := HBoxContainer.new()
 	beads_row.add_theme_constant_override("separation", 10)
@@ -634,7 +847,8 @@ func _build_ui() -> void:
 	# replaces the old text title — no duplicate title text, and
 	# no separate subtitle label (the subtitle is part of the
 	# image). Alpha-cropped to its content bbox (702x229, 3.07:1)
-	# and shown at 300x98 top-center: prominent, but clear of the
+	# and shown at 255x83 top-center (polish round 2026-11-26:
+	# shrunk ~15% from 300x98): prominent, but clear of the
 	# beads (left) and the icon buttons (right). The
 	# CenterContainer claims the middle space so the logo stays
 	# centered between them.
@@ -645,8 +859,9 @@ func _build_ui() -> void:
 	logo.texture = _load_texture(str(UI_ART["logo"]))
 	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	logo.custom_minimum_size = Vector2(300, 98)
+	logo.custom_minimum_size = Vector2(255, 83)
 	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_logo = logo
 	title_center.add_child(logo)
 	top.add_child(_make_icon_button(str(UI_ART["ad"]), AdService.ad_button_text(), _on_ad_button_pressed))
 	top.add_child(_make_icon_button(str(UI_ART["recipe"]), "조합식", _open_recipe_book))
@@ -660,14 +875,15 @@ func _build_ui() -> void:
 	_build_world_map(main)
 
 	# Selected stage preview panel (right) with the big launch button.
-	# 320px wide. REDESIGN 2026-11-26: the art is the stage's full
-	# battlefield terrain (bg-stageN.webp), FULL-BLEED across the
-	# panel width — cover-fit, center-cropped, no dark bars. The
-	# panel stylebox has 0 content margins so the art touches the
-	# panel edges; a 1px MarginContainer around the art keeps the
-	# brass border visible at the rounded corners. The info chip
-	# (stars + difficulty + waves/entrances/gimmick) is overlaid on
-	# the art's top-left. Below the art, in a padded inner vbox:
+	# 320px wide. REDESIGN 2026-11-26: the art is the stage's
+	# CONCEPT art (concept-stageN.webp, bg-stageN.webp fallback),
+	# FULL-BLEED across the panel width — cover-fit, center-cropped,
+	# no dark bars — with a feather shader softening its edges into
+	# the panel. The panel stylebox has 0 content margins so the art
+	# touches the panel edges; a 1px MarginContainer around the art
+	# keeps the brass border visible at the rounded corners. The info
+	# chip (stars + difficulty + waves/entrances/gimmick) is overlaid
+	# on the art's top-left. Below the art, in a padded inner vbox:
 	# stage name, waves + clear status, launch frame — unchanged.
 	var preview_panel := PanelContainer.new()
 	preview_panel.custom_minimum_size = Vector2(320, 0)
@@ -706,6 +922,10 @@ func _build_ui() -> void:
 	_preview_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	_preview_art.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_preview_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# Feather shader (polish round 2026-11-26): soft-fades the
+	# art's edges into the panel. The info chip below is a separate
+	# sibling node, so the shader never touches it.
+	_preview_art.material = _make_preview_fade_material()
 	art_wrap.add_child(_preview_art)
 	# Info chip overlaid top-left on the art: drawn stars +
 	# difficulty label on the first row, waves / entrances / gimmick
@@ -768,6 +988,11 @@ func _build_ui() -> void:
 	# wrap (empty styleboxes, dark text on the light-gold plaque).
 	var launch_wrap := Control.new()
 	launch_wrap.custom_minimum_size = Vector2(296, 98)
+	# Hover lift + press effect on the wrap (frame + text scale
+	# together — hovering only the Button would grow the text
+	# without its golden frame). Polish round 2026-11-26.
+	_wire_hover(launch_wrap)
+	_launch_wrap = launch_wrap
 	lower_vbox.add_child(launch_wrap)
 	var launch_frame := TextureRect.new()
 	launch_frame.texture = _load_texture(str(UI_ART["launch"]))
@@ -791,6 +1016,8 @@ func _build_ui() -> void:
 	launch_button.focus_mode = Control.FOCUS_NONE
 	launch_button.set_anchors_preset(Control.PRESET_FULL_RECT)
 	launch_button.pressed.connect(_on_launch_pressed)
+	launch_button.pressed.connect(_on_lobby_button_pressed.bind(launch_wrap))
+	_launch_button = launch_button
 	launch_wrap.add_child(launch_button)
 	_message_label = _make_label()
 	_message_label.add_theme_font_size_override("font_size", 16)
@@ -914,6 +1141,11 @@ func _build_stage_card(s: Dictionary, parent: Control, pos: Vector2) -> void:
 	state_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	badge.add_child(state_l)
 	panel.gui_input.connect(_on_row_gui_input.bind(sid))
+	# Hover lift before selection (polish round 2026-11-26): a
+	# touch smaller than buttons (1.04) — the islands are already
+	# large. All inner children ignore the mouse, so hover/click
+	# reach the panel itself.
+	_wire_hover(panel, 1.04)
 	parent.add_child(panel)
 	_card_panels[sid] = panel
 	_card_art[sid] = art
@@ -958,6 +1190,11 @@ func _stage_state_text(sid: String, n: int) -> String:
 
 
 func _refresh_stage_rows() -> void:
+	_refresh_island_states()
+	_refresh_preview()
+
+
+func _refresh_island_states() -> void:
 	for s in data.stages:
 		var sid: String = str(s.get("id", ""))
 		var n: int = _gs.stage_number(sid)
@@ -1013,7 +1250,6 @@ func _refresh_stage_rows() -> void:
 		var glow: TextureRect = _card_glow.get(sid)
 		if glow != null:
 			glow.visible = (sid == _selected_stage)
-	_refresh_preview()
 
 
 func _refresh_preview() -> void:
@@ -1023,12 +1259,12 @@ func _refresh_preview() -> void:
 	if s.is_empty():
 		return
 	var n: int = _gs.stage_number(_selected_stage)
-	# Full battlefield art (bg-stageN.webp), with the old
-	# preview-stageN.webp as fallback (stages 1–4 only).
-	var tex: Texture2D = _load_texture(PREVIEW_ART_FMT % n)
-	if tex == null:
-		tex = _load_texture(PREVIEW_ART_FALLBACK_FMT % n)
-	_preview_art.texture = tex
+	# Concept art first, then the battlefield art, then the old
+	# preview art (see _resolve_preview_art_path — never a missing
+	# texture). The feather shader on _preview_art softens the
+	# edges; the locked dim below is the art's modulate, which the
+	# crossfade's self_modulate does not disturb.
+	_preview_art.texture = _load_texture(_resolve_preview_art_path(n))
 	if not _gs.is_stage_unlocked(n):
 		# Same light locked dim as the map islands (see above).
 		_preview_art.modulate = LOCKED_DIM
@@ -1068,6 +1304,10 @@ func _on_row_gui_input(event: InputEvent, sid: String) -> void:
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
 		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			# Click sound + press effect on the island (polish
+			# round 2026-11-26), then select. The press feedback
+			# runs even for a locked stage — the click happened.
+			_press_feedback(_card_panels.get(sid, null) as Control)
 			_select_stage(sid)
 
 
@@ -1077,7 +1317,11 @@ func _select_stage(sid: String) -> void:
 		_show_message("이전 스테이지를 클리어해야 합니다")
 		return
 	_selected_stage = sid
-	_refresh_stage_rows()
+	# Island glow/badges update immediately (selection feedback);
+	# the preview panel crossfades to the new stage ("스르륵") —
+	# it must NOT swap instantly (see _crossfade_preview).
+	_refresh_island_states()
+	_crossfade_preview(_refresh_preview)
 	_show_message("")
 
 

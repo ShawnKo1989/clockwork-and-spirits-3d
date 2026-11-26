@@ -63,18 +63,33 @@ func _ready() -> void:
 		lobby.call("_refresh_stage_rows")
 	if lobby.has_method("_select_stage"):
 		lobby.call("_select_stage", "stage-3")
+	# The preview crossfades on select (polish round 2026-11-26,
+	# ~0.31s): wait it out or the shot catches the panel mid-fade.
+	await get_tree().create_timer(0.5).timeout
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var draws2: int = RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
 	print("[drawcalls] lobby real-render draw calls, cleared-state frame: %d" % draws2)
 	var ok2: bool = _capture(OUT_DIR + "/lobby_shot_cleared.png")
 
+	# Third shot: stage 10 selected (dark concept art + chip readability).
+	_gs.cleared_stages = ["stage-1", "stage-2", "stage-3", "stage-4", "stage-5", "stage-6", "stage-7", "stage-8", "stage-9"]
+	_gs.selected_stage = "stage-10"
+	if lobby.has_method("_refresh_stage_rows"):
+		lobby.call("_refresh_stage_rows")
+	if lobby.has_method("_select_stage"):
+		lobby.call("_select_stage", "stage-10")
+	await get_tree().create_timer(0.5).timeout
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var ok3: bool = _capture(OUT_DIR + "/lobby_shot_stage10.png")
+
 	_restore()
-	if ok1 and ok2:
+	if ok1 and ok2 and ok3:
 		print("LOBBY_SHOT_OK")
 		get_tree().quit(0)
 	else:
-		print("LOBBY_SHOT_FAIL: shot1=%s shot2=%s" % [str(ok1), str(ok2)])
+		print("LOBBY_SHOT_FAIL: shot1=%s shot2=%s shot3=%s" % [str(ok1), str(ok2), str(ok3)])
 		get_tree().quit(1)
 
 

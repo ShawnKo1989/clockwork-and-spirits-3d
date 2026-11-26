@@ -26,8 +26,16 @@ These images come from the 2D design mockup
   `launch-frame.png` (v2 frame — the clean empty plaque, 866×288,
   NOT the v1 frame), `game-logo.png` (the golden clockwork
   "태엽과 정령 / 융합 타워 디펜스" logo, 1003×249 source
-  alpha-cropped to its content bbox 702×229, shown 300×98
-  top-center as the lobby title).
+  alpha-cropped to its content bbox 702×229, shown 255×83
+  top-center as the lobby title since the 2026-11-26 polish round —
+  was 300×98 before).
+- `concept/concept-stage1-10.webp` — per-stage concept art for the
+  lobby preview panel (2026-11-26 polish round, 1920×1280 WebP,
+  438–671 KB each): each stage's environment + 2–3 of its real
+  roster mobs (S1 leaf slime / wind rabbit / boar … S10 abyss shard
+  soldier / colossus / Lord of the Abyss). The battlefield art
+  stays in the game; only the lobby preview uses these. See
+  `concept/MANIFEST.md` for the per-stage mob list.
 
 ## GitHub snapshot pushes do NOT include these files
 

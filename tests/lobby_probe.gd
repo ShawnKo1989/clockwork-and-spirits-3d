@@ -182,6 +182,10 @@ func _run_checks() -> void:
 			var eo: Array = EXPECT_OVERLAY[ei]
 			var ed: Array = EXPECT_DIFF[ei]
 			lobby.call("_select_stage", str(e[0]))
+			# The preview crossfades (polish round 2026-11-26):
+			# the text swaps ~0.13s after the call, so wait out
+			# the ~0.31s fade before asserting the new content.
+			await get_tree().create_timer(0.45).timeout
 			_check(pv_n != null and str(pv_n.text).contains(str(e[1])), "preview name for %s is '%s'" % [str(e[0]), str(e[1])])
 			_check(pv_i != null and str(pv_i.text).contains("%d웨이브" % int(e[2])), "preview info for %s shows '%d웨이브'" % [str(e[0]), int(e[2])])
 			_check(pv_ov != null and str(pv_ov.text).contains("입구 %d개" % int(eo[1])), "preview overlay for %s shows '입구 %d개'" % [str(e[0]), int(eo[1])])
@@ -230,8 +234,11 @@ func _run_checks() -> void:
 	_check(pv_name != null and str(pv_name.text).contains("푸른 초원"), "preview name shows stage 1 (푸른 초원)")
 	_check(pv_info != null and str(pv_info.text).contains("10웨이브"), "preview info shows 10웨이브")
 	_check(pv_art != null, "preview art node exists")
-	_check(pv_art != null and pv_art.texture != null, "preview art texture loads (stage-1 bg art)")
-	_check(pv_art != null and pv_art.texture != null and str(pv_art.texture.resource_path).contains("bg-stage1.webp"), "preview art is bg-stage1.webp (got %s)" % str(pv_art.texture.resource_path if pv_art != null and pv_art.texture != null else "none"))
+	_check(pv_art != null and pv_art.texture != null, "preview art texture loads (stage-1 concept or bg art)")
+	var pv_path: String = str(pv_art.texture.resource_path) if pv_art != null and pv_art.texture != null else "none"
+	# Concept art wins when present (polish round 2026-11-26);
+	# bg-stage1.webp is the fallback while it is still generating.
+	_check(pv_path.contains("bg-stage1.webp") or pv_path.contains("concept-stage1.webp"), "preview art is concept- or bg-stage1.webp (got %s)" % pv_path)
 	_check(pv_art != null and pv_art.stretch_mode == TextureRect.STRETCH_KEEP_ASPECT_COVERED, "preview art is cover-fit (no letterboxing)")
 	var pv_ov2: Label = lobby.get("_preview_overlay_info")
 	_check(pv_ov2 != null and str(pv_ov2.text).contains("10웨이브") and str(pv_ov2.text).contains("입구 1개"), "preview overlay shows waves + entrances (got '%s')" % str(pv_ov2.text if pv_ov2 != null else "none"))
@@ -278,11 +285,145 @@ func _run_checks() -> void:
 	else:
 		print("[worldmap] not present — old card-grid lobby, world-map checks skipped")
 
+	# --- Polish round 2026-11-26: logo size, concept art +
+	# fallback, feather shader, hover/press, preview crossfade.
+	await _run_polish_checks(lobby)
+
 	# --- Draw calls (M1 bar: < 200, same as battle).
 	await get_tree().process_frame
 	var draws: int = RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
 	print("[drawcalls] lobby draw calls in frame: %d" % draws)
 	_check(draws < 200, "lobby draw calls < 200 (got %d)" % draws)
+
+
+## Polish round 2026-11-26 checks (see the task): logo ~255x83,
+## concept-art path with fallback, feather shader on the art only,
+## hover wired on all lobby buttons + islands (plus a functional
+## lift check), press plays the click sound, _select_stage starts
+## a fade tween and the panel ends fully visible (incl. rapid
+## re-clicks).
+func _run_polish_checks(lobby: Control) -> void:
+	# 1. Logo display size ~255x83 (shrunk ~15% from 300x98).
+	var logo: TextureRect = lobby.get("_logo")
+	_check(logo != null, "polish: logo node registered (_logo)")
+	if logo != null:
+		var lsz: Vector2 = logo.custom_minimum_size
+		_check(absf(lsz.x - 255.0) < 1.0 and absf(lsz.y - 83.0) < 1.0, "polish: logo display size ~255x83 (got %s)" % str(lsz))
+
+	# 2. Concept-art path format with graceful fallback.
+	_check(str(Lobby.PREVIEW_CONCEPT_FMT).contains("concept-stage%d"), "polish: concept art format is concept-stage%%d (got %s)" % str(Lobby.PREVIEW_CONCEPT_FMT))
+	var concept_exists: bool = ResourceLoader.exists("res://assets/art/concept/concept-stage1.webp")
+	var resolved: String = str(lobby.call("_resolve_preview_art_path", 1))
+	if concept_exists:
+		_check(resolved.contains("concept-stage1.webp"), "polish: concept art exists and resolver picks it (got %s)" % resolved)
+	else:
+		print("[polish] concept art not present yet — fallback path exercised")
+		_check(resolved.contains("bg-stage1.webp"), "polish: no concept art yet, resolver falls back to bg-stage1.webp (got %s)" % resolved)
+		_check(not resolved.contains("concept-stage"), "polish: fallback path is a file that exists (no missing texture)")
+
+	# 3. Feather shader on the preview art; chip untouched.
+	var pv_art: TextureRect = lobby.get("_preview_art")
+	_check(pv_art != null and pv_art.material is ShaderMaterial, "polish: preview art has a feather shader material")
+	if pv_art != null and pv_art.material is ShaderMaterial:
+		var code: String = (pv_art.material as ShaderMaterial).shader.code
+		_check(code.contains("smoothstep") and code.contains("shader_type canvas_item"), "polish: preview shader is a canvas_item smoothstep edge fade")
+	var chip: PanelContainer = lobby.get("_preview_overlay")
+	_check(chip != null and chip.material == null, "polish: info chip has NO shader (stays opaque)")
+	_check(chip != null and chip.modulate.a >= 0.99, "polish: info chip fully opaque (modulate.a %s)" % str(chip.modulate.a if chip != null else -1))
+
+	# 4. Hover wired on every lobby button + island (connections),
+	# and functionally lifting on one island + the launch wrap.
+	var hover_targets: Array = []
+	var beads_panel: Control = lobby.get("_beads_panel")
+	if beads_panel != null:
+		hover_targets.append(["bead panel", beads_panel])
+	var icon_btns: Array = lobby.get("_icon_buttons")
+	_check(icon_btns.size() == 3, "polish: 3 top-right icon buttons registered (got %d)" % icon_btns.size())
+	for ib in icon_btns:
+		hover_targets.append(["icon button", ib])
+	var launch_wrap: Control = lobby.get("_launch_wrap")
+	if launch_wrap != null:
+		hover_targets.append(["launch wrap", launch_wrap])
+	var card_panels: Dictionary = lobby.get("_card_panels")
+	for sid in card_panels.keys():
+		hover_targets.append(["island %s" % str(sid), card_panels[sid]])
+	for ht in hover_targets:
+		var node: Control = ht[1]
+		_check(node.get_signal_connection_list("mouse_entered").size() >= 1, "polish: hover enter connected on %s" % str(ht[0]))
+		_check(node.get_signal_connection_list("mouse_exited").size() >= 1, "polish: hover exit connected on %s" % str(ht[0]))
+	var island1: Control = card_panels.get("stage-1")
+	if island1 != null:
+		island1.mouse_entered.emit()
+		await get_tree().create_timer(0.25).timeout
+		_check(island1.scale.x > 1.02, "polish: island hover lifts scale (got %.3f)" % island1.scale.x)
+		island1.mouse_exited.emit()
+		await get_tree().create_timer(0.25).timeout
+		_check(absf(island1.scale.x - 1.0) < 0.02, "polish: island hover exit restores scale (got %.3f)" % island1.scale.x)
+	if launch_wrap != null:
+		launch_wrap.mouse_entered.emit()
+		await get_tree().create_timer(0.25).timeout
+		_check(launch_wrap.scale.x > 1.02, "polish: launch hover lifts scale (got %.3f)" % launch_wrap.scale.x)
+		launch_wrap.mouse_exited.emit()
+		await get_tree().create_timer(0.25).timeout
+		_check(absf(launch_wrap.scale.x - 1.0) < 0.02, "polish: launch hover exit restores scale (got %.3f)" % launch_wrap.scale.x)
+
+	# 5. Press plays the click sound (audio/click.wav) + press
+	# effect is wired on the launch + icon buttons.
+	var snd = lobby.get("_sound")
+	_check(snd != null, "polish: lobby has a SoundManager (_sound)")
+	if snd != null:
+		_check(snd.has_stream("click"), "polish: click.wav stream loaded in SoundManager")
+	var before_clicks: int = int(lobby.get("_click_plays"))
+	lobby.call("_play_click")
+	_check(int(lobby.get("_click_plays")) == before_clicks + 1, "polish: _play_click increments _click_plays")
+	var launch_btn: Button = lobby.get("_launch_button")
+	_check(launch_btn != null and _has_pressed_handler(launch_btn, "_on_lobby_button_pressed"), "polish: launch button pressed -> click + press effect")
+	for ib in icon_btns:
+		var b: Button = _find_button_in(ib)
+		_check(b != null and _has_pressed_handler(b, "_on_lobby_button_pressed"), "polish: icon button pressed -> click + press effect")
+	if launch_wrap != null:
+		var before_press: int = int(lobby.get("_click_plays"))
+		lobby.call("_press_feedback", launch_wrap)
+		_check(int(lobby.get("_click_plays")) == before_press + 1, "polish: _press_feedback plays the click sound")
+		var tweens: Dictionary = lobby.get("_hover_tweens")
+		_check(tweens.has(launch_wrap), "polish: _press_feedback registers a tween on the control")
+
+	# 6. Stage-select crossfade: a fade tween starts, the panel
+	# ends fully visible on the new content; rapid re-clicks
+	# restart the tween and still end visible on the LAST stage.
+	_gs.cleared_stages = ["stage-1", "stage-2", "stage-3", "stage-4", "stage-5", "stage-6", "stage-7", "stage-8", "stage-9"]
+	lobby.call("_select_stage", "stage-2")
+	var ft = lobby.get("_preview_fade_tween")
+	_check(ft is Tween and (ft as Tween).is_running(), "polish: _select_stage starts a running preview fade tween")
+	await get_tree().create_timer(0.6).timeout
+	var pv_name2: Label = lobby.get("_preview_name")
+	_check(pv_art != null and pv_art.self_modulate.a > 0.99, "polish: preview ends fully visible after fade (alpha %.2f)" % pv_art.self_modulate.a)
+	_check(pv_name2 != null and str(pv_name2.text).contains("바람의 계곡"), "polish: preview content swapped to stage-2 after fade")
+	lobby.call("_select_stage", "stage-3")
+	lobby.call("_select_stage", "stage-4")
+	await get_tree().create_timer(0.6).timeout
+	_check(pv_art.self_modulate.a > 0.99, "polish: rapid re-click leaves preview fully visible (alpha %.2f)" % pv_art.self_modulate.a)
+	_check(str(pv_name2.text).contains("안개 낀 늪지대"), "polish: rapid re-click ends on stage-4 content")
+	var ft2 = lobby.get("_preview_fade_tween")
+	_check(not (ft2 is Tween and (ft2 as Tween).is_running()), "polish: no fade tween left running after the transition")
+
+
+func _has_pressed_handler(btn: Button, method: String) -> bool:
+	for conn in btn.get_signal_connection_list("pressed"):
+		var c: Callable = conn.get("callable", Callable())
+		if c.is_valid() and str(c.get_method()) == method:
+			return true
+	return false
+
+
+func _find_button_in(node: Node) -> Button:
+	for ch in node.get_children():
+		if ch is Button:
+			return ch
+		var found: Button = _find_button_in(ch)
+		if found != null:
+			return found
+	return null
 
 
 ## Stage nodes from the lobby script's own dicts if present
