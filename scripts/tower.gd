@@ -20,6 +20,7 @@ const FONT_KR: Font = preload("res://fonts/NotoSansKR-Regular.otf")
 var def: Dictionary = {}
 var slot: Vector2i = Vector2i(-1, -1)
 var instance_id: int = 0 # stable per-tower id (Battle assigns it); active cooldowns key on it, and fusion transfers it to the upgraded tower
+var enhance_level: int = 0 # 강화 +0..+5 (boss-kill 강화석; +10% damage per level, Battle applies the multiplier)
 var cooldown: float = 0.0
 var head: Node3D = null
 var muzzle: Node3D = null

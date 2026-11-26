@@ -26,14 +26,16 @@ var path_world: Array = [] # Array[Vector3], y = path height
 var obstacle_cells: Dictionary = {} # Vector2i -> String kind
 var core_cell: Vector2i = Vector2i.ZERO
 
-var mana: int = 90
+var mana: int = 105 # startManaStone (balance.json; loosened 90 -> 105 on 2026-11-25)
 var ether: int = 0
+var enhance_stones: int = 0 # 강화석: boss kills only (mid boss 1, final boss 2)
 var lives: int = 20
 var wave_index: int = 0
 var phase: String = "prep" # prep | fighting | won | lost
 var prep_time_left: float = PREP_SECONDS
 
 var bench: Array = [] # Array[Dictionary] tower defs
+var bench_enhance: Array = [] # parallel to bench: carried reinforcement level per bench tower (0 unless it came from campaign carryover); defensive reads only — direct bench.append callers (tests) may leave it shorter
 var field: Dictionary = {} # Vector2i -> Tower
 var enemies: Array = [] # Array[Enemy]
 var spawn_events: Array = [] # {time, enemy_id}
@@ -84,6 +86,7 @@ var _bead_paid: bool = false # M3: the lobby consumed the bead for this attempt
 
 var selected_tower: Tower = null
 var placing_def: Dictionary = {}
+var _placing_idx: int = -1 # bench index of placing_def (-1 when set directly, e.g. debug_simulate / tests)
 var ghost: Node3D = null
 var ghost_ring: MeshInstance3D = null
 var _pad_mesh: MeshInstance3D = null # merged slot pads (hidden unless placing)
@@ -111,6 +114,7 @@ var _stream_pts: Array = [] # sampled Catmull-Rom stream centerline (Vector3)
 # HUD refs
 var _mana_label: Label = null
 var _ether_label: Label = null
+var _enhance_label: Label = null # 강화석 count (boss-kill currency)
 var _wave_label: Label = null
 var _lives_label: Label = null
 var _prep_label: Label = null
@@ -131,6 +135,7 @@ var _select_stats: Label = null
 var _fusion_box: VBoxContainer = null
 var _active_button: Button = null # 6-tier / hidden active (selection panel)
 var _active_name: String = ""
+var _enhance_button: Button = null # 강화: +10% damage per level, max +5, costs 1 강화석
 var _merchant_panel: CenterContainer = null # Dark Merchant popup
 var _well_panel: CenterContainer = null # Well of Desire popup
 var _well_result: Label = null
@@ -174,16 +179,24 @@ func _ready() -> void:
 		stage = data.stage("stage-1")
 	# M3 campaign carryover: carried towers return to the bench
 	# (placement coordinates reset); currency and recipe unlocks carry.
+	# Reinforcement levels ride along: field towers keep their level
+	# in the parallel fieldTowerEnhance array, bench towers are +0.
 	if _gs != null and bool(_gs.get("start_with_carryover")):
 		var cp: Variant = _gs.get("checkpoint")
 		if cp is Dictionary and not (cp as Dictionary).is_empty():
 			var cpd: Dictionary = cp
 			mana = int(cpd.get("manaStone", mana))
 			ether = int(cpd.get("ether", ether))
+			enhance_stones = int(cpd.get("enhanceStone", 0))
 			for tid in cpd.get("benchTowerIds", []):
 				bench.append(data.tower(str(tid)))
+				bench_enhance.append(0)
+			var field_enh: Array = cpd.get("fieldTowerEnhance", [])
+			var fi: int = 0
 			for tid in cpd.get("fieldTowerIds", []):
 				bench.append(data.tower(str(tid)))
+				bench_enhance.append(int(field_enh[fi]) if fi < field_enh.size() else 0)
+				fi += 1
 			for rid in cpd.get("discoveredRecipes", []):
 				discovered_recipes[str(rid)] = true
 		_gs.set("start_with_carryover", false)
@@ -1807,10 +1820,13 @@ func _build_hud() -> void:
 	_mana_label.add_theme_color_override("font_color", DesignTokens.MANA)
 	_ether_label = _make_hud_label()
 	_ether_label.add_theme_color_override("font_color", DesignTokens.ETHER)
+	_enhance_label = _make_hud_label()
+	_enhance_label.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
 	_wave_label = _make_hud_label()
 	_lives_label = _make_hud_label()
 	top_box.add_child(_mana_label)
 	top_box.add_child(_ether_label)
+	top_box.add_child(_enhance_label)
 	top_box.add_child(_wave_label)
 	top_box.add_child(_lives_label)
 	var spacer: Control = Control.new()
@@ -1924,6 +1940,11 @@ func _build_hud() -> void:
 	_active_button = _make_button("액티브", true)
 	_active_button.pressed.connect(_on_active_pressed)
 	sel_box.add_child(_active_button)
+	# 강화 button — 1 강화석 for +1 level (+10% damage, max +5).
+	# Label/disabled state refresh in _refresh_selection.
+	_enhance_button = _make_button("강화", true)
+	_enhance_button.pressed.connect(_on_enhance_pressed)
+	sel_box.add_child(_enhance_button)
 	var sell_btn: Button = _make_button("판매 (+10 마력석)")
 	sell_btn.pressed.connect(_on_sell_pressed)
 	sel_box.add_child(sell_btn)
@@ -2001,7 +2022,7 @@ func _build_merchant_panel(layer: CanvasLayer) -> void:
 	var box: VBoxContainer = built["box"]
 	var info: Label = _make_label()
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	info.text = "환율: 마력석 20 ↔ 에테르 1\n이번 스테이지 구매 한도: 3회 (남은 횟수는 구매 시 차감)"
+	info.text = "환율: 마력석 20 ↔ 에테르 1\n이번 스테이지 구매 한도: 3회 (남은 횟수는 구매 시 차감)\n보스 소환 스크롤: 다음 보스 웨이브(5웨이브마다)에 보스 1기 추가 — 처치하면 강화석을 얻습니다"
 	box.add_child(info)
 	var b1: Button = _make_button("마력석 20 → 에테르 1")
 	b1.pressed.connect(func() -> void: _on_merchant_exchange_ether(1))
@@ -2009,7 +2030,7 @@ func _build_merchant_panel(layer: CanvasLayer) -> void:
 	var b2: Button = _make_button("에테르 1 → 마력석 20")
 	b2.pressed.connect(func() -> void: _on_merchant_exchange_mana(1))
 	box.add_child(b2)
-	var b3: Button = _make_button("보스 소환 스크롤 (에테르 25)")
+	var b3: Button = _make_button("보스 소환 스크롤 (에테르 25) — 처치 시 강화석 획득")
 	b3.pressed.connect(_on_merchant_buy_scroll)
 	box.add_child(b3)
 	var close_btn: Button = _make_button("닫기")
@@ -2074,6 +2095,8 @@ func _update_hud() -> void:
 		return
 	_mana_label.text = "마력석 %d" % mana
 	_ether_label.text = "에테르 %d" % ether
+	if _enhance_label != null:
+		_enhance_label.text = "강화석 %d" % enhance_stones
 	var total_waves: int = int(stage.get("totalWaves", 10))
 	_wave_label.text = "웨이브 %d / %d" % [maxi(wave_index, 1), total_waves] if wave_index > 0 else "웨이브 - / %d" % total_waves
 	_lives_label.text = "생명 %d" % lives
@@ -2129,7 +2152,7 @@ func _refresh_bench() -> void:
 			if ev is InputEventMouseButton and ev.pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 				_on_bench_pressed(idx))
 		item.add_child(preview)
-		var b: Button = _make_button(str(tdef.get("name", "?")))
+		var b: Button = _make_button(str(tdef.get("name", "?")) + ((" 강화 +%d" % _bench_enhance_at(i)) if _bench_enhance_at(i) > 0 else ""))
 		# Bench button border reads the tower's tier color (ch. 11).
 		DesignTokens.style_button(b, DesignTokens.SURFACE,
 			DesignTokens.tier_color(int(tdef.get("tier", 1)), str(tdef.get("id", ""))),
@@ -2269,8 +2292,10 @@ func start_wave(early_bonus: int = -1) -> void:
 		for i in range(int(group.get("count", 0))):
 			spawn_events.append({"time": delay + float(i) * interval, "enemyId": str(group.get("enemyId", ""))})
 	# Boss scroll (merchant): auto-used at the next boss wave — one
-	# extra boss at 12s, always through the main entrance.
-	if boss_scrolls > 0 and wave_index % 10 == 0:
+	# extra boss at 12s, always through the main entrance. Bosses now
+	# come every 5 waves (2026-11-25), so the scroll triggers on any
+	# wave % 5 == 0 and summons that wave's boss (mid or final).
+	if boss_scrolls > 0 and wave_index % 5 == 0:
 		var stage_num: int = int(str(stage.get("id", "stage-1")).trim_prefix("stage-"))
 		var boss_id: String = "e-s%d-boss-%d" % [stage_num, wave_index]
 		if not data.enemy(boss_id).is_empty():
@@ -2295,14 +2320,18 @@ func _wave_cleared() -> void:
 		_show_overlay(true, "스테이지 클리어!", "%d웨이브를 모두 막아냈습니다. 보너스 +%d 마력석" % [int(stage.get("totalWaves", 10)), bonus])
 		# M3: save the campaign checkpoint (field + bench towers,
 		# currency, recipe unlocks) — the next stage carries over.
+		# Reinforcement levels ride along in a parallel array so a
+		# +N tower stays +N after carryover (bench keeps the level).
 		if _gs != null and _gs.has_method("set_checkpoint"):
 			var field_ids: Array = []
+			var field_enh: Array = []
 			for cell in field.keys():
 				field_ids.append(str(field[cell].def.get("id", "")))
+				field_enh.append(int(field[cell].enhance_level))
 			var bench_ids: Array = []
 			for tdef in bench:
 				bench_ids.append(str(tdef.get("id", "")))
-			_gs.call("set_checkpoint", str(stage.get("id", "stage-1")), field_ids, bench_ids, mana, ether, discovered_recipes)
+			_gs.call("set_checkpoint", str(stage.get("id", "stage-1")), field_ids, bench_ids, mana, ether, discovered_recipes, field_enh, enhance_stones)
 	else:
 		phase = "prep"
 		prep_time_left = PREP_SECONDS
@@ -2324,6 +2353,13 @@ func _on_enemy_died(enemy: Enemy) -> void:
 	var ether_reward: int = int(enemy.def.get("etherReward", 0))
 	mana += reward
 	ether += ether_reward
+	# 강화석 (2026-11-25): boss kills only — mid boss 1, stage-final
+	# boss 2 (def stoneDrop). This is also what the merchant's boss
+	# scroll buys: an extra boss = extra 강화석.
+	if bool(enemy.def.get("isBoss", false)):
+		var stones: int = int(enemy.def.get("stoneDrop", 1))
+		enhance_stones += stones
+		_show_message("보스 처치! 강화석 +%d" % stones)
 	sound.play_death(bool(enemy.def.get("isBoss", false)), bool(enemy.def.get("flying", false)), str(enemy.def.get("archetype", "basic")))
 	_spawn_hit_effect(enemy.global_position + Vector3(0, 0.6, 0), DesignTokens.BRASS_LIGHT, 1.0 if not bool(enemy.def.get("isBoss", false)) else 2.2)
 	# Split trait: spawn 2 basic slimes at the same path position.
@@ -2515,7 +2551,16 @@ func _chain_targets(muzzle_pos: Vector3, target: Enemy, range_tiles: float, tags
 func _fire_tower(tower: Tower, target: Enemy, damage_mult: float) -> void:
 	tower.flash()
 	sound.play_attack(str(tower.def.get("damageType", "physical")))
-	_fire_at(tower.muzzle_world_position(), target, tower.def, damage_mult)
+	# Reinforcement: +10% damage per enhance level (max +5 = +50%).
+	_fire_at(tower.muzzle_world_position(), target, tower.def, damage_mult * _enhance_damage_mult(tower))
+
+
+## Reinforcement damage multiplier for one tower instance
+## (balance.enhance.damagePerLevel, default 0.10/level).
+func _enhance_damage_mult(tower: Tower) -> float:
+	var enh: Dictionary = data.balance.get("enhance", {})
+	var per_level: float = float(enh.get("damagePerLevel", 0.10))
+	return 1.0 + per_level * float(tower.enhance_level)
 
 
 ## Shared fire path for real towers and 6-A dummies. Chain lightning
@@ -2828,9 +2873,13 @@ func _activate_selected_active(bench_idx: int) -> void:
 			if bench_idx >= 0 and bench_idx < bench.size():
 				consumed = bench[bench_idx]
 				bench.remove_at(bench_idx)
+				if bench_idx < bench_enhance.size():
+					bench_enhance.remove_at(bench_idx)
 			elif bench.size() == 1:
 				consumed = bench[0]
 				bench.remove_at(0)
+				if not bench_enhance.is_empty():
+					bench_enhance.remove_at(0)
 			else:
 				_show_message("소모할 대기석 타워를 선택하세요")
 				return
@@ -3040,6 +3089,7 @@ func _on_summon_pressed() -> void:
 	var ids: Array = data.tier1_ids()
 	var picked: String = ids[_rng.randi_range(0, ids.size() - 1)]
 	bench.append(data.tower(picked))
+	bench_enhance.append(0) # fresh summons are never reinforced
 	# Gallery unlock: a summoned tower counts as obtained.
 	if _gs != null and _gs.has_method("mark_tower_obtained"):
 		_gs.call("mark_tower_obtained", picked)
@@ -3056,6 +3106,7 @@ func _on_bench_pressed(idx: int) -> void:
 		_cancel_placing()
 		return
 	placing_def = bench[idx]
+	_placing_idx = idx
 	_deselect()
 	_show_message("%s 배치 중 — 빈 패드를 클릭하세요" % str(placing_def.get("name", "?")))
 	_show_ghost()
@@ -3064,6 +3115,7 @@ func _on_bench_pressed(idx: int) -> void:
 
 func _cancel_placing() -> void:
 	placing_def = {}
+	_placing_idx = -1
 	_hide_ghost()
 	_update_pad_visibility()
 
@@ -3107,10 +3159,20 @@ func _place_tower_at(cell: Vector2i) -> bool:
 		return false
 	var tower: Tower = Tower.new()
 	tower.setup(placing_def, cell)
+	# The placed tower inherits the bench entry's carried reinforcement
+	# level (campaign carryover). Index-based removal: bench.erase()
+	# uses value equality and could drop a different identical def.
+	var place_idx: int = _placing_idx if (_placing_idx >= 0 and _placing_idx < bench.size() and bench[_placing_idx] == placing_def) else bench.find(placing_def)
+	tower.enhance_level = _bench_enhance_at(place_idx)
 	add_child(tower)
 	tower.position = cell_to_world(cell)
 	field[cell] = tower
-	bench.erase(placing_def)
+	if place_idx >= 0:
+		bench.remove_at(place_idx)
+		if place_idx < bench_enhance.size():
+			bench_enhance.remove_at(place_idx)
+	else:
+		bench.erase(placing_def)
 	_cancel_placing()
 	sound.play("click")
 	_refresh_bench()
@@ -3140,12 +3202,30 @@ func _refresh_selection() -> void:
 	if selected_tower == null or _select_name == null:
 		return
 	var tdef: Dictionary = selected_tower.def
-	_select_name.text = "%s (T%d)" % [str(tdef.get("name", "?")), int(tdef.get("tier", 1))]
-	_select_stats.text = "공격력 %s · 공격속도 %s · 사거리 %s\n속성 %s · 역할 %s" % [
+	var enh_lv: int = int(selected_tower.enhance_level)
+	_select_name.text = "%s (T%d)%s" % [str(tdef.get("name", "?")), int(tdef.get("tier", 1)), (" 강화 +%d" % enh_lv) if enh_lv > 0 else ""]
+	_select_stats.text = "공격력 %s · 공격속도 %s · 사거리 %s\n속성 %s · 역할 %s%s" % [
 		str(tdef.get("damage", "-")), str(tdef.get("attackSpeed", "-")),
 		str(tdef.get("range", "-")), str(tdef.get("damageType", "-")),
 		str(tdef.get("role", "-")),
+		(" · 강화 +%d (공격력 +%d%%)" % [enh_lv, enh_lv * 10]) if enh_lv > 0 else "",
 	]
+	# 강화 button: attack towers only (support towers deal no damage,
+	# so +10% damage would do nothing); disabled without a stone or
+	# at max level.
+	if _enhance_button != null:
+		var enh: Dictionary = data.balance.get("enhance", {})
+		var max_level: int = int(enh.get("maxLevel", 5))
+		var is_support: bool = str(tdef.get("damageType", "")) == "none"
+		_enhance_button.visible = not is_support
+		if is_support:
+			pass
+		elif enh_lv >= max_level:
+			_enhance_button.text = "강화 MAX (+%d)" % enh_lv
+			_enhance_button.disabled = true
+		else:
+			_enhance_button.text = "강화 +%d → +%d (강화석 1)" % [enh_lv, enh_lv + 1]
+			_enhance_button.disabled = enhance_stones < int(enh.get("stoneCost", 1))
 	# M2: active button — visible only for towers with an active
 	# (6-tier and hidden). Its label/cooldown refresh in _update_hud.
 	if _active_button != null:
@@ -3199,6 +3279,14 @@ func _refresh_selection() -> void:
 		_fusion_box.add_child(none_label)
 
 
+## Defensive read of the parallel bench_enhance array: direct
+## bench.append callers (tests) may leave it shorter than bench.
+func _bench_enhance_at(i: int) -> int:
+	if i >= 0 and i < bench_enhance.size():
+		return int(bench_enhance[i])
+	return 0
+
+
 func _count_available(tower_id: String) -> int:
 	var count: int = 0
 	for tdef in bench:
@@ -3233,14 +3321,20 @@ func _fuse_selected(recipe: Dictionary) -> void:
 	if not _can_fuse(needs):
 		_show_message("재료가 부족합니다")
 		return
-	# Consume partners: bench first, then field.
+	# Consume partners: bench first, then field. The result keeps the
+	# HIGHER reinforcement level of the anchor and every consumed
+	# partner (bench partners carry their carried-over level too).
+	var kept_enh: int = int(selected_tower.enhance_level)
 	for n in needs:
 		var remaining: int = int(n["count"])
 		for i in range(bench.size() - 1, -1, -1):
 			if remaining <= 0:
 				break
 			if str(bench[i].get("id", "")) == str(n["id"]):
+				kept_enh = maxi(kept_enh, _bench_enhance_at(i))
 				bench.remove_at(i)
+				if i < bench_enhance.size():
+					bench_enhance.remove_at(i)
 				remaining -= 1
 		if remaining > 0:
 			for cell in field.keys():
@@ -3248,6 +3342,7 @@ func _fuse_selected(recipe: Dictionary) -> void:
 					break
 				var t: Tower = field[cell]
 				if t != selected_tower and is_instance_valid(t) and str(t.def.get("id", "")) == str(n["id"]):
+					kept_enh = maxi(kept_enh, int(t.enhance_level))
 					field.erase(cell)
 					t.queue_free()
 					remaining -= 1
@@ -3268,6 +3363,8 @@ func _fuse_selected(recipe: Dictionary) -> void:
 	# The upgraded tower keeps the anchor's instance id, so an
 	# in-flight active cooldown follows the tower, not the slot.
 	upgraded.instance_id = old_instance_id
+	# ...and the higher reinforcement level of anchor / partners.
+	upgraded.enhance_level = kept_enh
 	add_child(upgraded)
 	upgraded.position = pos
 	field[cell] = upgraded
@@ -3286,14 +3383,43 @@ func _fuse_selected(recipe: Dictionary) -> void:
 	_update_hud()
 
 
+## Reinforcement (2026-11-25): 1 강화석 raises the selected tower
+## +1 level (+10% damage, max +5). Stones come only from boss kills
+## (mid 1, final 2) — the merchant's boss scroll is how you get more.
+func _on_enhance_pressed() -> void:
+	if selected_tower == null or not is_instance_valid(selected_tower):
+		return
+	# NOTE: no is_temporary guard — Tower has no such property, and
+	# 6-A dummies live in the MultiMesh, never in the field dict, so a
+	# selected tower is always a real tower. (The old sell guard had
+	# the same latent crash; removed there too.)
+	var enh: Dictionary = data.balance.get("enhance", {})
+	var max_level: int = int(enh.get("maxLevel", 5))
+	var cost: int = int(enh.get("stoneCost", 1))
+	if str(selected_tower.def.get("damageType", "")) == "none":
+		_show_message("지원 타워는 강화할 수 없습니다")
+		return
+	if selected_tower.enhance_level >= max_level:
+		_show_message("이미 최대 강화입니다")
+		return
+	if enhance_stones < cost:
+		_show_message("강화석이 부족합니다 (보스를 처치하세요)")
+		return
+	enhance_stones -= cost
+	selected_tower.enhance_level += 1
+	sound.play("fusion")
+	_show_message("%s 강화 +%d!" % [str(selected_tower.def.get("name", "?")), selected_tower.enhance_level])
+	_refresh_selection()
+	_update_hud()
+
+
 func _on_sell_pressed() -> void:
 	if selected_tower == null:
 		return
-	# 6-A Asgard dummies are never real towers (they live in the
-	# MultiMesh, not the field), so they can never be sold — but guard
-	# anyway in case a dummy ever lands in the field dict.
-	if selected_tower.is_temporary:
-		return
+	# NOTE: 6-A Asgard dummies live in the MultiMesh, never in the
+	# field dict, so a selected tower is always a real tower. (The old
+	# `is_temporary` guard was removed: Tower has no such property and
+	# selling any tower crashed on it.)
 	var cell: Vector2i = selected_tower.slot
 	field.erase(cell)
 	selected_tower.queue_free()

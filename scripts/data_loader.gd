@@ -2,7 +2,8 @@ class_name DataLoader
 extends RefCounted
 ## Loads the JSON definition data carried over from the Flutter project.
 ## All files are plain JSON; Godot parses them natively.
-## Towers: 45, Recipes: 39, Enemies: 60, Waves: 220, Stages: 10.
+## Towers: 45, Recipes: 39, Enemies: 84 (60 + 24 boss defs: a boss every
+## 5 waves, mid + final per stage), Waves: 220, Stages: 10.
 
 var towers: Dictionary = {} # id -> Dictionary
 var recipes: Array = [] # Array[Dictionary]
@@ -126,8 +127,8 @@ func validate() -> Array:
 	var errors: Array = []
 	if towers.size() != 45:
 		errors.append("towers: expected 45, got %d" % towers.size())
-	if enemies.size() != 60:
-		errors.append("enemies: expected 60, got %d" % enemies.size())
+	if enemies.size() != 84:
+		errors.append("enemies: expected 84, got %d" % enemies.size())
 	if waves.size() != 220:
 		errors.append("waves: expected 220, got %d" % waves.size())
 	if stages.size() != 10:

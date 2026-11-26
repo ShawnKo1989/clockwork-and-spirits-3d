@@ -35,7 +35,7 @@ func _ready() -> void:
 	var data: DataLoader = DataLoader.new()
 	_check(data.load_all(), "data loads (towers/enemies/waves/stages)")
 	_check(data.towers.size() == 45, "45 towers (got %d)" % data.towers.size())
-	_check(data.enemies.size() == 60, "60 enemies (got %d)" % data.enemies.size())
+	_check(data.enemies.size() == 84, "84 enemies (got %d)" % data.enemies.size())
 	_check(data.waves.size() == 220, "220 waves (got %d)" % data.waves.size())
 	_check(data.stages.size() == 10, "10 stages (got %d)" % data.stages.size())
 	var errors: Array = data.validate()
@@ -72,11 +72,11 @@ func _process(_delta: float) -> void:
 			_check(_battle.data != null and _battle.data.loaded, "battle data loaded")
 			_check(_battle.path_world.size() == 49, "battle path waypoints 49 (got %d)" % _battle.path_world.size())
 			_check(_battle.field.is_empty(), "field starts empty")
-			_check(_battle.mana == 90, "start mana 90 (got %d)" % _battle.mana)
+			_check(_battle.mana == 105, "start mana 105 (got %d)" % _battle.mana)
 			_check(_battle.lives == 20, "start lives 20 (got %d)" % _battle.lives)
 			var sim: Dictionary = _battle.debug_simulate()
 			_check(int(sim["field"]) >= 1, "towers placed (got %d)" % int(sim["field"]))
-			_check(int(sim["mana"]) < 90, "mana spent on summons (now %d)" % int(sim["mana"]))
+			_check(int(sim["mana"]) < 105, "mana spent on summons (now %d)" % int(sim["mana"]))
 			_check(_battle.phase == "prep", "phase is prep before wave start")
 			_battle.start_wave(0)
 			_check(_battle.phase == "fighting", "wave 1 started")
@@ -273,6 +273,91 @@ func _process(_delta: float) -> void:
 			_check(b._merchant_state == 3, "merchant slides out on wave start (state=%d)" % b._merchant_state)
 			b._tick_merchant(2.0)
 			_check(b._merchant_state == 0 and not b._merchant_root.visible, "merchant gone after slide-out")
+			# --- Balance pass 2026-11-25: boss every 5 waves, weaker
+			# bosses, 강화석 reinforcement, loosened Stage-1 economy ---
+			# Economy numbers (loosened, not back to pre-rebalance).
+			_check(int(b.data.balance.get("startManaStone", 0)) == 105, "start mana 105 in balance")
+			_check(int(b.data.balance.get("clearBonusBase", 0)) == 18, "clear bonus base 18 in balance")
+			_check(int(b.data.enemy("e-s1-basic").get("reward", 0)) == 2, "basic kill reward 2 (was 1)")
+			_check(int(b.data.enemy("e-s1-tank").get("reward", 0)) == 3, "tank kill reward 3 (was 2)")
+			# Boss every 5 waves: stage-1 wave 5 is a boss wave now.
+			var w5: Dictionary = b.data.waves_for_stage("stage-1")[4]
+			_check(bool(w5.get("isBossWave", false)), "stage-1 wave 5 is a boss wave")
+			var w5_boss: bool = false
+			for g in w5.get("spawns", []):
+				if str(g.get("enemyId", "")) == "e-s1-boss-5":
+					w5_boss = true
+			_check(w5_boss, "wave 5 spawns e-s1-boss-5")
+			var boss_waves_ok: bool = true
+			for s in b.data.stages:
+				var total: int = int(s.get("totalWaves", 0))
+				for w in b.data.waves_for_stage(str(s.get("id", ""))):
+					var wi: int = int(w.get("waveIndex", 0))
+					if bool(w.get("isBossWave", false)) != (wi % 5 == 0):
+						boss_waves_ok = false
+					if wi == total and not bool(w.get("isBossWave", false)):
+						boss_waves_ok = false
+			_check(boss_waves_ok, "every 5th wave is a boss wave in all 10 stages")
+			# Bosses weaker: final 1600 -> 900 (x80 -> x45 of normal),
+			# mid 540 (x27), armor/magicResist 5 -> 3.
+			_check(int(b.data.enemy("e-s1-boss-10").get("hp", 0)) == 900, "final boss hp 900 (was 1600)")
+			_check(int(b.data.enemy("e-s1-boss-5").get("hp", 0)) == 540, "mid boss hp 540 (60% of final)")
+			_check(int(b.data.enemy("e-s1-boss-10").get("armor", 0)) == 3, "boss armor 3 (was 5)")
+			_check(int(b.data.enemy("e-s1-boss-10").get("magicResist", 0)) == 3, "boss magicResist 3 (was 5)")
+			_check(int(b.data.enemy("e-s1-boss-5").get("stoneDrop", 0)) == 1, "mid boss drops 1 강화석")
+			_check(int(b.data.enemy("e-s1-boss-10").get("stoneDrop", 0)) == 2, "final boss drops 2 강화석")
+			_check(int(b.data.enemy("e-s3-boss-10").get("shield", 0)) == 162, "S3 mid boss shield scaled 480 -> 162")
+			# Boss kill drops 강화석 (mid boss 1 stone).
+			b.enhance_stones = 0
+			b._spawn_enemy("e-s1-boss-5")
+			var boss_enemy: Enemy = null
+			for e in b.enemies:
+				if str(e.def.get("id", "")) == "e-s1-boss-5":
+					boss_enemy = e
+					break
+			_check(boss_enemy != null, "mid boss spawns for stone test")
+			boss_enemy.take_direct_damage(999999.0)
+			_check(b.enhance_stones == 1, "boss kill grants 1 강화석 (got %d)" % b.enhance_stones)
+			# Reinforcement: 1 stone = +1 level (+10% damage, max +5).
+			b.bench.append(b.data.tower("1-A"))
+			var cell_e: Vector2i = _place_bench_tower(b, "1-A")
+			_check(cell_e != Vector2i(-1, -1), "1-A placed for enhance test")
+			var tower_e: Tower = b.field[cell_e]
+			b._select_tower(tower_e)
+			b.enhance_stones = 2
+			b._on_enhance_pressed()
+			_check(tower_e.enhance_level == 1 and b.enhance_stones == 1, "enhance +1 costs 1 stone (lv=%d stones=%d)" % [tower_e.enhance_level, b.enhance_stones])
+			b._on_enhance_pressed()
+			_check(tower_e.enhance_level == 2 and b.enhance_stones == 0, "enhance +2, stones spent (lv=%d stones=%d)" % [tower_e.enhance_level, b.enhance_stones])
+			b._on_enhance_pressed()
+			_check(tower_e.enhance_level == 2, "no enhance without a stone (lv=%d)" % tower_e.enhance_level)
+			_check(absf(b._enhance_damage_mult(tower_e) - 1.2) < 0.001, "enhance +2 = x1.2 damage (got %.2f)" % b._enhance_damage_mult(tower_e))
+			_check(str(b._select_name.text).contains("강화 +2"), "panel shows 강화 +2 (got '%s')" % str(b._select_name.text))
+			# Fusion keeps the HIGHER reinforcement level of the two.
+			b.bench.append(b.data.tower("1-A"))
+			var cell_p: Vector2i = _place_bench_tower(b, "1-A")
+			_check(cell_p != Vector2i(-1, -1), "partner 1-A placed for fusion-keep test")
+			b.field[cell_p].enhance_level = 1
+			b._select_tower(tower_e)
+			var recipe_2a2: Dictionary = {}
+			for r in b.data.recipes_with_ingredient("1-A"):
+				if str(r.get("resultId", "")) == "2-A":
+					recipe_2a2 = r
+					break
+			b._fuse_selected(recipe_2a2)
+			_check(str(b.field[cell_e].def.get("id", "")) == "2-A", "fusion to 2-A for keep test")
+			_check(int(b.field[cell_e].enhance_level) == 2, "fusion keeps higher enhance level (got %d, anchor 2 vs partner 1)" % int(b.field[cell_e].enhance_level))
+			# Boss scroll triggers on the next boss wave (wave 5, not 10).
+			b.wave_index = 4
+			b.phase = "prep"
+			b.boss_scrolls = 1
+			b.start_wave(0)
+			var scroll_bosses: int = 0
+			for ev in b.spawn_events:
+				if str(ev.get("enemyId", "")) == "e-s1-boss-5":
+					scroll_bosses += 1
+			_check(b.wave_index == 5 and scroll_bosses == 2, "scroll adds a 2nd boss at wave 5 (spawn entries=%d)" % scroll_bosses)
+			_check(b.boss_scrolls == 0, "scroll consumed (left %d)" % b.boss_scrolls)
 			_busy_snapshot()
 			_finish()
 

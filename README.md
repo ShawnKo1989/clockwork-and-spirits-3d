@@ -19,6 +19,20 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   lobby (stage select + unlock), Soul Beads + regen, campaign carryover
   + checkpoint save, visual recipe book. Stages 2–10 listed but locked
   (M4).
+- **Balance pass (2026-11-25, Stage-1 playtest feedback):** economy
+  loosened — start mana 90 → 105, wave-clear bonus base 14 → 18, kill
+  rewards basic/fast 1 → 2, tank/special 2 → 3 (first fusion ~waves
+  3–4 and no 3-tier before wave 2 are kept). **Boss every 5 waves**
+  (was 10): 44 boss waves across 220; the stage-final boss is the
+  "true" boss, other boss waves spawn the same boss type at 60% HP.
+  **Bosses weaker:** final boss HP ×80 → ×45 of normal (S10 final
+  ×120 → ×67.5), mid boss ×27; boss armor/magicResist 5 → 3, shields
+  scaled to the new HP at the same %. **강화석 (Enhancement Stone):**
+  boss kills drop it (mid 1, final 2); spend 1 in the tower info panel
+  to reinforce a tower +1 level (+10% damage, max +5); fusion keeps
+  the higher level of the ingredients; levels persist through campaign
+  carryover. The merchant's boss scroll (25 ether) is how you get
+  more stones — it summons an extra boss on the next boss wave.
 - **NPC presentation (2026-11-25):** the merchant and the well are real
   3D objects in the battle map, not text buttons — see
   [NPC presentation](#npc-presentation) below.
@@ -70,13 +84,14 @@ are indicative only; final on-device iOS measurement needs a Mac/Xcode.
 | Input | Action |
 |---|---|
 | Left-click bench tower, then click a pad | Place tower |
-| Left-click placed tower | Select (fusion / sell) |
+| Left-click placed tower | Select (fusion / sell / reinforce) |
 | Drag empty ground | Pan camera |
 | Mouse wheel | Zoom |
 | 소환 | Summon random Tier-1 tower (30 mana) |
 | 웨이브 시작 | Start wave (early-start bonus: +2 per 5s left, cap +8) |
+| 강화 (tower panel) | Spend 1 강화석: +1 level, +10% damage (max +5); boss kills drop 강화석 (mid 1, final 2) |
 | Click the well (stone well by the entrance pond) | Open Well of Desire betting (10 / 30 / 50, anytime) |
-| Click the merchant (when present) | Open merchant shop (exchange 20:1, boss scroll 25 ether, 3/stage) |
+| Click the merchant (when present) | Open merchant shop (exchange 20:1, boss scroll 25 ether — extra boss = extra 강화석, 3/stage) |
 
 ## NPC presentation
 
@@ -122,7 +137,7 @@ tests/smoke_test.gd    Headless smoke test
 
 ## Design source
 
-Game design document (36 pp, Korean): `../clockwork-and-spirits`
+Game design document (38 pp, Korean): `../clockwork-and-spirits`
 is the Flutter project; the GDD docx lives in the shared workspace
 under `merge-tower-defense-gdd/`. Migration plan:
 `../clockwork-and-spirits/3D-MIGRATION-PLAN.md`.

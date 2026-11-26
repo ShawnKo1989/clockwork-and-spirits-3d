@@ -180,7 +180,7 @@ func launch_stage(id: String) -> bool:
 	return true
 
 
-func set_checkpoint(cleared_stage_id: String, field_ids: Array, bench_ids: Array, mana: int, ether: int, recipes: Dictionary) -> void:
+func set_checkpoint(cleared_stage_id: String, field_ids: Array, bench_ids: Array, mana: int, ether: int, recipes: Dictionary, field_enhance: Array = [], enhance_stones: int = 0) -> void:
 	var next_cleared: Array = cleared_stages.duplicate()
 	if not next_cleared.has(cleared_stage_id):
 		next_cleared.append(cleared_stage_id)
@@ -188,9 +188,11 @@ func set_checkpoint(cleared_stage_id: String, field_ids: Array, bench_ids: Array
 	checkpoint = {
 		"clearedStageId": cleared_stage_id,
 		"fieldTowerIds": field_ids.duplicate(),
+		"fieldTowerEnhance": field_enhance.duplicate(),
 		"benchTowerIds": bench_ids.duplicate(),
 		"manaStone": mana,
 		"ether": ether,
+		"enhanceStone": enhance_stones,
 		"discoveredRecipes": recipes.keys(),
 		"clearedStages": cleared_stages.duplicate(),
 	}
