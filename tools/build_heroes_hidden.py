@@ -22,15 +22,17 @@ import bpy
 
 OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "models")
 
-# Palette matches scripts/theme.gd.
-RUST = (0.42, 0.40, 0.38)
+# Palette matches scripts/theme.gd — warmed up for the visual pass
+# (rust/stone/wood were reading as flat grey in-game; the merge
+# flattens metallic/roughness, so albedo warmth is the only lever).
+RUST = (0.48, 0.38, 0.28)
 BRASS = (0.788, 0.592, 0.247)
 BRASS_DARK = (0.541, 0.392, 0.125)
 COPPER = (0.722, 0.451, 0.200)
-WOOD = (0.45, 0.32, 0.18)
-WOOD_DARK = (0.30, 0.20, 0.11)
-STONE = (0.55, 0.55, 0.58)
-STONE_DARK = (0.29, 0.27, 0.22)
+WOOD = (0.50, 0.35, 0.18)
+WOOD_DARK = (0.34, 0.22, 0.12)
+STONE = (0.58, 0.55, 0.50)
+STONE_DARK = (0.35, 0.30, 0.23)
 FROST_STONE = (0.62, 0.68, 0.72)
 FROST_TOP = (0.85, 0.92, 0.97)
 CRYSTAL = (0.62, 0.35, 0.95)
@@ -38,7 +40,7 @@ ICE = (0.55, 0.82, 1.0)
 FLAME = (1.0, 0.48, 0.16)
 PLASMA = (1.0, 0.55, 0.15)
 BOLT = (1.0, 0.85, 0.24)
-IRON = (0.35, 0.36, 0.40)
+IRON = (0.42, 0.44, 0.50)
 WRAITH = (0.60, 0.85, 1.0)
 
 
@@ -373,11 +375,14 @@ def build_h1_body():
     gear.rotation_euler = game_euler(90.0, 0.0, 0.0)
     # Magnet disc on top + loose spring coil on the side (coil() builds
     # around the origin, so shift it after creation).
-    cylinder("magnet", 0.22, 0.10, B(0.0, 1.15, 0.0), dark, vertices=24)
-    torus("magnet_ring", 0.20, 0.025, B(0.0, 1.20, 0.0), steel)
+    cylinder("magnet", 0.24, 0.10, B(0.0, 1.15, 0.0), dark, vertices=24)
+    torus("magnet_ring", 0.22, 0.025, B(0.0, 1.20, 0.0), steel)
     side_coil = coil("coil", 2, 0.16, 0.45, 0.75, 0.035, brass_dark)
     if side_coil is not None:
         side_coil.location = B(0.55, 0.0, 0.30)
+    # Brass trim ring at the heap foot.
+    brass = make_material("brass", BRASS, metallic=0.8, roughness=0.35)
+    torus("trim_foot", 0.68, 0.03, B(0.0, 0.20, 0.0), brass)
     export("tower_h1")
 
 
@@ -385,13 +390,14 @@ def build_h1_glow():
     clear_scene()
     ember = make_material("ember", EMBER, metallic=0.0, roughness=0.4,
                           emission=EMBER, emission_strength=1.8)
-    # Ember rivets glowing through the scrap + a crack on the heap.
-    for i in range(4):
-        a = 2.0 * math.pi * i / 4.0 + math.pi / 4.0
-        sphere("rivet_%d" % i, 0.05,
+    # Ember rivets glowing through the scrap + a crack on the heap
+    # (6 rivets now, wider crack).
+    for i in range(6):
+        a = 2.0 * math.pi * i / 6.0 + math.pi / 6.0
+        sphere("rivet_%d" % i, 0.055,
                B(0.55 * math.cos(a), 0.45, 0.55 * math.sin(a)), ember,
                segments=12, rings=8)
-    box_game("crack", (0.06, 0.35, 0.02), B(-0.15, 0.65, 0.62), ember,
+    box_game("crack", (0.08, 0.40, 0.02), B(-0.15, 0.65, 0.62), ember,
              bevel=0.008)
     export("tower_h1_glow")
 
@@ -424,6 +430,10 @@ def build_h2_body():
     for x in (-0.12, 0.12):
         box_game("seam", (0.03, 0.60, 0.02), B(x, 0.65, 0.42), stone,
                  bevel=0.005)
+    # Pale collar at the torso + gold trim ring at the hem.
+    torus("collar", 0.24, 0.03, B(0.0, 1.12, 0.0), pale)
+    brass = make_material("brass", BRASS, metallic=0.8, roughness=0.35)
+    torus("trim_hem", 0.53, 0.03, B(0.0, 0.20, 0.0), brass)
     export("tower_h2")
 
 
@@ -431,15 +441,16 @@ def build_h2_glow():
     clear_scene()
     vio = make_material("violet", VIOLET, metallic=0.1, roughness=0.3,
                         emission=VIOLET, emission_strength=1.6)
-    # Violet stitch runes: a ring of small stitches + chest cross.
-    for i in range(6):
-        a = 2.0 * math.pi * i / 6.0
-        sphere("stitch_%d" % i, 0.035,
+    # Violet stitch runes: a ring of small stitches + chest cross
+    # (8 stitches now, bigger cross).
+    for i in range(8):
+        a = 2.0 * math.pi * i / 8.0
+        sphere("stitch_%d" % i, 0.04,
                B(0.40 * math.cos(a), 0.45, 0.40 * math.sin(a)), vio,
                segments=8, rings=6)
-    box_game("cross_v", (0.04, 0.22, 0.02), B(0.0, 1.20, 0.24), vio,
+    box_game("cross_v", (0.05, 0.26, 0.02), B(0.0, 1.20, 0.24), vio,
              bevel=0.005)
-    box_game("cross_h", (0.16, 0.04, 0.02), B(0.0, 1.20, 0.24), vio,
+    box_game("cross_h", (0.20, 0.05, 0.02), B(0.0, 1.20, 0.24), vio,
              bevel=0.005)
     export("tower_h2_glow")
 
@@ -456,9 +467,9 @@ def build_h3_body():
     lathe("torso", [
         (0.68, 0.18), (0.70, 0.50), (0.55, 0.95), (0.42, 1.10),
     ], segments=48, mat=fur)
-    # Wings: dark membrane, splayed back.
+    # Wings: dark membrane, splayed back (bigger now).
     for side in (-1.0, 1.0):
-        w = sphere("wing", 0.35, B(0.50 * side, 1.05, -0.20), dark,
+        w = sphere("wing", 0.40, B(0.52 * side, 1.05, -0.20), dark,
                    segments=24, rings=16, scale=(0.30, 0.50, 1.00))
         w.rotation_euler = game_euler(0.0, 0.0, -28.0 * side)
     # Legs + tail with tuft.
@@ -470,6 +481,9 @@ def build_h3_body():
                     vertices=12, rot=game_euler(55.0, 0.0, 0.0))
     sphere("tuft", 0.14, B(0.0, 0.66, -0.78), dark,
            segments=16, rings=12)
+    # Gold collar ring at the torso top.
+    gold = make_material("gold", GOLD, metallic=0.85, roughness=0.3)
+    torus("collar", 0.44, 0.03, B(0.0, 1.10, 0.0), gold)
     export("tower_h3")
 
 
@@ -481,12 +495,15 @@ def build_h3_glow():
                         emission=ICE, emission_strength=2.0)
     bolt = make_material("bolt", BOLT, metallic=0.1, roughness=0.3,
                          emission=BOLT, emission_strength=2.0)
-    # Tri-element orbs on the chest: fire / frost / spark.
-    sphere("orb_fire", 0.09, B(-0.22, 0.75, 0.55), ember,
+    # Tri-element orbs on the chest: fire / frost / spark (bigger)
+    # + a fourth orb above the center one.
+    sphere("orb_fire", 0.11, B(-0.22, 0.75, 0.55), ember,
            segments=12, rings=8)
-    sphere("orb_frost", 0.09, B(0.0, 0.82, 0.58), ice,
+    sphere("orb_frost", 0.11, B(0.0, 0.82, 0.58), ice,
            segments=12, rings=8)
-    sphere("orb_spark", 0.09, B(0.22, 0.75, 0.55), bolt,
+    sphere("orb_spark", 0.11, B(0.22, 0.75, 0.55), bolt,
+           segments=12, rings=8)
+    sphere("orb_top", 0.09, B(0.0, 1.00, 0.55), bolt,
            segments=12, rings=8)
     export("tower_h3_glow")
 
@@ -507,13 +524,21 @@ def build_h4_body():
              bevel=0.03)
     bow = cone("bow", 0.35, 0.40, B(0.0, 0.45, 0.75), wood,
                rot=game_euler(90.0, 0.0, 0.0), vertices=16)
-    # Mast + sail + deck rails.
+    # Mast + sail + deck rails + brass mast top + gold sail emblem.
     cylinder("mast", 0.06, 1.00, B(0.0, 1.10, -0.20), wood, vertices=12)
+    sphere("mast_top", 0.07, B(0.0, 1.62, -0.20), steel,
+           segments=12, rings=8)
     box_game("sail", (0.70, 0.60, 0.03), B(0.0, 1.20, -0.20), pale,
              rot=game_euler(0.0, 0.0, 8.0), bevel=0.01)
+    cylinder("sail_emblem", 0.12, 0.04, B(0.0, 1.20, -0.17), steel,
+             vertices=20, rot=game_euler(90.0, 0.0, 0.0))
     for side in (-1.0, 1.0):
         box_game("rail", (0.05, 0.12, 1.30), B(0.33 * side, 0.75, 0.0),
                  steel, bevel=0.01)
+    # Gold trim band around the hull.
+    gold = make_material("gold", GOLD, metallic=0.85, roughness=0.3)
+    box_game("hull_trim", (0.74, 0.06, 1.44), B(0.0, 0.70, 0.0), gold,
+             bevel=0.015)
     # Rift portal ring at the bow (facing +z).
     ring = torus("rift_ring", 0.45, 0.05, B(0.0, 1.00, 0.45), dark)
     ring.rotation_euler = game_euler(90.0, 0.0, 0.0)
@@ -526,12 +551,12 @@ def build_h4_glow():
                         emission=VIOLET, emission_strength=2.2)
     ether = make_material("ether", ETHER, metallic=0.05, roughness=0.3,
                           emission=ETHER, emission_strength=1.8)
-    disc = cylinder("rift", 0.40, 0.06, B(0.0, 1.00, 0.45), vio,
+    disc = cylinder("rift", 0.44, 0.06, B(0.0, 1.00, 0.45), vio,
                     vertices=32, rot=game_euler(90.0, 0.0, 0.0))
-    swirl = torus("swirl", 0.25, 0.02, B(0.0, 1.00, 0.50), ether)
+    swirl = torus("swirl", 0.25, 0.03, B(0.0, 1.00, 0.50), ether)
     swirl.rotation_euler = game_euler(90.0, 0.0, 0.0)
     for side in (-1.0, 1.0):
-        sphere("hull_orb", 0.06, B(0.30 * side, 0.70, 0.55), ether,
+        sphere("hull_orb", 0.08, B(0.30 * side, 0.70, 0.55), ether,
                segments=12, rings=8)
     export("tower_h4_glow")
 

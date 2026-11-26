@@ -24,15 +24,17 @@ import bpy
 
 OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "models")
 
-# Palette matches scripts/theme.gd.
-RUST = (0.42, 0.40, 0.38)
+# Palette matches scripts/theme.gd — warmed up for the visual pass
+# (rust/stone/wood were reading as flat grey in-game; the merge
+# flattens metallic/roughness, so albedo warmth is the only lever).
+RUST = (0.48, 0.38, 0.28)
 BRASS = (0.788, 0.592, 0.247)
 BRASS_DARK = (0.541, 0.392, 0.125)
 COPPER = (0.722, 0.451, 0.200)
-WOOD = (0.45, 0.32, 0.18)
-WOOD_DARK = (0.30, 0.20, 0.11)
-STONE = (0.55, 0.55, 0.58)
-STONE_DARK = (0.29, 0.27, 0.22)
+WOOD = (0.50, 0.35, 0.18)
+WOOD_DARK = (0.34, 0.22, 0.12)
+STONE = (0.58, 0.55, 0.50)
+STONE_DARK = (0.35, 0.30, 0.23)
 FROST_STONE = (0.62, 0.68, 0.72)
 FROST_TOP = (0.85, 0.92, 0.97)
 CRYSTAL = (0.62, 0.35, 0.95)
@@ -40,7 +42,7 @@ ICE = (0.55, 0.82, 1.0)
 FLAME = (1.0, 0.48, 0.16)
 PLASMA = (1.0, 0.55, 0.15)
 BOLT = (1.0, 0.85, 0.24)
-IRON = (0.35, 0.36, 0.40)
+IRON = (0.42, 0.44, 0.50)
 WRAITH = (0.60, 0.85, 1.0)
 
 
@@ -381,6 +383,15 @@ def build_5a_body():
              brass_dark, bevel=0.02)
     cylinder("hatch", 0.20, 0.08, B(0.30, 0.95, -0.20), brass,
              vertices=20)
+    # Gold trim ring on the chassis + rivets on the hull band +
+    # brass front bumper.
+    box_game("chassis_trim", (1.34, 0.06, 0.94), B(0.0, 0.40, 0.0),
+             brass, bevel=0.015)
+    for x in (-0.40, 0.0, 0.40):
+        sphere("hull_rivet", 0.04, B(x, 0.65, 0.42), brass,
+               segments=12, rings=8)
+    box_game("bumper", (1.00, 0.12, 0.08), B(0.0, 0.25, 0.46), brass,
+             bevel=0.02)
     export("tower_5a")
 
 
@@ -396,7 +407,8 @@ def build_5b_body():
         (0.60, 0.18), (0.64, 0.35), (0.50, 0.70), (0.42, 0.85),
     ], segments=48, mat=brass)
     torus("pedestal_ring", 0.55, 0.035, B(0.0, 0.70, 0.0), gold)
-    # Sun disc facing +z + 8 ray spikes in the disc plane.
+    # Sun disc facing +z + 8 ray spikes in the disc plane + 4 short
+    # rays between them so the sun reads fuller.
     disc = cylinder("disc", 0.45, 0.10, B(0.0, 1.05, 0.15), gold,
                     vertices=48, rot=game_euler(90.0, 0.0, 0.0))
     disc_rim = torus("disc_rim", 0.44, 0.03, B(0.0, 1.05, 0.15), brass)
@@ -408,6 +420,15 @@ def build_5b_body():
                      0.15),
                    gold, rot=game_euler(0.0, 0.0, math.degrees(a) - 90.0),
                    vertices=8)
+    for i in range(4):
+        a = 2.0 * math.pi * i / 4.0 + math.pi / 4.0
+        ray = cone("ray_short_%d" % i, 0.05, 0.20,
+                   B(0.52 * math.cos(a), 1.05 + 0.52 * math.sin(a),
+                     0.15),
+                   gold, rot=game_euler(0.0, 0.0, math.degrees(a) - 90.0),
+                   vertices=8)
+    # Gold trim ring at the pedestal foot.
+    torus("trim_foot", 0.63, 0.03, B(0.0, 0.20, 0.0), gold)
     export("tower_5b")
 
 
@@ -415,11 +436,11 @@ def build_5b_glow():
     clear_scene()
     sun = make_material("sun", SUN, metallic=0.0, roughness=0.4,
                         emission=SUN, emission_strength=2.4)
-    disc = cylinder("inner_disc", 0.30, 0.12, B(0.0, 1.05, 0.22), sun,
+    disc = cylinder("inner_disc", 0.34, 0.12, B(0.0, 1.05, 0.22), sun,
                     vertices=32, rot=game_euler(90.0, 0.0, 0.0))
     for i in range(8):
         a = 2.0 * math.pi * i / 8.0
-        sphere("ray_tip_%d" % i, 0.05,
+        sphere("ray_tip_%d" % i, 0.06,
                B(0.72 * math.cos(a), 1.05 + 0.72 * math.sin(a), 0.15),
                sun, segments=12, rings=8)
     export("tower_5b_glow")
@@ -442,6 +463,10 @@ def build_5c_body():
         (0.24, 1.35),
     ], segments=48, mat=frost)
     torus("hem", 0.60, 0.03, B(0.0, 0.30, 0.0), top)
+    # Gold trim ring at the gown hem + gold belt + bigger crown.
+    gold = make_material("gold", GOLD, metallic=0.85, roughness=0.3)
+    torus("trim_hem", 0.62, 0.03, B(0.0, 0.22, 0.0), gold)
+    torus("belt", 0.46, 0.025, B(0.0, 0.95, 0.0), gold)
     # Cape shoulders + head + crown ring.
     for side in (-1.0, 1.0):
         sphere("cape", 0.28, B(0.32 * side, 1.32, 0.0), top,
@@ -449,10 +474,10 @@ def build_5c_body():
     sphere("head", 0.20, B(0.0, 1.48, 0.0), pale,
            segments=24, rings=16)
     torus("crown_ring", 0.16, 0.03, B(0.0, 1.62, 0.0), top)
-    for i in range(3):
-        a = 2.0 * math.pi * i / 3.0
-        cone("crown_point_%d" % i, 0.045, 0.14,
-             B(0.13 * math.cos(a), 1.68, 0.13 * math.sin(a)), ice,
+    for i in range(5):
+        a = 2.0 * math.pi * i / 5.0
+        cone("crown_point_%d" % i, 0.05, 0.17,
+             B(0.14 * math.cos(a), 1.70, 0.14 * math.sin(a)), ice,
              vertices=8)
     # Scepter (right side) + base shards.
     scepter = cylinder("scepter", 0.04, 1.10, B(0.45, 0.90, 0.10), ice,
@@ -469,11 +494,11 @@ def build_5c_glow():
     clear_scene()
     ice = make_material("ice", ICE, metallic=0.05, roughness=0.25,
                         emission=ICE, emission_strength=1.8)
-    sphere("crown_jewel", 0.07, B(0.0, 1.64, 0.18), ice,
+    sphere("crown_jewel", 0.09, B(0.0, 1.64, 0.18), ice,
            segments=12, rings=8)
-    crystal_shard("chest_gem", 0.10, 0.25, (0.0, 1.00, 0.30),
+    crystal_shard("chest_gem", 0.12, 0.32, (0.0, 1.00, 0.30),
                   (12.0, 0.0, 0.0), ice)
-    sphere("scepter_tip", 0.07, B(0.55, 1.45, 0.10), ice,
+    sphere("scepter_tip", 0.09, B(0.55, 1.45, 0.10), ice,
            segments=12, rings=8)
     export("tower_5c_glow")
 
@@ -493,11 +518,16 @@ def build_5d_body():
     lathe("column", [
         (0.40, 0.25), (0.35, 0.60), (0.30, 0.80),
     ], segments=32, mat=stone)
-    # Open book: two angled leaves.
+    # Open book: two angled leaves + gold spine + gold clasps.
     for side in (-1.0, 1.0):
         box_game("page", (0.45, 0.06, 0.60), B(0.22 * side, 0.95, 0.0),
                  parchment, rot=game_euler(0.0, 0.0, 18.0 * side),
                  bevel=0.01)
+    box_game("spine", (0.10, 0.08, 0.60), B(0.0, 0.92, 0.0), brass,
+             bevel=0.01)
+    for side in (-1.0, 1.0):
+        box_game("clasp", (0.08, 0.04, 0.10), B(0.44 * side, 0.98, 0.0),
+                 brass, bevel=0.008)
     # Tilted orbiting rings + floating pages.
     r1 = torus("orbit_a", 0.55, 0.025, B(0.0, 1.20, 0.0), brass)
     r1.rotation_euler = game_euler(25.0, 0.0, 0.0)
@@ -508,6 +538,8 @@ def build_5d_body():
         box_game("float_page_%d" % i, (0.16, 0.02, 0.22), B(x, y, z),
                  parchment, rot=game_euler(10.0 * i, 25.0 * i, 0.0),
                  bevel=0.005)
+    # Brass trim ring on the base slab.
+    torus("trim_base", 0.46, 0.03, B(0.0, 0.25, 0.0), brass)
     export("tower_5d")
 
 
@@ -515,10 +547,12 @@ def build_5d_glow():
     clear_scene()
     cry = make_material("crystal", CRYSTAL, metallic=0.1, roughness=0.3,
                         emission=CRYSTAL, emission_strength=1.8)
-    crystal_shard("core", 0.18, 0.50, (0.0, 1.05, 0.0),
+    crystal_shard("core", 0.21, 0.60, (0.0, 1.05, 0.0),
                   (0.0, 0.0, 0.0), cry)
     for side in (-1.0, 1.0):
-        sphere("orb", 0.06, B(0.45 * side, 1.20, 0.0), cry,
+        sphere("orb", 0.07, B(0.45 * side, 1.20, 0.0), cry,
+               segments=12, rings=8)
+        sphere("orb_low", 0.06, B(0.55 * side, 0.95, 0.15), cry,
                segments=12, rings=8)
     export("tower_5d_glow")
 

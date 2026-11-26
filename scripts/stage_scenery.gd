@@ -11,13 +11,25 @@ extends RefCounted
 ##   4. the stage's own prop set added under one "StageThemeProps"
 ##      container (MultiMesh / merged meshes only — cheap).
 ##
+## 2026-11-26 visual pass (reference style, see theme.gd): Stage 1
+## also gets a DENSIFY step — the battle-built meadow MultiMeshes
+## (tufts / flowers / bushes / rocks / mushrooms / clover / trees)
+## grow more instances and the fence mesh gains two more runs, so
+## the meadow reads as dense as the reference. Densifying EXTENDS
+## existing meshes (instance_count grows, no new node): it costs
+## ZERO new draw calls, and the M4 probe's "S1 adds 0 draws" still
+## holds. Everything still sits on the skirt ring only, clear of
+## the path / pads / pond / well / merchant / stream.
+##
 ## NOTHING is ever placed on a path cell or a buildable pad: every
 ## new prop sits on the skirt ring outside the field slab (the field
 ## is fully used by path + pads + obstacles), and every retint works
 ## on nodes battle.gd already built. Safe to call for any stage id
 ## (unknown -> Stage 1 theme, never a crash) and safe to call twice
 ## (the old props container is freed first; color rebuilds are
-## computed from vertex positions, not from previous colors).
+## computed from vertex positions, not from previous colors; the
+## densify step is guarded by a battle meta flag so a second call
+## adds nothing).
 ##
 ## HOOK (coordinator wires this one line; this file never touches
 ## battle.gd): in Battle._ready(), after _build_scenery(), add:
@@ -55,6 +67,10 @@ static func apply(battle: Battle, stage_id: String) -> Dictionary:
 	_retint_scenery(battle, cat, theme, result)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261125 + int(theme.get("num", 1)) * 101
+	# Stage 1 only: densify the meadow to reference density (extends
+	# existing meshes — 0 new draw calls; see _densify_meadow).
+	if int(theme.get("num", 1)) == 1:
+		_densify_meadow(battle, cat, rng, theme, result)
 	var built: Dictionary = _build_props(battle, container, rng, theme)
 	result["props_instances"] = int(built.get("instances", 0))
 	result["draws_added"] = int(built.get("draws", 0))
@@ -124,10 +140,10 @@ static func _catalog_multimesh(mmi: MultiMeshInstance3D, cat: Dictionary) -> voi
 			cat["clouds"] = mmi
 		elif is_equal_approx(r, 0.7):
 			cat["canopy"] = mmi
-		elif is_equal_approx(r, 0.1) and count == 80:
-			cat["flowers"] = mmi
-		elif is_equal_approx(r, 0.5) and count == 16:
-			cat["clover"] = mmi
+		elif is_equal_approx(r, 0.1):
+			cat["flowers"] = mmi # count grows with the S1 densify (80 -> 140)
+		elif is_equal_approx(r, 0.5):
+			cat["clover"] = mmi # count grows with the S1 densify (16 -> 24)
 		elif is_equal_approx(r, 0.05) and count == 24:
 			cat["dew"] = mmi
 		elif is_equal_approx(r, 0.05) and count == 6:
@@ -138,8 +154,8 @@ static func _catalog_multimesh(mmi: MultiMeshInstance3D, cat: Dictionary) -> voi
 			cat["rocks"] = mmi
 		elif is_equal_approx(r, 0.22):
 			cat["edge_pebbles"] = mmi # M5 terrace-edge pebbles
-		elif is_equal_approx(r, 0.28) and count == 14:
-			cat["mush_cap"] = mmi
+		elif is_equal_approx(r, 0.28):
+			cat["mush_cap"] = mmi # count grows with the S1 densify (14 -> 24)
 		elif is_equal_approx(r, 0.09) and count == 24:
 			cat["stream_sparkles"] = mmi
 	elif mesh is CylinderMesh:
@@ -349,6 +365,40 @@ static func _rebuild_colors(mi: MeshInstance3D, color_fn: Callable) -> bool:
 	return true
 
 
+## Recolor the stream bank mesh: the baked Stage 1 colors run
+## grass-green at the outer edge to pale sand at the bed. Map that
+## gradient by luminance onto the theme (ground_outer -> sand), so
+## the brook's bed reads in the stage palette on every stage.
+static func _recolor_bank(mi: MeshInstance3D, theme: Dictionary) -> void:
+	if mi == null or mi.mesh == null or not (mi.mesh is ArrayMesh):
+		return
+	var am := mi.mesh as ArrayMesh
+	var arrays: Array = am.surface_get_arrays(0)
+	if arrays.is_empty() or arrays[Mesh.ARRAY_VERTEX] == null or arrays[Mesh.ARRAY_COLOR] == null:
+		return
+	var cols: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	var lmin: float = 1e9
+	var lmax: float = -1e9
+	var lums: Array[float] = []
+	for c in cols:
+		var l: float = 0.3 * c.r + 0.5 * c.g + 0.2 * c.b
+		lums.append(l)
+		lmin = minf(lmin, l)
+		lmax = maxf(lmax, l)
+	var edge: Color = theme.get("ground_outer", Color(0.23, 0.47, 0.26))
+	var sand: Color = theme.get("sand", Color(0.86, 0.77, 0.56))
+	var out := PackedColorArray()
+	out.resize(cols.size())
+	for i in range(cols.size()):
+		var f: float = 0.5 if lmax <= lmin else clampf((lums[i] - lmin) / (lmax - lmin), 0.0, 1.0)
+		out[i] = edge.lerp(sand, f)
+	arrays[Mesh.ARRAY_COLOR] = out
+	var nm := ArrayMesh.new()
+	nm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	nm.surface_set_material(0, am.surface_get_material(0))
+	mi.mesh = nm
+
+
 static func _retint_ground(battle: Battle, cat: Dictionary, theme: Dictionary) -> void:
 	var ground: Color = theme.get("ground", Color(0.31, 0.54, 0.29))
 	var deep: Color = theme.get("patch_deep", ground * 0.6)
@@ -370,10 +420,16 @@ static func _retint_ground(battle: Battle, cat: Dictionary, theme: Dictionary) -
 	# Skirt plane: same treatment in the outer palette.
 	_rebuild_colors(cat.get("skirt_plane"), func(v: Vector3) -> Color:
 		return _soft_ground_color(v.x, v.z, outer, outer.lerp(deep, 0.5), outer.lerp(light, 0.4)))
-	# Path ribbon: dirt in the middle, blending to ground at the
+	# Path ribbon: warm dirt in the middle, blending to ground at the
 	# edges — distance to the real path centerline, so the rebuild
-	# is identical in shape to the Stage 1 ribbon.
+	# is identical in shape to the Stage 1 ribbon. The very center
+	# is sun-bleached (PATH_WORN) like a much-walked road, the
+	# middle band is the theme dirt, and the edge fades softly into
+	# the grass over a wider blend zone than before.
 	var path_pts: Array = battle.path_world
+	# Sun-bleached worn center: the theme dirt lightened, so every
+	# stage's road gets the same dry walked center in its own hue.
+	var worn: Color = dirt.lerp(Color(1.0, 0.95, 0.85), 0.28)
 	_rebuild_colors(cat.get("path_ribbon"), func(v: Vector3) -> Color:
 		var best: float = 1e9
 		for i in range(path_pts.size() - 1):
@@ -382,10 +438,15 @@ static func _retint_ground(battle: Battle, cat: Dictionary, theme: Dictionary) -
 			var ab: Vector3 = b - a
 			var t: float = clampf((v - a).dot(ab) / maxf(ab.length_squared(), 0.001), 0.0, 1.0)
 			best = minf(best, (v - (a + ab * t)).length())
-		var edge: float = clampf(best / 0.95, 0.0, 1.0)
-		var col: Color = dirt.lerp(dirt.lerp(ground, 0.6), edge)
-		var vv: float = 0.94 + 0.06 * _vnoise(v.x * 0.5 + 3.1, v.z * 0.5 + 8.2)
+		var edge: float = clampf(best / 1.05, 0.0, 1.0)
+		var col: Color = dirt.lerp(worn, clampf(1.0 - best / 0.45, 0.0, 1.0) * 0.45)
+		col = col.lerp(col.lerp(ground, 0.6), edge)
+		var vv: float = 0.93 + 0.07 * _vnoise(v.x * 0.5 + 3.1, v.z * 0.5 + 8.2)
 		return Color(clampf(col.r * vv, 0.0, 1.0), clampf(col.g * vv, 0.0, 1.0), clampf(col.b * vv, 0.0, 1.0)))
+	# Stream banks: the carved sand bed is recolored from the theme
+	# (grass edge -> sand) so the brook reads in the stage palette
+	# instead of keeping Stage 1's green/sand on every stage.
+	_recolor_bank(cat.get("stream_bank"), theme)
 	# Slot pads: tint the wood toward the theme pad color.
 	if cat.get("pads") != null:
 		var pads := cat["pads"] as MeshInstance3D
@@ -536,7 +597,7 @@ static func _recolor_water(mi: MeshInstance3D, water: Color, frozen: bool) -> vo
 		lmin = minf(lmin, l)
 		lmax = maxf(lmax, l)
 	var edge: Color = water * 0.6
-	var mid: Color = water.lerp(Color(0.65, 0.88, 1.0), 0.4) if not frozen else water
+	var mid: Color = water.lerp(Color(0.72, 0.90, 1.0), 0.55) if not frozen else water
 	var out := PackedColorArray()
 	out.resize(cols.size())
 	for i in range(cols.size()):
@@ -550,6 +611,292 @@ static func _recolor_water(mi: MeshInstance3D, water: Color, frozen: bool) -> vo
 	nm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	nm.surface_set_material(0, am.surface_get_material(0))
 	mi.mesh = nm
+
+
+# ------------------------------------------------------------------ densify
+## Skirt spot for the densify step: like _skirt_spot, but also clear
+## of the stream (the brook winds down the west skirt — a tuft or a
+## tree standing in the water would read as a bug). `npc_clear` /
+## `stream_clear` tighten for big props (trees).
+static func _meadow_spot(rng: RandomNumberGenerator, battle: Battle, npc_clear: float = 4.0, stream_clear: float = 2.0) -> Vector3:
+	var half_x: float = float(battle.cols) * Battle.TILE * 0.5 + 1.0
+	var half_z: float = float(battle.rows) * Battle.TILE * 0.5 + 1.0
+	var stream_pts: Array = battle.get("_stream_pts")
+	if stream_pts == null:
+		stream_pts = []
+	var well_pos: Vector3 = battle.get("_well_pos")
+	var merch_spot: Vector3 = battle.get("_merchant_spot")
+	var pond_x: float = -(half_x + 2.5)
+	var pond_z: float = -half_z * 0.6
+	for tries in range(40):
+		var p := Vector3(rng.randf_range(-36.0, 36.0), 0.0, rng.randf_range(-28.0, 28.0))
+		if absf(p.x) < half_x + 0.8 and absf(p.z) < half_z + 0.8:
+			continue # on the slab — never decorate the field itself
+		if Vector2(p.x, p.z).distance_to(Vector2(pond_x, pond_z)) < 4.0:
+			continue # keep the pond clear
+		if Vector2(p.x, p.z).distance_to(Vector2(well_pos.x, well_pos.z)) < npc_clear:
+			continue # keep the well plaza clear
+		if Vector2(p.x, p.z).distance_to(Vector2(merch_spot.x, merch_spot.z)) < npc_clear:
+			continue # keep the merchant stall clear
+		var on_stream: bool = false
+		for sp in stream_pts:
+			var sv: Vector3 = sp
+			if Vector2(p.x - sv.x, p.z - sv.z).length() < stream_clear:
+				on_stream = true
+				break
+		if on_stream:
+			continue # keep the brook clear
+		return Vector3(p.x, SKIRT_TOP, p.z)
+	return Vector3(34.0, SKIRT_TOP, 26.0)
+
+
+## Grow an existing MultiMesh with more instances (0 new draw
+## calls). Returns the number of instances added. Growing
+## instance_count preserves the existing instances; the new ones
+## are written at the tail.
+static func _extend_mm(mmi: MultiMeshInstance3D, transforms: Array, colors: Array = []) -> int:
+	if mmi == null or mmi.multimesh == null or transforms.is_empty():
+		return 0
+	var mm: MultiMesh = mmi.multimesh
+	var old: int = mm.instance_count
+	mm.instance_count = old + transforms.size()
+	for i in range(transforms.size()):
+		mm.set_instance_transform(old + i, transforms[i])
+		if not colors.is_empty() and i < colors.size() and mm.use_colors:
+			mm.set_instance_color(old + i, colors[i])
+	# Stored origins: MultiMesh.get_instance_transform() does NOT
+	# round-trip in headless Godot 4.4 (reads back (0,0,0)), so the
+	# probe verifies placement from these metas instead.
+	var stored: PackedVector3Array = mmi.get_meta("densified_origins", PackedVector3Array())
+	for t in transforms:
+		stored.append((t as Transform3D).origin)
+	mmi.set_meta("densified_origins", stored)
+	return transforms.size()
+
+
+## Stage 1 densify (visual pass): grow the battle-built meadow
+## MultiMeshes with more instances and add two more fence runs, so
+## the meadow reads as dense as the reference. ZERO new draw calls
+## (instance_count grows on meshes that already exist; the fence
+## stays one merged mesh), so the M4 probe's "S1 adds 0 draws"
+## still holds. Guarded by battle meta "stage1_densified" so a
+## second apply() adds nothing. Counts land in result as
+## "densified_instances".
+static func _densify_meadow(battle: Battle, cat: Dictionary, rng: RandomNumberGenerator, theme: Dictionary, result: Dictionary) -> void:
+	if bool(battle.get_meta("stage1_densified", false)):
+		return
+	battle.set_meta("stage1_densified", true)
+	var added: int = 0
+	var ground: Color = theme.get("ground", Color(0.30, 0.58, 0.26))
+	var tuft_base := Color(0.14, 0.40, 0.15)
+	# Grass tufts: 180 -> 300. Spiky clusters, tilted, varied greens.
+	var tt: Array = []
+	var tc: Array = []
+	for i in range(120):
+		var p: Vector3 = _meadow_spot(rng, battle)
+		var s: float = rng.randf_range(0.8, 1.8) if rng.randf() < 0.25 else rng.randf_range(0.8, 1.3)
+		var tilt := Basis(Vector3.RIGHT, rng.randf_range(-0.22, 0.22)) * Basis(Vector3.UP, rng.randf_range(0.0, TAU))
+		tt.append(Transform3D(tilt.scaled(Vector3.ONE * s), p + Vector3(0, 0.27 * s, 0)))
+		tc.append(tuft_base.lerp(ground, rng.randf_range(0.0, 0.45)))
+	added += _extend_mm(cat.get("tufts"), tt, tc)
+	# Wildflowers: 80 -> 140. Blue still leads (the 푸른 reads at a
+	# glance), but pink / white / yellow dots keep it cheerful like
+	# the reference's flower patches.
+	var flower_cols: Array = [
+		DesignTokens.FLOWER_BLUE, DesignTokens.FLOWER_BLUE,
+		DesignTokens.FLOWER_SKY, DesignTokens.FLOWER_SKY,
+		DesignTokens.FLOWER_BLUEBELL, DesignTokens.FLOWER_BLUEBELL,
+		DesignTokens.FLOWER_PINK, DesignTokens.FLOWER_PINK,
+		DesignTokens.FLOWER_YELLOW, DesignTokens.FLOWER_YELLOW,
+		DesignTokens.FLOWER_WHITE,
+	]
+	var ft: Array = []
+	var fc: Array = []
+	for i in range(60):
+		var p2: Vector3 = _meadow_spot(rng, battle)
+		var sc: float = rng.randf_range(0.9, 1.6)
+		ft.append(Transform3D(Basis().scaled(Vector3.ONE * sc), p2 + Vector3(0, 0.1 * sc, 0)))
+		fc.append(flower_cols[rng.randi_range(0, flower_cols.size() - 1)])
+	added += _extend_mm(cat.get("flowers"), ft, fc)
+	# Bushes: 16 pairs -> 24 pairs (one big + one satellite each).
+	var bt: Array = []
+	var bc: Array = []
+	for i in range(8):
+		var p3: Vector3 = _meadow_spot(rng, battle)
+		var s3: float = rng.randf_range(0.8, 1.3)
+		var bcol: Color = Color(0.2, 0.42, 0.18).lerp(Color(0.3, 0.5, 0.22), rng.randf())
+		bt.append(Transform3D(Basis().scaled(Vector3(s3, s3 * 0.55, s3)), p3 + Vector3(0, 0.33 * s3, 0)))
+		bc.append(bcol)
+		bt.append(Transform3D(Basis().scaled(Vector3(s3 * 0.55, s3 * 0.4, s3 * 0.55)), p3 + Vector3(0.5 * s3, 0.22 * s3, 0.2 * s3)))
+		bc.append(bcol * 0.92)
+	added += _extend_mm(cat.get("bushes"), bt, bc)
+	# Rocks: 18 -> 26, including two big smooth boulders like the
+	# reference's grey boulders along the path.
+	var rt: Array = []
+	var rc: Array = []
+	for i in range(6):
+		var p4: Vector3 = _meadow_spot(rng, battle)
+		var s4: float = rng.randf_range(0.8, 1.8)
+		var yaw := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
+		rt.append(Transform3D(yaw.scaled(Vector3(s4, s4 * 0.6, s4 * rng.randf_range(0.7, 1.0))), p4 + Vector3(0, 0.12 * s4, 0)))
+		var g: float = rng.randf_range(0.45, 0.65)
+		rc.append(Color(g, g, g))
+	for big in [Vector3(2.2, 1.3, 1.8), Vector3(1.9, 1.15, 1.6)]:
+		var p5: Vector3 = _meadow_spot(rng, battle, 4.0, 2.5)
+		rt.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(big), p5 + Vector3(0, 0.13 * big.y, 0)))
+		rc.append(Color(0.55, 0.55, 0.55))
+	added += _extend_mm(cat.get("rocks"), rt, rc)
+	# Mushrooms: 14 -> 24 (red caps + cream stems, no per-instance
+	# colors — the materials carry the colors).
+	var cap_t: Array = []
+	var stem_t: Array = []
+	for i in range(10):
+		var p6: Vector3 = _meadow_spot(rng, battle)
+		var s6: float = rng.randf_range(0.8, 1.5)
+		cap_t.append(Transform3D(Basis().scaled(Vector3(s6, s6 * 0.55, s6)), p6 + Vector3(0, 0.28 * s6, 0)))
+		stem_t.append(Transform3D(Basis().scaled(Vector3.ONE * s6), p6 + Vector3(0, 0.14 * s6, 0)))
+	added += _extend_mm(cat.get("mush_cap"), cap_t)
+	added += _extend_mm(cat.get("mush_stem"), stem_t)
+	# Clover patches: 16 -> 24.
+	var cl_t: Array = []
+	var cl_c: Array = []
+	for i in range(8):
+		var p7: Vector3 = _meadow_spot(rng, battle)
+		var s7: float = rng.randf_range(0.7, 1.4)
+		cl_t.append(Transform3D(Basis().scaled(Vector3(s7, s7 * 0.12, s7)), p7 + Vector3(0, 0.03, 0)))
+		cl_c.append(DesignTokens.CLOVER.lerp(Color(0.22, 0.55, 0.28), rng.randf()))
+	added += _extend_mm(cat.get("clover"), cl_t, cl_c)
+	# Terrace-edge dressing: pebbles 42 -> 58, short tufts 36 -> 60.
+	var peb_t: Array = []
+	var peb_c: Array = []
+	for i in range(16):
+		var p8: Vector3 = _meadow_spot(rng, battle)
+		var s8: float = rng.randf_range(0.7, 1.5)
+		var yaw2 := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
+		peb_t.append(Transform3D(yaw2.scaled(Vector3(s8, s8 * 0.55, s8 * rng.randf_range(0.8, 1.2))), p8 + Vector3(0, 0.10 * s8, 0)))
+		var g2: float = rng.randf_range(0.42, 0.62)
+		peb_c.append(Color(g2, g2 * 0.98, g2 * 0.95))
+	added += _extend_mm(cat.get("edge_pebbles"), peb_t, peb_c)
+	var et_t: Array = []
+	var et_c: Array = []
+	for i in range(24):
+		var p9: Vector3 = _meadow_spot(rng, battle)
+		var s9: float = rng.randf_range(0.7, 1.2)
+		var tilt2 := Basis(Vector3.RIGHT, rng.randf_range(-0.2, 0.2)) * Basis(Vector3.UP, rng.randf_range(0.0, TAU))
+		et_t.append(Transform3D(tilt2.scaled(Vector3.ONE * s9), p9 + Vector3(0, 0.21 * s9, 0)))
+		et_c.append(tuft_base.lerp(ground, rng.randf_range(0.0, 0.4)))
+	added += _extend_mm(cat.get("edge_tufts"), et_t, et_c)
+	# Four more big round trees + two more pines on the skirt, like
+	# the reference's framing trees. Wider clearance (big canopies).
+	var canopy: Color = theme.get("canopy", Color(0.15, 0.42, 0.17))
+	var trunk_t: Array = []
+	var canopy_t: Array = []
+	var canopy_c: Array = []
+	for i in range(4):
+		var hp: Vector3 = _meadow_spot(rng, battle, 5.0, 3.0)
+		var hs: float = rng.randf_range(2.0, 2.6)
+		var hgreen: Color = canopy.lerp(Color(0.35, 0.55, 0.2), rng.randf_range(0.0, 0.4))
+		trunk_t.append(Transform3D(Basis().scaled(Vector3.ONE * hs), hp + Vector3(0, 0.45 * hs, 0)))
+		canopy_t.append(Transform3D(Basis().scaled(Vector3.ONE * hs), hp + Vector3(0, 1.3 * hs, 0)))
+		canopy_c.append(hgreen)
+		canopy_t.append(Transform3D(Basis().scaled(Vector3.ONE * hs * 0.6), hp + Vector3(0.5 * hs, 1.0 * hs, 0.25 * hs)))
+		canopy_c.append(hgreen * 0.9)
+		canopy_t.append(Transform3D(Basis().scaled(Vector3.ONE * hs * 0.55), hp + Vector3(-0.45 * hs, 1.05 * hs, -0.3 * hs)))
+		canopy_c.append(hgreen * 0.95)
+	var pine_t: Array = []
+	var pine_c: Array = []
+	for i in range(2):
+		var pp: Vector3 = _meadow_spot(rng, battle, 5.0, 3.0)
+		var ps: float = rng.randf_range(1.4, 2.0)
+		var pgreen: Color = canopy.lerp(Color(0.35, 0.55, 0.2), rng.randf_range(0.0, 0.5))
+		trunk_t.append(Transform3D(Basis().scaled(Vector3(ps, ps * 1.7, ps)), pp + Vector3(0, 0.45 * ps * 1.7, 0)))
+		for layer in range(3):
+			var ls: float = [1.1, 0.8, 0.55][layer] * ps
+			var ly: float = [1.5, 2.1, 2.6][layer] * ps
+			pine_t.append(Transform3D(Basis().scaled(Vector3.ONE * ls), pp + Vector3(0, ly, 0)))
+			pine_c.append(pgreen * (0.85 + 0.07 * float(layer)))
+	added += _extend_mm(cat.get("trunks"), trunk_t)
+	added += _extend_mm(cat.get("canopy"), canopy_t, canopy_c)
+	added += _extend_mm(cat.get("pines"), pine_t, pine_c)
+	# Two more fence runs (north + south edges, east halves) on the
+	# existing merged fence mesh — still 1 draw call.
+	if _extend_fence(battle, cat, rng):
+		result["fence_extended"] = true
+	result["densified_instances"] = added
+
+
+## Append two fence runs to the existing merged fence mesh (still
+## one draw call). Runs sit on the skirt at the slab's north/south
+## edges, clear of the merchant stall (north run ends at x=16, the
+## stall is at x~17.5, z -11.5). Guarded by node meta so a second
+## apply() does not double the runs. Returns true if extended.
+static func _extend_fence(battle: Battle, cat: Dictionary, rng: RandomNumberGenerator) -> bool:
+	var fence := cat.get("fence") as MeshInstance3D
+	if fence == null or fence.mesh == null or not (fence.mesh is ArrayMesh):
+		return false
+	if bool(fence.get_meta("scenery_fence_extended", false)):
+		return false
+	var hd: float = float(battle.rows) * Battle.TILE * 0.5 + 1.0
+	# Append the new runs by array surgery: the existing fence
+	# vertices/normals/colors are read off the mesh, the new boxes
+	# are built into a fresh (begun) SurfaceTool, and the two
+	# triangle soups are concatenated into one ArrayMesh. (Tried
+	# SurfaceTool.create_from first: in Godot 4.4 it leaves the
+	# tool un-begun, so every add after it errors with "!begun".)
+	var arrays: Array = (fence.mesh as ArrayMesh).surface_get_arrays(0)
+	if arrays.is_empty() or arrays[Mesh.ARRAY_VERTEX] == null or arrays[Mesh.ARRAY_COLOR] == null:
+		return false
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var wood := DesignTokens.FENCE_WOOD
+	var runs: Array = [
+		[Vector3(10.0, SKIRT_TOP, -hd - 1.6), Vector3(1, 0, 0), 3], # north edge, east half
+		[Vector3(12.0, SKIRT_TOP, hd + 1.6), Vector3(1, 0, 0), 4], # south edge, east half
+	]
+	for run in runs:
+		var start: Vector3 = run[0]
+		var dir: Vector3 = run[1]
+		var count: int = run[2]
+		for i in range(count):
+			var base: Vector3 = start + dir * float(i) * 2.0
+			var v: float = rng.randf_range(0.92, 1.06)
+			var col := Color(clampf(wood.r * v, 0.0, 1.0), clampf(wood.g * v, 0.0, 1.0), clampf(wood.b * v, 0.0, 1.0))
+			for end in [0.0, 2.0]:
+				var pc: Vector3 = base + dir * end + Vector3(0, 0.38, 0)
+				battle._st_box(st, pc, Vector3(0.12, 0.76, 0.12), col * 0.85)
+			for rh in [0.30, 0.58]:
+				var rc: Vector3 = base + dir * 1.0 + Vector3(0, rh, 0)
+				var sz := Vector3(2.0, 0.09, 0.06) if dir.x != 0.0 else Vector3(0.06, 0.09, 2.0)
+				battle._st_box(st, rc, sz, col)
+	var runs_mesh: ArrayMesh = st.commit()
+	if runs_mesh == null or runs_mesh.get_surface_count() == 0:
+		return false
+	var runs_arrays: Array = runs_mesh.surface_get_arrays(0)
+	if runs_arrays.is_empty() or runs_arrays[Mesh.ARRAY_VERTEX] == null:
+		return false
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	# SurfaceTool.commit() auto-generates a tangent array (4 floats
+	# per vertex); it must grow with the rest or the rebuild fails
+	# validation ("array.size() != p_vertex_array_len * 4").
+	var tangents: PackedFloat32Array = arrays[Mesh.ARRAY_TANGENT]
+	verts.append_array(runs_arrays[Mesh.ARRAY_VERTEX])
+	normals.append_array(runs_arrays[Mesh.ARRAY_NORMAL])
+	colors.append_array(runs_arrays[Mesh.ARRAY_COLOR])
+	if tangents != null and runs_arrays[Mesh.ARRAY_TANGENT] != null:
+		tangents.append_array(runs_arrays[Mesh.ARRAY_TANGENT])
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_TANGENT] = tangents
+	var nm := ArrayMesh.new()
+	nm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	fence.mesh = nm
+	# Only mark extended AFTER a successful commit, so a failed
+	# attempt does not poison a later re-apply.
+	fence.set_meta("scenery_fence_extended", true)
+	return true
 
 
 # ------------------------------------------------------------------ props
@@ -586,12 +933,7 @@ static func _add_mm(parent: Node3D, mesh: Mesh, mat: Material, transforms: Array
 
 
 static func _vc_mat(metallic: float, roughness: float) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.vertex_color_use_as_albedo = true
-	m.albedo_color = Color.WHITE
-	m.metallic = metallic
-	m.roughness = roughness
-	return m
+	return DesignTokens.vc_mat(metallic, roughness)
 
 
 ## Skirt spot: outside the field slab, inside the skirt, clear of
@@ -656,7 +998,7 @@ static func _props_valley(battle: Battle, container: Node3D, rng: RandomNumberGe
 	tuft.radial_segments = 8
 	var tt: Array = []
 	var tc: Array = []
-	for i in range(120):
+	for i in range(180):
 		var p: Vector3 = _skirt_spot(rng, battle)
 		var s: float = rng.randf_range(1.2, 2.0)
 		var tilt := Basis(Vector3.RIGHT, rng.randf_range(0.15, 0.35)) * Basis(Vector3.UP, rng.randf_range(0.0, TAU))
@@ -669,7 +1011,7 @@ static func _props_valley(battle: Battle, container: Node3D, rng: RandomNumberGe
 	rock.height = 0.6
 	var rt: Array = []
 	var rc: Array = []
-	for i in range(14):
+	for i in range(18):
 		var p2: Vector3 = _skirt_spot(rng, battle)
 		var s2: float = rng.randf_range(1.2, 2.6)
 		rt.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(s2, s2 * 0.6, s2 * rng.randf_range(0.7, 1.0))), p2 + Vector3(0, 0.12 * s2, 0)))
@@ -683,7 +1025,7 @@ static func _props_valley(battle: Battle, container: Node3D, rng: RandomNumberGe
 	var ft: Array = []
 	var fc: Array = []
 	var cols: Array = [Color(1, 1, 1), Color(1, 0.85, 0.3), Color(0.75, 0.85, 1.0)]
-	for i in range(40):
+	for i in range(60):
 		var p3: Vector3 = _skirt_spot(rng, battle)
 		var s3: float = rng.randf_range(0.9, 1.5)
 		ft.append(Transform3D(Basis().scaled(Vector3.ONE * s3), p3 + Vector3(0, 0.1 * s3, 0)))
@@ -735,7 +1077,7 @@ static func _props_ruins(battle: Battle, container: Node3D, rng: RandomNumberGen
 	clump.height = 1.0
 	var ct: Array = []
 	var cc: Array = []
-	for i in range(14):
+	for i in range(20):
 		var p3: Vector3 = _skirt_spot(rng, battle)
 		var s: float = rng.randf_range(0.7, 1.4)
 		ct.append(Transform3D(Basis().scaled(Vector3(s, s * 0.14, s)), p3 + Vector3(0, 0.04, 0)))
@@ -757,7 +1099,7 @@ static func _props_swamp(battle: Battle, container: Node3D, rng: RandomNumberGen
 	mist_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mist_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	var mt: Array = []
-	for i in range(8):
+	for i in range(10):
 		var p: Vector3 = _skirt_spot(rng, battle)
 		var s: float = rng.randf_range(2.0, 3.5)
 		mt.append(Transform3D(Basis().scaled(Vector3(s, s * 0.45, s * 0.8)), p + Vector3(0, 0.5, 0)))
@@ -771,7 +1113,7 @@ static func _props_swamp(battle: Battle, container: Node3D, rng: RandomNumberGen
 	trunk.radial_segments = 8
 	var tt: Array = []
 	var tc: Array = []
-	for i in range(10):
+	for i in range(12):
 		var p2: Vector3 = _skirt_spot(rng, battle)
 		var s2: float = rng.randf_range(0.9, 1.5)
 		var tilt := Basis(Vector3.RIGHT, rng.randf_range(-0.12, 0.12)) * Basis(Vector3.UP, rng.randf_range(0.0, TAU))
@@ -788,7 +1130,7 @@ static func _props_swamp(battle: Battle, container: Node3D, rng: RandomNumberGen
 	pool.radial_segments = 20
 	var pt: Array = []
 	var pc: Array = []
-	for i in range(6):
+	for i in range(8):
 		var p3: Vector3 = _skirt_spot(rng, battle)
 		var s3: float = rng.randf_range(1.2, 2.2)
 		pt.append(Transform3D(Basis().scaled(Vector3(s3, 1.0, s3 * 0.75)), p3 + Vector3(0, 0.02, 0)))
@@ -814,7 +1156,7 @@ static func _props_desert(battle: Battle, container: Node3D, rng: RandomNumberGe
 	var tc: Array = []
 	var ft: Array = []
 	var fc: Array = []
-	for i in range(6):
+	for i in range(8):
 		var p: Vector3 = _skirt_spot(rng, battle)
 		var s: float = rng.randf_range(1.0, 1.5)
 		var tilt := Basis(Vector3.RIGHT, rng.randf_range(-0.10, 0.10)) * Basis(Vector3.UP, rng.randf_range(0.0, TAU))
@@ -837,7 +1179,7 @@ static func _props_desert(battle: Battle, container: Node3D, rng: RandomNumberGe
 	dune.height = 2.0
 	var dt: Array = []
 	var dc: Array = []
-	for i in range(8):
+	for i in range(10):
 		var p2: Vector3 = _skirt_spot(rng, battle)
 		var s2: float = rng.randf_range(1.8, 3.2)
 		dt.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(s2, s2 * 0.28, s2 * 0.7)), p2 + Vector3(0, 0.02, 0)))
@@ -851,7 +1193,7 @@ static func _props_desert(battle: Battle, container: Node3D, rng: RandomNumberGe
 	cactus.radial_segments = 8
 	var ct2: Array = []
 	var cc2: Array = []
-	for i in range(8):
+	for i in range(12):
 		var p3: Vector3 = _skirt_spot(rng, battle)
 		var s3: float = rng.randf_range(0.8, 1.4)
 		ct2.append(Transform3D(Basis().scaled(Vector3.ONE * s3), p3 + Vector3(0, 0.5 * s3, 0)))
@@ -870,7 +1212,7 @@ static func _props_canyon(battle: Battle, container: Node3D, rng: RandomNumberGe
 	rock.height = 0.6
 	var rt: Array = []
 	var rc: Array = []
-	for i in range(16):
+	for i in range(20):
 		var p: Vector3 = _skirt_spot(rng, battle)
 		var s: float = rng.randf_range(1.6, 3.4)
 		rt.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(s, s * 0.55, s * rng.randf_range(0.7, 1.0))), p + Vector3(0, 0.12 * s, 0)))
@@ -884,7 +1226,7 @@ static func _props_canyon(battle: Battle, container: Node3D, rng: RandomNumberGe
 	bush.radial_segments = 8
 	var bt: Array = []
 	var bc: Array = []
-	for i in range(22):
+	for i in range(28):
 		var p2: Vector3 = _skirt_spot(rng, battle)
 		var s2: float = rng.randf_range(0.8, 1.6)
 		bt.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * s2), p2 + Vector3(0, 0.3 * s2, 0)))
@@ -951,7 +1293,7 @@ static func _props_battlefield(battle: Battle, container: Node3D, rng: RandomNum
 	ash.height = 2.0
 	var at: Array = []
 	var ac: Array = []
-	for i in range(12):
+	for i in range(16):
 		var p2: Vector3 = _skirt_spot(rng, battle)
 		var s: float = rng.randf_range(1.0, 2.2)
 		at.append(Transform3D(Basis().scaled(Vector3(s, s * 0.22, s * 0.8)), p2 + Vector3(0, 0.02, 0)))
@@ -965,7 +1307,7 @@ static func _props_battlefield(battle: Battle, container: Node3D, rng: RandomNum
 	crater.radial_segments = 20
 	var crt: Array = []
 	var crc: Array = []
-	for i in range(8):
+	for i in range(10):
 		var p3: Vector3 = _skirt_spot(rng, battle)
 		var s3: float = rng.randf_range(0.9, 1.8)
 		crt.append(Transform3D(Basis().scaled(Vector3(s3, 1.0, s3)), p3 + Vector3(0, 0.01, 0)))
@@ -985,7 +1327,7 @@ static func _props_snow(battle: Battle, container: Node3D, rng: RandomNumberGene
 	ice.height = 0.6
 	var it: Array = []
 	var ic: Array = []
-	for i in range(14):
+	for i in range(18):
 		var p: Vector3 = _skirt_spot(rng, battle)
 		var s: float = rng.randf_range(1.0, 2.4)
 		it.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(s, s * 0.6, s * rng.randf_range(0.7, 1.0))), p + Vector3(0, 0.12 * s, 0)))
@@ -997,7 +1339,7 @@ static func _props_snow(battle: Battle, container: Node3D, rng: RandomNumberGene
 	drift.height = 2.0
 	var dt: Array = []
 	var dc: Array = []
-	for i in range(10):
+	for i in range(12):
 		var p2: Vector3 = _skirt_spot(rng, battle)
 		var s2: float = rng.randf_range(1.5, 3.0)
 		dt.append(Transform3D(Basis().scaled(Vector3(s2, s2 * 0.25, s2 * 0.75)), p2 + Vector3(0, 0.02, 0)))
@@ -1011,7 +1353,7 @@ static func _props_snow(battle: Battle, container: Node3D, rng: RandomNumberGene
 	shrub.radial_segments = 8
 	var sht: Array = []
 	var shc: Array = []
-	for i in range(16):
+	for i in range(20):
 		var p3: Vector3 = _skirt_spot(rng, battle)
 		var s3: float = rng.randf_range(0.8, 1.5)
 		sht.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * s3), p3 + Vector3(0, 0.35 * s3, 0)))
@@ -1056,7 +1398,7 @@ static func _props_burning(battle: Battle, container: Node3D, rng: RandomNumberG
 	ember_mat.albedo_color = Color(1.0, 0.45, 0.10)
 	ember_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	var et: Array = []
-	for i in range(24):
+	for i in range(32):
 		var p2: Vector3 = _skirt_spot(rng, battle)
 		et.append(Transform3D(Basis(), p2 + Vector3(0, rng.randf_range(0.3, 1.6), 0)))
 		count += 1
@@ -1066,7 +1408,7 @@ static func _props_burning(battle: Battle, container: Node3D, rng: RandomNumberG
 	rubble.height = 0.6
 	var rt: Array = []
 	var rc: Array = []
-	for i in range(12):
+	for i in range(16):
 		var p3: Vector3 = _skirt_spot(rng, battle)
 		var s: float = rng.randf_range(0.8, 1.8)
 		rt.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(s, s * 0.5, s * 0.8)), p3 + Vector3(0, 0.1 * s, 0)))
@@ -1089,7 +1431,7 @@ static func _props_abyss(battle: Battle, container: Node3D, rng: RandomNumberGen
 	spire.radial_segments = 6
 	var st2: Array = []
 	var sc: Array = []
-	for i in range(8):
+	for i in range(10):
 		var p: Vector3 = _skirt_spot(rng, battle)
 		var s: float = rng.randf_range(1.0, 1.9)
 		var tilt := Basis(Vector3.RIGHT, rng.randf_range(-0.08, 0.08)) * Basis(Vector3.UP, rng.randf_range(0.0, TAU))
@@ -1153,7 +1495,7 @@ static func _props_abyss(battle: Battle, container: Node3D, rng: RandomNumberGen
 	cry_mat.emission = Color(0.78, 0.57, 1.0)
 	cry_mat.emission_energy_multiplier = 1.6
 	var crt: Array = []
-	for i in range(12):
+	for i in range(16):
 		var p2: Vector3 = _skirt_spot(rng, battle)
 		crt.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)), p2 + Vector3(0, rng.randf_range(0.8, 2.2), 0)))
 		count += 1

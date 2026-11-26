@@ -332,11 +332,11 @@ SUN = (1.0, 0.75, 0.25)
 RED = (0.72, 0.20, 0.18)
 BONE = (0.90, 0.88, 0.80)
 FUR = (0.45, 0.35, 0.25)
-SLIME = (0.45, 0.75, 0.35)
+SLIME = (0.38, 0.70, 0.30)
 LEAF = (0.30, 0.60, 0.25)
-TAN = (0.78, 0.62, 0.42)
-BOAR = (0.42, 0.32, 0.24)
-CAPRED = (0.75, 0.25, 0.25)
+TAN = (0.80, 0.62, 0.40)
+BOAR = (0.48, 0.34, 0.23)
+CAPRED = (0.82, 0.28, 0.22)
 CREAM = (0.92, 0.88, 0.78)
 ETHER = (0.37, 0.84, 0.55)
 LAVENDER = (0.55, 0.50, 0.75)
@@ -368,8 +368,11 @@ def merge_by_material():
 
 
 # ---------------------------------------------------------------- basic
-# 풀잎 슬라임: squashed dome + white eyes + leaf sprout (same green
-# as the body, so the model costs only 2 materials / 2 surfaces).
+# 풀잎 슬라임: squashed dome + white eyes with GREEN iris pupils
+# (pupils reuse the body green so the model stays at 2 materials /
+# 2 surfaces — enemy bodies are not runtime-merged, so a 3rd
+# material would cost +1 draw call per slime on screen) + bigger
+# leaf sprout + stem.
 def build_basic():
     clear_scene()
     green = make_material("slime", SLIME, metallic=0.0, roughness=0.7)
@@ -382,21 +385,27 @@ def build_basic():
     for side in (-1.0, 1.0):
         sphere("eye", 0.09, B(0.18 * side, 0.60, 0.48), white,
                segments=16, rings=12)
-    leaf = sphere("leaf", 0.16, B(0.10, 0.85, 0.0), green,
+        sphere("pupil", 0.045, B(0.18 * side, 0.62, 0.55), green,
+               segments=12, rings=8)
+    leaf = sphere("leaf", 0.20, B(0.10, 0.88, 0.0), green,
                   segments=16, rings=12, scale=(1.0, 0.60, 0.25))
     leaf.rotation_euler = game_euler(0.0, 0.0, 25.0)
+    cylinder("stem", 0.03, 0.12, B(0.06, 0.80, 0.0), green, vertices=8)
     merge_by_material()
     export("enemy_basic")
 
 
 # ---------------------------------------------------------------- fast
-# 바람 토끼: round body + long ears + white tail + leg stubs.
-# 2 materials (tan body, white tail).
+# 바람 토끼: round body + long ears + dark dot eyes + dark nose +
+# tan tail + leg stubs. 2 materials (tan body, dark face) — the face
+# keeps the strong dark eyes/nose and the tail reuses the body tan,
+# so the model stays at 2 surfaces (enemy bodies are not
+# runtime-merged; a 3rd material would cost +1 draw per rabbit).
 def build_fast():
     clear_scene()
     tan = make_material("rabbit", TAN, metallic=0.0, roughness=0.8)
-    white = make_material("tail_white", (0.85, 0.82, 0.75), metallic=0.0,
-                          roughness=0.9)
+    dark = make_material("face_dark", (0.15, 0.15, 0.12), metallic=0.0,
+                         roughness=0.4)
     sphere("body", 0.50, B(0.0, 0.55, 0.0), tan,
            segments=32, rings=16)
     for side in (-1.0, 1.0):
@@ -405,7 +414,12 @@ def build_fast():
         ear.rotation_euler = game_euler(0.0, 0.0, -8.0 * side)
         cylinder("leg", 0.09, 0.25, B(0.25 * side, 0.12, 0.15), tan,
                  vertices=12)
-    sphere("tail", 0.16, B(0.0, 0.60, -0.50), white,
+        # Dark eye above the nose line.
+        sphere("eye", 0.07, B(0.18 * side, 0.75, 0.42), dark,
+               segments=12, rings=8)
+    sphere("nose", 0.05, B(0.0, 0.62, 0.48), dark,
+           segments=12, rings=8)
+    sphere("tail", 0.16, B(0.0, 0.60, -0.50), tan,
            segments=16, rings=12)
     merge_by_material()
     export("enemy_fast")
@@ -413,7 +427,8 @@ def build_fast():
 
 # ---------------------------------------------------------------- tank
 # 들판 멧돼지: heavy squashed body + snout + white tusks + legs +
-# back spikes. 3 materials (brown body, dark parts, bone tusks).
+# back spikes + bone eyes + dark back stripe. 3 materials (brown
+# body, dark parts, bone tusks/eyes).
 def build_tank():
     clear_scene()
     brown = make_material("boar", BOAR, metallic=0.0, roughness=0.85)
@@ -424,15 +439,21 @@ def build_tank():
            segments=32, rings=16, scale=(0.95, 1.15, 0.68))
     snout = cylinder("snout", 0.19, 0.32, B(0.0, 0.50, 0.80), dark,
                      vertices=16, rot=game_euler(90.0, 0.0, 0.0))
+    # Bone eyes above the snout + dark back stripe.
     for side in (-1.0, 1.0):
-        tusk = cone("tusk", 0.05, 0.25, B(0.20 * side, 0.38, 0.85),
+        sphere("eye", 0.06, B(0.22 * side, 0.78, 0.64), bone,
+               segments=12, rings=8)
+    stripe = sphere("stripe", 0.30, B(0.0, 0.90, -0.10), dark,
+                    segments=24, rings=12, scale=(0.9, 1.3, 0.4))
+    for side in (-1.0, 1.0):
+        tusk = cone("tusk", 0.06, 0.30, B(0.20 * side, 0.38, 0.85),
                     bone, rot=game_euler(90.0, 0.0, -12.0 * side),
                     vertices=8)
         for fz in (-0.45, 0.45):
             cylinder("leg", 0.10, 0.30, B(0.38 * side, 0.15, fz), dark,
                      vertices=12)
     for i in range(3):
-        cone("spike_%d" % i, 0.09, 0.30,
+        cone("spike_%d" % i, 0.11, 0.34,
              B(0.0, 1.05, -0.40 + 0.40 * i), dark, vertices=8)
     merge_by_material()
     export("enemy_tank")
@@ -440,7 +461,8 @@ def build_tank():
 
 # ---------------------------------------------------------------- special
 # 포자 버섯: cream stem + red cap + cream cap dots + 3 glowing
-# ether dots. 3 materials (cream, cap red, ether glow).
+# ether dots + red eyes on the stem. 3 materials (cream, cap red,
+# ether glow).
 def build_special():
     clear_scene()
     cream = make_material("stem", CREAM, metallic=0.0, roughness=0.85)
@@ -450,12 +472,16 @@ def build_special():
     cylinder("stem", 0.22, 0.60, B(0.0, 0.30, 0.0), cream, vertices=24)
     sphere("cap", 0.55, B(0.0, 0.85, 0.0), cap_m,
            segments=32, rings=16, scale=(1.0, 1.0, 0.62))
+    # Red eyes on the cream stem (face) + bigger cap dots.
+    for side in (-1.0, 1.0):
+        sphere("eye", 0.05, B(0.12 * side, 0.45, 0.20), cap_m,
+               segments=12, rings=8)
     for i in range(3):
         a = 2.0 * math.pi * i / 3.0
-        sphere("cap_dot_%d" % i, 0.07,
+        sphere("cap_dot_%d" % i, 0.09,
                B(0.40 * math.cos(a), 1.05, 0.40 * math.sin(a)), cream,
                segments=12, rings=8)
-        sphere("glow_dot_%d" % i, 0.05,
+        sphere("glow_dot_%d" % i, 0.06,
                B(0.30 * math.cos(a + 0.6), 1.12,
                  0.30 * math.sin(a + 0.6)),
                ether, segments=12, rings=8)
@@ -466,7 +492,8 @@ def build_special():
 # ---------------------------------------------------------------- wing
 # Flapping wing for flying enemies (any archetype with flying=true).
 # Extends +x from the shoulder pivot at the origin; enemy.gd mirrors
-# it for the left wing. 1 material.
+# it for the left wing. Feather cones on the trailing edge + a
+# shoulder bump. 1 material.
 def build_wing():
     clear_scene()
     wing_m = make_material("wing", LAVENDER, metallic=0.0, roughness=0.7)
@@ -476,36 +503,51 @@ def build_wing():
                rot=game_euler(0.0, 0.0, -90.0), vertices=12)
     sphere("wing_edge", 0.10, B(0.20, 0.0, 0.20), wing_m,
            segments=12, rings=8, scale=(1.0, 1.0, 0.08))
+    # Feather cones along the trailing edge (-z).
+    for i, fx in enumerate((0.30, 0.48, 0.64)):
+        cone("feather_%d" % i, 0.06, 0.22, B(fx, 0.0, -0.22), wing_m,
+             rot=game_euler(90.0, 0.0, 0.0), vertices=8)
+    sphere("shoulder", 0.12, B(0.05, 0.0, 0.0), wing_m,
+           segments=12, rings=8)
     merge_by_material()
     export("enemy_wing")
 
 
 # ---------------------------------------------------------------- boss
-# Boss: big dark sphere + spikes + gold crown + red glowing eyes.
-# 3 materials (dark body, gold crown, red eyes). Scaled 1.6x by
-# enemy.gd; danger ring + name label stay procedural there.
+# Boss: big dark sphere + spikes + gold crown + red glowing eyes +
+# gold chest emblem + gold fangs. 3 materials (dark body, gold crown,
+# red eyes). Scaled 1.6x by enemy.gd; danger ring + name label stay
+# procedural there.
 def build_boss():
     clear_scene()
-    dark = make_material("boss_dark", (0.16, 0.14, 0.18), metallic=0.0,
+    dark = make_material("boss_dark", (0.20, 0.16, 0.26), metallic=0.0,
                          roughness=0.85)
     gold = make_material("gold", GOLD, metallic=0.8, roughness=0.3)
     eye = make_material("eye_red", EYE_RED, metallic=0.0, roughness=0.4,
                         emission=EYE_RED, emission_strength=1.8)
     sphere("body", 0.62, B(0.0, 0.62, 0.0), dark,
            segments=32, rings=16)
-    for i in range(5):
-        a = 2.0 * math.pi * i / 5.0
-        cone("spike_%d" % i, 0.10, 0.45,
+    for i in range(7):
+        a = 2.0 * math.pi * i / 7.0
+        cone("spike_%d" % i, 0.11, 0.50,
              B(0.50 * math.cos(a), 1.05, 0.50 * math.sin(a)), dark,
              vertices=8)
-    cylinder("crown", 0.45, 0.35, B(0.0, 1.45, 0.0), gold, vertices=24)
-    for i in range(5):
-        a = 2.0 * math.pi * i / 5.0
-        cone("crown_point_%d" % i, 0.07, 0.20,
-             B(0.40 * math.cos(a), 1.70, 0.40 * math.sin(a)), gold,
+    # Crown: shorter band + 7 taller points so it reads as a crown,
+    # not a bucket.
+    cylinder("crown", 0.48, 0.30, B(0.0, 1.42, 0.0), gold, vertices=24)
+    torus("crown_rim", 0.47, 0.03, B(0.0, 1.28, 0.0), gold)
+    for i in range(7):
+        a = 2.0 * math.pi * i / 7.0
+        cone("crown_point_%d" % i, 0.07, 0.30,
+             B(0.42 * math.cos(a), 1.70, 0.42 * math.sin(a)), gold,
              vertices=8)
+    # Gold chest emblem + fangs on the front.
+    emblem = cylinder("emblem", 0.18, 0.06, B(0.0, 0.75, 0.60), gold,
+                      vertices=24, rot=game_euler(90.0, 0.0, 0.0))
     for side in (-1.0, 1.0):
-        sphere("eye", 0.08, B(0.20 * side, 0.75, 0.55), eye,
+        fang = cone("fang", 0.05, 0.18, B(0.15 * side, 0.32, 0.56),
+                    gold, rot=game_euler(180.0, 0.0, 0.0), vertices=8)
+        sphere("eye", 0.10, B(0.20 * side, 0.75, 0.56), eye,
                segments=12, rings=8)
     merge_by_material()
     export("enemy_boss")

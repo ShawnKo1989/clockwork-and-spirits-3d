@@ -31,15 +31,17 @@ import bpy
 
 OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "models")
 
-# Palette matches scripts/theme.gd.
-RUST = (0.42, 0.40, 0.38)
+# Palette matches scripts/theme.gd — warmed up for the visual pass
+# (rust/stone/wood were reading as flat grey in-game; the merge
+# flattens metallic/roughness, so albedo warmth is the only lever).
+RUST = (0.48, 0.38, 0.28)
 BRASS = (0.788, 0.592, 0.247)
 BRASS_DARK = (0.541, 0.392, 0.125)
 COPPER = (0.722, 0.451, 0.200)
-WOOD = (0.45, 0.32, 0.18)
-WOOD_DARK = (0.30, 0.20, 0.11)
-STONE = (0.55, 0.55, 0.58)
-STONE_DARK = (0.29, 0.27, 0.22)
+WOOD = (0.50, 0.35, 0.18)
+WOOD_DARK = (0.34, 0.22, 0.12)
+STONE = (0.58, 0.55, 0.50)
+STONE_DARK = (0.35, 0.30, 0.23)
 FROST_STONE = (0.62, 0.68, 0.72)
 FROST_TOP = (0.85, 0.92, 0.97)
 CRYSTAL = (0.62, 0.35, 0.95)
@@ -47,7 +49,7 @@ ICE = (0.55, 0.82, 1.0)
 FLAME = (1.0, 0.48, 0.16)
 PLASMA = (1.0, 0.55, 0.15)
 BOLT = (1.0, 0.85, 0.24)
-IRON = (0.35, 0.36, 0.40)
+IRON = (0.42, 0.44, 0.50)
 WRAITH = (0.60, 0.85, 1.0)
 
 
@@ -338,20 +340,29 @@ def build_3a():
              vertices=48)
     cylinder("band_high", 0.58, 0.06, B(0.0, 0.92, 0.0), brass_dark,
              vertices=48)
-    # Wooden side panels (ballista frame cheeks).
+    # Wooden side panels (ballista frame cheeks) + brass rivets.
     for side in (-1.0, 1.0):
         box_game("panel", (0.10, 0.70, 0.55), B(0.60 * side, 0.70, 0.0),
                  wood, bevel=0.02)
+        for dz in (-0.15, 0.15):
+            sphere("panel_rivet", 0.035, B(0.66 * side, 0.70, dz),
+                   brass, segments=12, rings=8)
+    # Brass trim ring at the body foot.
+    torus("trim_foot", 0.62, 0.03, B(0.0, 0.20, 0.0), brass)
     # Big flank gear + small counter-gear.
     side_gear("gear_big", 0.38, 10, 0.10, (-0.68, 0.70, 0.10), brass)
     side_gear("gear_small", 0.24, 8, 0.08, (0.66, 0.45, -0.15), brass)
-    # Forward ballista limbs (angled up-forward) + bow bar.
+    # Forward ballista limbs, splayed outward so they read as a bow
+    # (not a handle) + crossbar at mid-limb + brass-capped bow bar.
     for side in (-1.0, 1.0):
         box_game("limb", (0.14, 0.95, 0.14),
-                 B(0.42 * side, 1.05, 0.30), wood,
-                 rot=game_euler(28.0, 0.0, -16.0 * side), bevel=0.015)
-    box_game("bow_bar", (1.15, 0.10, 0.12), B(0.0, 1.42, 0.52), wood,
+                 B(0.48 * side, 1.05, 0.30), wood,
+                 rot=game_euler(28.0, 0.0, -28.0 * side), bevel=0.015)
+    box_game("bow_bar", (1.30, 0.10, 0.12), B(0.0, 1.30, 0.52), wood,
              bevel=0.015)
+    for side in (-1.0, 1.0):
+        sphere("bow_cap", 0.07, B(0.65 * side, 1.30, 0.52), brass,
+               segments=12, rings=8)
     # Top ammo box + coil.
     box_game("ammo", (0.45, 0.22, 0.45), B(0.0, 1.22, -0.15), brass_dark,
              bevel=0.02)
@@ -382,6 +393,13 @@ def build_3b_body():
              vertices=24)
     cylinder("chimney_cap", 0.24, 0.08, B(-0.50, 1.68, -0.30), brass,
              vertices=24)
+    # Brass trim ring at the furnace foot + rivets on the rim.
+    torus("trim_foot", 0.68, 0.035, B(0.0, 0.20, 0.0), brass)
+    for i in range(6):
+        a = 2.0 * math.pi * i / 6.0
+        sphere("rim_rivet", 0.04, B(0.40 * math.cos(a), 1.20,
+                                     0.40 * math.sin(a)), brass,
+               segments=12, rings=8)
     # Side feed pipes (horizontal, into the body).
     for z in (-0.30, 0.30):
         pipe = cylinder("pipe", 0.06, 0.50, B(0.62, 0.70, z), brass,
@@ -397,13 +415,16 @@ def build_3b_glow():
     clear_scene()
     plasma = make_material("plasma", PLASMA, metallic=0.0, roughness=0.4,
                            emission=PLASMA, emission_strength=2.2)
-    # Glowing plasma core window on the front + vent slits below it.
-    sphere("core", 0.35, B(0.0, 0.78, 0.48), plasma,
+    # Glowing plasma core window on the front + vent slits below it
+    # + glowing top disc (bigger core reads at camera distance).
+    sphere("core", 0.40, B(0.0, 0.78, 0.48), plasma,
            segments=32, rings=16, scale=(1.0, 1.0, 0.6))
     for i in range(3):
         x = -0.22 + 0.22 * i
-        box_game("vent_%d" % i, (0.08, 0.30, 0.02), B(x, 0.42, 0.62),
+        box_game("vent_%d" % i, (0.10, 0.34, 0.02), B(x, 0.42, 0.62),
                  plasma, bevel=0.008)
+    cylinder("top_disc", 0.20, 0.05, B(0.0, 1.22, 0.0), plasma,
+             vertices=24)
     export("tower_3b_glow")
 
 
@@ -425,11 +446,13 @@ def build_3c_body():
     torus("snow_ring_high", 0.30, 0.03, B(0.0, 1.30, 0.0), top)
     cylinder("base_slab", 0.62, 0.12, B(0.0, 0.20, 0.0), frost,
              vertices=48)
-    for i in range(4):
-        a = 2.0 * math.pi * i / 4.0 + math.pi / 4.0
+    for i in range(6):
+        a = 2.0 * math.pi * i / 6.0 + math.pi / 6.0
         crystal_shard("base_shard_%d" % i, 0.09, 0.40,
                       (0.55 * math.cos(a), 0.22, 0.55 * math.sin(a)),
                       (10.0 * math.cos(a), 0.0, 10.0 * math.sin(a)), ice)
+    # Ice trim ring at the spire foot.
+    torus("trim_foot", 0.60, 0.03, B(0.0, 0.22, 0.0), ice)
     export("tower_3c")
 
 
@@ -437,13 +460,16 @@ def build_3c_head():
     clear_scene()
     ice = make_material("ice", ICE, metallic=0.05, roughness=0.25,
                         emission=ICE, emission_strength=1.2)
-    # 5-shard ice cluster, bigger than 1-E (head-local, head at y 0.8).
+    # 5-shard ice cluster, bigger than 1-E (head-local, head at y 0.8)
+    # + 2 satellite shards so the cluster reads wider.
     shards = [
-        ((0.0, 0.55, 0.0), 0.24, 1.35, (0.0, 0.0, 0.0)),
+        ((0.0, 0.55, 0.0), 0.27, 1.50, (0.0, 0.0, 0.0)),
         ((-0.32, 0.40, 0.12), 0.16, 0.90, (12.0, 0.0, 6.0)),
         ((0.32, 0.42, 0.10), 0.16, 0.95, (-12.0, 0.0, -6.0)),
         ((0.10, 0.35, -0.30), 0.14, 0.75, (8.0, 0.0, 4.0)),
         ((-0.12, 0.32, -0.28), 0.13, 0.65, (-8.0, 0.0, -4.0)),
+        ((0.24, 0.28, 0.30), 0.10, 0.50, (10.0, 0.0, 5.0)),
+        ((-0.24, 0.28, 0.30), 0.10, 0.50, (-10.0, 0.0, -5.0)),
     ]
     for i, (pos, r, h, tilt) in enumerate(shards):
         crystal_shard("shard_%d" % i, r, h, pos, tilt, ice)
@@ -473,9 +499,14 @@ def build_3d_body():
                  vertices=16)
         sphere("fist", 0.16, B(0.55 * side, 0.48, 0.10), brass,
                segments=16, rings=12)
-    # Brass belt band around the torso.
+    # Brass belt band around the torso + brass trim ring at the base.
     box_game("belt", (0.99, 0.10, 0.74), B(0.0, 0.72, 0.0), brass,
              bevel=0.015)
+    torus("trim_base", 0.50, 0.03, B(0.0, 0.30, 0.0), brass)
+    for (rx, rz) in [(-0.30, 0.38), (0.30, 0.38), (-0.50, 0.0),
+                     (0.50, 0.0)]:
+        sphere("belt_rivet", 0.04, B(rx, 0.72, rz), brass,
+               segments=12, rings=8)
     export("tower_3d")
 
 
@@ -483,11 +514,13 @@ def build_3d_glow():
     clear_scene()
     bolt = make_material("bolt", BOLT, metallic=0.1, roughness=0.3,
                          emission=BOLT, emission_strength=2.4)
-    # Glowing chest core disc facing +z + two small core studs.
-    core = cylinder("core", 0.22, 0.06, B(0.0, 1.05, 0.38), bolt,
+    # Glowing chest core disc facing +z + four core studs (bigger).
+    core = cylinder("core", 0.26, 0.06, B(0.0, 1.05, 0.38), bolt,
                     vertices=32, rot=game_euler(90.0, 0.0, 0.0))
     for side in (-1.0, 1.0):
-        sphere("stud", 0.06, B(0.30 * side, 1.05, 0.36), bolt,
+        sphere("stud", 0.07, B(0.32 * side, 1.05, 0.36), bolt,
+               segments=12, rings=8)
+        sphere("stud_up", 0.06, B(0.20 * side, 1.28, 0.36), bolt,
                segments=12, rings=8)
     export("tower_3d_glow")
 
@@ -513,6 +546,14 @@ def build_3e_body():
              bevel=0.015)
     box_game("band_high", (0.60, 0.08, 0.60), B(0.0, 1.20, 0.0), brass,
              bevel=0.015)
+    # Gold trim ring on the base slab + corner studs.
+    gold = make_material("gold", (0.85, 0.65, 0.20), metallic=0.85,
+                         roughness=0.3)
+    torus("trim_base", 0.55, 0.03, B(0.0, 0.28, 0.0), gold)
+    for cx in (-0.45, 0.45):
+        for cz in (-0.45, 0.45):
+            cylinder("base_stud", 0.06, 0.30, B(cx, 0.30, cz), gold,
+                     vertices=12)
     export("tower_3e")
 
 
@@ -521,10 +562,11 @@ def build_3e_glow():
     cry = make_material("crystal", CRYSTAL, metallic=0.1, roughness=0.3,
                         emission=CRYSTAL, emission_strength=1.4)
     # Crystal inlay strips on the 4 faces (face plane at ~0.32 from
-    # center at mid height; slight inward tilt matches the taper).
+    # center at mid height; slight inward tilt matches the taper) —
+    # wider now so they read at the isometric camera distance.
     for (x, z, ry) in [(0.33, 0.0, 0.0), (-0.33, 0.0, 0.0),
                        (0.0, 0.33, 90.0), (0.0, -0.33, 90.0)]:
-        box_game("inlay", (0.06, 1.00, 0.02), B(x, 0.90, z), cry,
+        box_game("inlay", (0.08, 1.00, 0.02), B(x, 0.90, z), cry,
                  rot=game_euler(0.0, ry, 0.0), bevel=0.008)
     export("tower_3e_glow")
 
@@ -544,10 +586,13 @@ def build_3f_body():
              bevel=0.03)
     # Horned top (two tilted cones) + pale cap slab.
     for side in (-1.0, 1.0):
-        cone("horn", 0.09, 0.30, B(0.30 * side, 1.78, 0.0), stone,
+        cone("horn", 0.11, 0.36, B(0.30 * side, 1.78, 0.0), stone,
              rot=game_euler(0.0, 0.0, -30.0 * side), vertices=12)
     box_game("cap", (0.74, 0.08, 0.39), B(0.0, 1.66, 0.0), frost,
              bevel=0.015)
+    # Brass trim ring on the base slab.
+    brass = make_material("brass", BRASS, metallic=0.8, roughness=0.35)
+    torus("trim_base", 0.50, 0.03, B(0.0, 0.25, 0.0), brass)
     export("tower_3f")
 
 
@@ -557,12 +602,12 @@ def build_3f_glow():
                            roughness=0.25, emission=WRAITH,
                            emission_strength=1.6)
     # 3 horizontal rune strips on the front face (face at z = 0.175)
-    # + 2 glowing eyes above them.
+    # + 2 glowing eyes above them — wider strips, bigger eyes.
     for i, y in enumerate((0.70, 1.00, 1.30)):
-        box_game("rune_%d" % i, (0.40, 0.05, 0.02), B(0.0, y, 0.19),
+        box_game("rune_%d" % i, (0.46, 0.06, 0.02), B(0.0, y, 0.19),
                  wraith, bevel=0.008)
     for side in (-1.0, 1.0):
-        sphere("eye", 0.05, B(0.12 * side, 1.50, 0.19), wraith,
+        sphere("eye", 0.065, B(0.12 * side, 1.50, 0.19), wraith,
                segments=12, rings=8)
     export("tower_3f_glow")
 

@@ -230,6 +230,48 @@ under `merge-tower-defense-gdd/`. Migration plan:
   M4_STAGES_OK, M4_THEME_PROBE_OK, NPC_PROBE_OK. Draw calls < 200 on all
   stages (worst S10 busy 144).
 
+## Visual quality pass — Stage 1 to reference level (done, 2026-11-26)
+
+- **Quality target:** the user's reference image (a polished vibrant
+  low-poly 3D TD scene) is the Stage 1 bar. File:
+  `workspace/user/media_library/image/Gemini_Generated_Image_7988o7988o7988o7.jpg`.
+  Layout unchanged (13×10 grid, path, pads, well plaza, merchant stall) —
+  visual pass only.
+- **Stage 1 terrain/props:** saturated palette (grass 0.30,0.58,0.26;
+  dirt 0.79,0.53,0.25; stream 0.26,0.62,0.93; sun 1.45, ambient 1.00);
+  path ribbon with sun-bleached worn center + soft edge blend; river
+  restyled with per-stage bank colors; props densified at zero extra draw
+  calls (tufts 180→300, flowers 80→140, bushes 32→48, rocks 18→26,
+  mushrooms 14→24, clover 16→24, pebbles 42→58, +4 big round trees +2
+  pines, fence 4536→5544 verts). Props are skirt-only, never on
+  path/pads/obstacles/NPC plazas.
+- **Style system:** reference style extracted into shared tokens in
+  `scripts/theme.gd` (`RIVER_DEEP/MID/SPARKLE`, `TORCH_FLAME/CORE`,
+  `FLOWER_YELLOW/WHITE`, `PATH_WORN`, `BOULDER`, `GRASS_VIVID`) and
+  per-stage entries in `scripts/stage_theme.gd`; stages 2–10 get the
+  same finish with their own themes (bright → dark arc kept, 1.00→0.39).
+- **Tower/mob models enriched:** brass/gold trim rings + rivet studs,
+  glow cores ~20% bigger with satellite shards/orbs, thicker horns/spikes,
+  warmed palettes; tower.gd procedural base pad gains a brass rim torus +
+  8 rivets (merged, 0 draws). Mobs get faces (eyes/nose), boss gets a
+  7-point crown + gold chest emblem + fangs; HP bars bigger (1.35×0.15,
+  boss 1.9×0.18) with dark border, boss bar raised to y 3.15 (was hidden
+  inside the body at 1.7). Generators are the source of truth
+  (`tools/build_heroes_t*.py`, `build_enemies.py`); 104 model files
+  regenerated. A first pass added a 3rd enemy material and pushed busy
+  draw calls to 205 — fixed by reusing materials (back to 2 per mob).
+- **Floating trees fixed:** battle.gd ring/hero trees sat at y=0, ~0.25
+  above the skirt top (−0.26); bases now sit at −0.26.
+- Verification (integrated tree): SMOKE_TEST_OK (busy snapshot 185, live
+  max 71), M4_STAGES_OK, M4_THEME_PROBE_OK, VERIFY_MODELS_OK (73 models),
+  NPC_PROBE_OK. Per-stage busy draw calls: S1 164, S2 166, S3 149, S4 155,
+  S5 150, S6 149, S7 148, S8 154, S9 150, S10 144 — all < 200.
+- Still short of the reference: no real textures (procedural assemblies,
+  flat colors); torches are static matte flames (no flicker/glow); path
+  is still a flat ribbon; river width/shape unchanged from M5. All
+  verification is headless — the real in-game look needs a web-build
+  check. Full record: GDD chapter 19.
+
 ## Known limitations (after M5)
 
 - Proposed towers (3-G/3-H/4-G/4-H/5-E/5-F) are still generic fallbacks,

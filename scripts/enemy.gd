@@ -91,17 +91,23 @@ func _set_flash(on: bool) -> void:
 
 ## One-quad HP bar shader: a single Sprite3D draws both the dark
 ## background and the red fill (split by UV.x < frac), so each enemy's
-## HP bar costs 1 draw call instead of 2.
+## HP bar costs 1 draw call instead of 2. A dark border around the
+## quad keeps it readable at the isometric camera distance.
 static func _hp_shader() -> Shader:
 	if _hp_shader_res == null:
 		var sh := Shader.new()
 		sh.code = """shader_type spatial;
 render_mode unshaded, cull_disabled;
 uniform float frac : hint_range(0.0, 1.0) = 1.0;
-uniform vec4 col_fg : source_color = vec4(1.0, 0.32, 0.32, 0.95);
-uniform vec4 col_bg : source_color = vec4(0.1, 0.1, 0.1, 0.9);
+uniform vec4 col_fg : source_color = vec4(1.0, 0.25, 0.25, 0.95);
+uniform vec4 col_bg : source_color = vec4(0.05, 0.05, 0.05, 0.9);
+uniform vec4 col_border : source_color = vec4(0.02, 0.02, 0.02, 0.95);
 void fragment() {
-	ALBEDO = UV.x < frac ? col_fg.rgb : col_bg.rgb;
+	if (UV.x < 0.04 || UV.x > 0.96 || UV.y < 0.14 || UV.y > 0.86) {
+		ALBEDO = col_border.rgb;
+	} else {
+		ALBEDO = UV.x < frac ? col_fg.rgb : col_bg.rgb;
+	}
 }
 """
 		_hp_shader_res = sh
@@ -449,12 +455,19 @@ func _make_wing(s: float, side: float) -> MeshInstance3D:
 
 func _build_hp_bar() -> void:
 	# One quad, one draw call: the shader splits it into dark
-	# background + red fill by UV.x (see _hp_shader).
+	# background + red fill by UV.x (see _hp_shader). Bigger than
+	# before (1.35 wide) with a dark border, and the boss bar sits
+	# above the crown (model crown top 1.85 x 1.6 = 2.96) instead of
+	# inside the body (the old fixed y 1.7 was hidden by the boss).
+	var is_boss: bool = bool(def.get("isBoss", false))
+	var bar_y: float = 3.15 if is_boss else 1.7
+	var bar_w: float = 1.9 if is_boss else 1.35
+	var bar_h: float = 0.18 if is_boss else 0.15
 	_hp_fg = Sprite3D.new()
 	_hp_fg.texture = white_texture()
 	_hp_fg.pixel_size = 0.01
-	_hp_fg.position = Vector3(0, 1.7, 0.01)
-	_hp_fg.scale = Vector3(1.2, 0.12, 1)
+	_hp_fg.position = Vector3(0, bar_y, 0.01)
+	_hp_fg.scale = Vector3(bar_w, bar_h, 1)
 	var sm := ShaderMaterial.new()
 	sm.shader = _hp_shader()
 	_hp_fg.material_override = sm

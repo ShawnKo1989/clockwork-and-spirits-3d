@@ -193,6 +193,14 @@ func _build_model() -> void:
 
 	# Stone base pad (dark warm stone; the tier rings sit on it).
 	_mi(_cyl(0.72, 0.8, 0.18), make_material(DesignTokens.STONE_DARK, 0.1, 0.9), Vector3(0, 0.09, 0))
+	# Brass trim ring on the pad's bottom rim + rivet studs around
+	# the pad side (merged into the base matte mesh: no extra draws).
+	# Lifts every tower's base, including 1-A and the generics.
+	var _trim := _mi(_torus(0.76, 0.84), make_material(DesignTokens.BRASS, 0.8, 0.35), Vector3(0, 0.03, 0))
+	_trim.rotation_degrees = Vector3(90, 0, 0)
+	for i in range(8):
+		var a: float = TAU * float(i) / 8.0
+		_mi(_sph(0.035), make_material(DesignTokens.BRASS, 0.8, 0.35), Vector3(cos(a) * 0.79, 0.09, sin(a) * 0.79))
 
 	# Tier rings on the base (guide ch. 11: ring count = tier - 1,
 	# ring color = tier color). 1-tier has no rings — it reads as

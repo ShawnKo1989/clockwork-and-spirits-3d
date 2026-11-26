@@ -65,34 +65,61 @@ const DISABLED_BG := Color(0.165, 0.212, 0.282) # #2A3648
 # concept is "햇살 가득한 시작의 공간": warm light over a blue meadow).
 # Soft painterly palette (reference: light warm sunlit grass, never a
 # dark dingy green) — the field floor is the brightest layer now.
-const GRASS := Color(0.310, 0.540, 0.290)
-const GRASS_TEAL_DEEP := Color(0.180, 0.480, 0.400)
-const GRASS_SUNLIT := Color(0.600, 0.640, 0.340) # golden sunlit patches
-const TUFT_DARK := Color(0.160, 0.380, 0.160) # dark spiky grass tufts
+#
+# REFERENCE STYLE (2026-11-26 visual pass, ref:
+# user/media_library/image/Gemini_Generated_Image_7988o7988o7988o7.jpg):
+# a polished vibrant low-poly 3D TD scene. The style system below is
+# the shared vocabulary every stage derives from — same finish
+# quality, different palette per stage name (bright -> dark arc):
+#   * saturated greens in several shades (vivid mid + teal deep +
+#     golden sunlit), never one flat green;
+#   * warm orange-brown dirt path with soft rounded edges, a
+#     sun-bleached worn center (PATH_WORN);
+#   * blue river with white foam/rapids (RIVER_* gradient + FOAM);
+#   * dense skirt-ring props — wooden fences, torches with orange
+#     flames, red-white mushrooms, pink/white/yellow flowers, spiky
+#     grass tufts, round trees, smooth grey rocks;
+#   * bright warm sun, soft shadows, sunny sky.
+# Props are always merged meshes / MultiMesh (mesh_merge.gd,
+# StageScenery._add_mm): density costs instances, never draw calls.
+const GRASS := Color(0.300, 0.580, 0.260) # saturated vivid green
+const GRASS_VIVID := Color(0.300, 0.580, 0.260) # reference mid green
+const GRASS_TEAL_DEEP := Color(0.160, 0.470, 0.380)
+const GRASS_SUNLIT := Color(0.640, 0.680, 0.300) # golden sunlit patches
+const TUFT_DARK := Color(0.140, 0.400, 0.150) # dark spiky grass tufts
 const CLOVER := Color(0.200, 0.500, 0.260)
 const FLOWER_BLUE := Color(0.350, 0.550, 1.000) # cornflower
 const FLOWER_SKY := Color(0.450, 0.700, 1.000)
 const FLOWER_BLUEBELL := Color(0.550, 0.500, 1.000)
 const FLOWER_PINK := Color(0.950, 0.550, 0.650)
-const STREAM := Color(0.300, 0.620, 0.880)
+const FLOWER_YELLOW := Color(1.000, 0.850, 0.300)
+const FLOWER_WHITE := Color(1.000, 1.000, 1.000)
+const STREAM := Color(0.260, 0.620, 0.930) # bright river blue
+const RIVER_DEEP := Color(0.180, 0.470, 0.780) # river color at the banks
+const RIVER_MID := Color(0.260, 0.620, 0.930) # river color mid-channel
+const RIVER_SPARKLE := Color(0.650, 0.880, 1.000) # sunlit water glint
 const SUN_GLOW := Color(1.000, 0.850, 0.550)
 const DEW := Color(1.000, 0.960, 0.780)
 const SAND := Color(0.860, 0.770, 0.560) # soft stream banks
 const FOAM := Color(0.960, 0.990, 1.000) # white water foam
 # ---- Stage 1 surroundings (ch. 14): the field sits in a meadow, not a
 # void — deeper grass skirt, hazy far hills, tree line, soft clouds. ----
-const GRASS_OUTER := Color(0.240, 0.450, 0.280)
-const HILL := Color(0.320, 0.520, 0.360)
+const GRASS_OUTER := Color(0.230, 0.470, 0.260)
+const HILL := Color(0.300, 0.540, 0.340)
 const CLOUD := Color(0.920, 0.950, 0.970)
 const FOG_WARM := Color(0.780, 0.760, 0.620)
 const FOG_SAGE := Color(0.600, 0.680, 0.620)
-const DIRT := Color(0.740, 0.500, 0.270) # warm orange-brown dirt path
+const DIRT := Color(0.790, 0.530, 0.250) # warm orange-brown dirt path
+const PATH_WORN := Color(0.850, 0.620, 0.330) # sun-bleached path center
 const PAD_WOOD := Color(0.550, 0.440, 0.280)
 const TRUNK := Color(0.420, 0.290, 0.160)
-const CANOPY := Color(0.160, 0.380, 0.180)
+const CANOPY := Color(0.150, 0.420, 0.170) # saturated round-tree green
 const ROCK := Color(0.420, 0.430, 0.480)
+const BOULDER := Color(0.550, 0.550, 0.550) # smooth grey boulder
 const STONE_DARK := Color(0.290, 0.270, 0.220)
 const FENCE_WOOD := Color(0.520, 0.360, 0.200) # weathered fence rails
+const TORCH_FLAME := Color(1.000, 0.450, 0.100) # torch flame orange
+const TORCH_CORE := Color(1.000, 0.850, 0.400) # hot flame center
 const MUSHROOM_RED := Color(0.820, 0.260, 0.200)
 const MUSHROOM_STEM := Color(0.920, 0.860, 0.720)
 
@@ -114,6 +141,19 @@ static func mat(color: Color, metallic: float = 0.35, roughness: float = 0.55, e
 		m.emission_enabled = true
 		m.emission = color
 		m.emission_energy_multiplier = emission
+	return m
+
+
+## Vertex-color material (white albedo) for colored MultiMeshes /
+## merged scenery meshes — the shared material factory of the
+## reference style system (stage_scenery.gd uses this so every
+## scenery material comes from one place).
+static func vc_mat(metallic: float = 0.0, roughness: float = 0.9) -> StandardMaterial3D:
+	var m: StandardMaterial3D = StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.albedo_color = Color.WHITE
+	m.metallic = metallic
+	m.roughness = roughness
 	return m
 
 

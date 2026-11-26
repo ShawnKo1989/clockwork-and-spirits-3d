@@ -807,7 +807,9 @@ func _build_scenery() -> void:
 		var edge: float = minf(fhw / maxf(absf(cos(a)), 0.001), fhd / maxf(absf(sin(a)), 0.001))
 		var r: float = edge + rng.randf_range(2.0, 6.0)
 		var s: float = rng.randf_range(1.2, 2.2)
-		var pos := Vector3(cos(a) * r, 0.0, sin(a) * r)
+		# Visual pass: tree bases sit on the skirt top (y=-0.26), not
+		# at y=0 — the old value floated trunks ~0.25 above the ground.
+		var pos := Vector3(cos(a) * r, -0.26, sin(a) * r)
 		# M5: keep the NPC plazas clear — a tree on the well plaza or
 		# the merchant stall would hide the marker the player is
 		# meant to notice. The gap reads as a clearing, not a bug.
@@ -836,7 +838,7 @@ func _build_scenery() -> void:
 	# Four hero trees at the field's corners — big round canopies like
 	# the reference's framing trees. They sit on the skirt, clear of
 	# the field, the stream, and the pond.
-	for hp in [Vector3(-24.0, 0.0, -16.0), Vector3(24.0, 0.0, -16.0), Vector3(-24.0, 0.0, 16.0), Vector3(24.0, 0.0, 16.0)]:
+	for hp in [Vector3(-24.0, -0.26, -16.0), Vector3(24.0, -0.26, -16.0), Vector3(-24.0, -0.26, 16.0), Vector3(24.0, -0.26, 16.0)]:
 		# M5: a hero tree on an NPC plaza (wide later fields push the
 		# well close to the NW hero tree) is skipped, same as the ring.
 		if Vector2(hp.x - _well_pos.x, hp.z - _well_pos.z).length() < 5.0:

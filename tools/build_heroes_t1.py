@@ -25,15 +25,17 @@ import bpy
 
 OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "models")
 
-# Palette matches scripts/theme.gd.
-RUST = (0.42, 0.40, 0.38)
+# Palette matches scripts/theme.gd — warmed up for the visual pass:
+# rust/stone/wood were reading as flat grey in-game (the merge flattens
+# metallic/roughness, so albedo warmth is the only lever).
+RUST = (0.48, 0.38, 0.28)
 BRASS = (0.788, 0.592, 0.247)
 BRASS_DARK = (0.541, 0.392, 0.125)
 COPPER = (0.722, 0.451, 0.200)
-WOOD = (0.45, 0.32, 0.18)
-WOOD_DARK = (0.30, 0.20, 0.11)
-STONE = (0.55, 0.55, 0.58)
-STONE_DARK = (0.29, 0.27, 0.22)
+WOOD = (0.50, 0.35, 0.18)
+WOOD_DARK = (0.34, 0.22, 0.12)
+STONE = (0.58, 0.55, 0.50)
+STONE_DARK = (0.35, 0.30, 0.23)
 FROST_STONE = (0.62, 0.68, 0.72)
 FROST_TOP = (0.85, 0.92, 0.97)
 CRYSTAL = (0.62, 0.35, 0.95)
@@ -320,6 +322,11 @@ def build_1b():
     # Bevelled cap block where the pillar meets the head (y ~1.24).
     box_game("cap", (0.5, 0.12, 0.5), B(0.0, 1.24, 0.0), wood_dark,
              bevel=0.02)
+    # Brass trim ring at the pillar foot + rivet studs on the cap face.
+    torus("trim_foot", 0.30, 0.03, B(0.0, 0.42, 0.0), brass)
+    for cx in (-0.15, 0.15):
+        sphere("cap_rivet", 0.035, B(cx, 1.24, 0.26), brass,
+               segments=12, rings=8)
     export("tower_1b")
 
 
@@ -335,6 +342,8 @@ def build_1c_body():
         for cz in (-0.42, 0.42):
             cylinder("stud", 0.09, 0.30, B(cx, 0.30, cz), brass,
                      vertices=16)
+    # Brass trim ring around the slab's top edge.
+    torus("trim", 0.52, 0.03, B(0.0, 0.28, 0.0), brass)
     # Front gear facing +z (procedural: r 0.2, 7 teeth, (0, 0.32, 0.55)).
     gear = bpy.data.objects.new("gear_front", None)
     bpy.context.collection.objects.link(gear)
@@ -358,13 +367,16 @@ def build_1c_head():
     clear_scene()
     cry = make_material("crystal", CRYSTAL, metallic=0.1, roughness=0.3,
                         emission=CRYSTAL, emission_strength=1.4)
-    # 5-shard cluster (procedural table, head-local coords).
+    # 5-shard cluster (procedural table, head-local coords) + 2 small
+    # satellite shards at the front base so the cluster reads wider.
     shards = [
-        ((0.0, 0.55, 0.0), 0.22, 1.15, (0.0, 0.0, 0.0)),
+        ((0.0, 0.55, 0.0), 0.25, 1.30, (0.0, 0.0, 0.0)),
         ((-0.30, 0.40, 0.12), 0.17, 0.85, (12.0, 0.0, 6.0)),
         ((0.30, 0.42, 0.10), 0.17, 0.90, (-12.0, 0.0, -6.0)),
         ((0.10, 0.35, -0.28), 0.14, 0.70, (8.0, 0.0, 4.0)),
         ((-0.12, 0.32, -0.26), 0.13, 0.62, (-8.0, 0.0, -4.0)),
+        ((0.22, 0.28, 0.30), 0.09, 0.45, (10.0, 0.0, 5.0)),
+        ((-0.22, 0.28, 0.30), 0.09, 0.45, (-10.0, 0.0, -5.0)),
     ]
     for i, (pos, r, h, tilt) in enumerate(shards):
         crystal_shard("shard_%d" % i, r, h, pos, tilt, cry)
@@ -382,16 +394,25 @@ def build_1d():
     # Stone foot + brass ring + lathed brazier bowl with rim.
     cylinder("foot", 0.64, 0.30, B(0.0, 0.15, 0.0), stone, vertices=48)
     torus("ring_low", 0.50, 0.035, B(0.0, 0.32, 0.0), brass)
+    # Brass trim ring on the foot's top edge + rivets on the bowl.
+    torus("trim_foot", 0.60, 0.03, B(0.0, 0.30, 0.0), brass)
+    for i, ang in enumerate((-30.0, 0.0, 30.0)):
+        a = math.radians(ang)
+        sphere("bowl_rivet_%d" % i, 0.04,
+               B(0.52 * math.sin(a), 0.55, 0.52 * math.cos(a)), brass,
+               segments=12, rings=8)
     bowl = lathe("bowl", [
         (0.34, 0.32), (0.48, 0.38), (0.55, 0.52), (0.53, 0.62),
         (0.50, 0.68),
     ], segments=48, mat=brass)
     bowl.location = B(0.0, 0.0, 0.0)
     torus("rim", 0.48, 0.035, B(0.0, 0.68, 0.0), brass_dark)
-    # Dragon-handle horns, tilted outward +-35 deg.
+    # Brass-dark mid band breaks up the big smooth bowl.
+    torus("band_mid", 0.54, 0.03, B(0.0, 0.52, 0.0), brass_dark)
+    # Dragon-handle horns, tilted outward +-35 deg (thicker now).
     for side in (-1.0, 1.0):
         horn = bpy.ops.mesh.primitive_cone_add(
-            vertices=12, radius1=0.09, radius2=0.0, depth=0.30,
+            vertices=12, radius1=0.11, radius2=0.0, depth=0.36,
             location=B(0.62 * side, 0.62, 0.0))
         obj = bpy.context.active_object
         obj.name = "horn"
@@ -408,11 +429,18 @@ def build_1e_body():
                           roughness=0.9)
     top = make_material("frost_top", FROST_TOP, metallic=0.0,
                         roughness=0.5)
-    # Frosty pedestal (bevelled) + pale top slab.
+    # Frosty pedestal (bevelled) + pale top slab + ice trim ring +
+    # small ice shards at the slab corners.
     box_game("pedestal", (0.9, 0.5, 0.9), B(0.0, 0.25, 0.0), frost,
              bevel=0.03)
     box_game("top_slab", (0.96, 0.07, 0.96), B(0.0, 0.52, 0.0), top,
              bevel=0.015)
+    ice_m = make_material("ice_trim", ICE, metallic=0.05, roughness=0.25)
+    torus("trim", 0.48, 0.03, B(0.0, 0.50, 0.0), ice_m)
+    for cx in (-0.40, 0.40):
+        for cz in (-0.40, 0.40):
+            crystal_shard("corner_shard", 0.07, 0.30, (cx, 0.55, cz),
+                          (8.0, 0.0, 8.0), ice_m)
     export("tower_1e_body")
 
 
@@ -421,11 +449,13 @@ def build_1e_head():
     ice = make_material("ice", ICE, metallic=0.05, roughness=0.25,
                         emission=ICE, emission_strength=1.0)
     shards = [
-        ((0.0, 0.50, 0.0), 0.20, 1.05, (0.0, 0.0, 0.0)),
+        ((0.0, 0.50, 0.0), 0.23, 1.20, (0.0, 0.0, 0.0)),
         ((-0.28, 0.35, 0.10), 0.15, 0.75, (14.0, 0.0, 7.0)),
         ((0.28, 0.38, 0.08), 0.15, 0.80, (-14.0, 0.0, -7.0)),
         ((0.08, 0.30, -0.26), 0.12, 0.60, (10.0, 0.0, 5.0)),
         ((-0.10, 0.28, -0.24), 0.11, 0.55, (-10.0, 0.0, -5.0)),
+        ((0.20, 0.28, 0.28), 0.09, 0.45, (10.0, 0.0, 5.0)),
+        ((-0.20, 0.28, 0.28), 0.09, 0.45, (-10.0, 0.0, -5.0)),
     ]
     for i, (pos, r, h, tilt) in enumerate(shards):
         crystal_shard("shard_%d" % i, r, h, pos, tilt, ice)
@@ -437,9 +467,15 @@ def build_1f_body():
     clear_scene()
     copper = make_material("copper", COPPER, metallic=0.8, roughness=0.35)
     brass = make_material("brass", BRASS, metallic=0.8, roughness=0.35)
-    # Copper helix coil (3 turns) + center brass rod.
-    coil("coil", 3, 0.50, 0.25, 0.85, 0.07, copper)
+    # Copper helix coil (3 turns, thicker tube) + center brass rod +
+    # brass base disc + stone insulator ring.
+    cylinder("base_disc", 0.50, 0.10, B(0.0, 0.05, 0.0), brass,
+             vertices=48)
+    coil("coil", 3, 0.50, 0.25, 0.85, 0.08, copper)
     cylinder("rod", 0.10, 0.80, B(0.0, 0.50, 0.0), brass, vertices=16)
+    stone_m = make_material("stone_dark", STONE_DARK, metallic=0.1,
+                            roughness=0.9)
+    torus("insulator", 0.12, 0.03, B(0.0, 0.55, 0.0), stone_m)
     export("tower_1f_body")
 
 
@@ -456,7 +492,13 @@ def build_1f_head():
     for i, (pos, size, rot_z) in enumerate(segs):
         obj = box_game("bolt_%d" % i, size, B(*pos), bolt,
                        rot=game_euler(0.0, 0.0, rot_z), bevel=0.02)
-    sphere("tip", 0.10, B(0.10, 1.50, 0.0), bolt, segments=24, rings=12)
+    sphere("tip", 0.13, B(0.10, 1.50, 0.0), bolt, segments=24, rings=12)
+    # 3 orbiting spark orbs around the bolt.
+    for i in range(3):
+        a = 2.0 * math.pi * i / 3.0
+        sphere("orb_%d" % i, 0.07,
+               B(0.35 * math.cos(a), 0.90, 0.35 * math.sin(a)), bolt,
+               segments=16, rings=8)
     export("tower_1f_head")
 
 

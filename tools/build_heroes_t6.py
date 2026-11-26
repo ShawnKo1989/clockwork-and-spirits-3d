@@ -23,15 +23,17 @@ import bpy
 
 OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "models")
 
-# Palette matches scripts/theme.gd.
-RUST = (0.42, 0.40, 0.38)
+# Palette matches scripts/theme.gd — warmed up for the visual pass
+# (rust/stone/wood were reading as flat grey in-game; the merge
+# flattens metallic/roughness, so albedo warmth is the only lever).
+RUST = (0.48, 0.38, 0.28)
 BRASS = (0.788, 0.592, 0.247)
 BRASS_DARK = (0.541, 0.392, 0.125)
 COPPER = (0.722, 0.451, 0.200)
-WOOD = (0.45, 0.32, 0.18)
-WOOD_DARK = (0.30, 0.20, 0.11)
-STONE = (0.55, 0.55, 0.58)
-STONE_DARK = (0.29, 0.27, 0.22)
+WOOD = (0.50, 0.35, 0.18)
+WOOD_DARK = (0.34, 0.22, 0.12)
+STONE = (0.58, 0.55, 0.50)
+STONE_DARK = (0.35, 0.30, 0.23)
 FROST_STONE = (0.62, 0.68, 0.72)
 FROST_TOP = (0.85, 0.92, 0.97)
 CRYSTAL = (0.62, 0.35, 0.95)
@@ -39,7 +41,7 @@ ICE = (0.55, 0.82, 1.0)
 FLAME = (1.0, 0.48, 0.16)
 PLASMA = (1.0, 0.55, 0.15)
 BOLT = (1.0, 0.85, 0.24)
-IRON = (0.35, 0.36, 0.40)
+IRON = (0.42, 0.44, 0.50)
 WRAITH = (0.60, 0.85, 1.0)
 
 
@@ -364,21 +366,25 @@ def build_6a_body():
         for z in (-0.44, 0.44):
             box_game("battlement", (0.12, 0.15, 0.12),
                      B(x, 0.85, z), stone, bevel=0.01)
-    # 4 corner towers + gold cone roofs + red banners.
+    # 4 corner towers + gold cone roofs + red banners (bigger now).
     for sx in (-1.0, 1.0):
         for sz in (-1.0, 1.0):
             cylinder("corner", 0.16, 0.70,
                      B(0.55 * sx, 0.85, 0.40 * sz), stone, vertices=20)
             cone("roof", 0.20, 0.30, B(0.55 * sx, 1.32, 0.40 * sz),
                  gold, vertices=16)
-            box_game("banner", (0.08, 0.35, 0.02),
+            box_game("banner", (0.12, 0.42, 0.02),
                      B(0.55 * sx, 1.05, 0.40 * sz + 0.17 * sz), red,
                      bevel=0.005)
-    # Central keep + roof + gate.
+    # Central keep + roof + gate + gold trim band on the walls.
     box_game("keep", (0.50, 0.60, 0.50), B(0.0, 1.00, 0.0), stone,
              bevel=0.03)
     cone("keep_roof", 0.35, 0.25, B(0.0, 1.40, 0.0), gold, vertices=16)
     box_game("gate", (0.30, 0.40, 0.05), B(0.0, 0.45, 0.51), obs,
+             bevel=0.01)
+    box_game("walls_trim", (1.34, 0.06, 1.04), B(0.0, 0.82, 0.0), gold,
+             bevel=0.015)
+    box_game("gate_trim", (0.36, 0.46, 0.03), B(0.0, 0.45, 0.50), gold,
              bevel=0.01)
     export("tower_6a")
 
@@ -387,12 +393,14 @@ def build_6a_glow():
     clear_scene()
     bolt = make_material("bolt", BOLT, metallic=0.1, roughness=0.3,
                          emission=BOLT, emission_strength=2.2)
-    # Lightning core on the keep front + bolt orbs on front towers.
-    sphere("core", 0.15, B(0.0, 1.05, 0.52), bolt,
+    # Lightning core on the keep front + bolt orbs on all 4 towers.
+    sphere("core", 0.18, B(0.0, 1.05, 0.52), bolt,
            segments=16, rings=12)
     for side in (-1.0, 1.0):
-        sphere("tower_orb", 0.08, B(0.55 * side, 1.15, 0.45), bolt,
+        sphere("tower_orb", 0.10, B(0.55 * side, 1.15, 0.45), bolt,
                segments=12, rings=8)
+        sphere("tower_orb_back", 0.08, B(0.55 * side, 1.15, -0.45),
+               bolt, segments=12, rings=8)
     export("tower_6a_glow")
 
 
@@ -414,19 +422,23 @@ def build_6b_body():
         (0.38, 1.30),
     ], segments=48, mat=obs)
     torus("belt", 0.60, 0.04, B(0.0, 0.60, 0.0), brass_dark)
-    # Pauldrons + arms + horned helmet.
+    # Pauldrons + arms + horned helmet (bigger horns).
     for side in (-1.0, 1.0):
         sphere("pauldron", 0.28, B(0.58 * side, 1.22, 0.0), obs,
                segments=24, rings=16, scale=(1.0, 1.0, 0.70))
         cylinder("arm", 0.14, 0.60, B(0.66 * side, 0.75, 0.05), obs,
                  vertices=16)
-        cone("horn", 0.14, 0.40, B(0.30 * side, 1.42, 0.0), brass,
+        cone("horn", 0.16, 0.46, B(0.30 * side, 1.42, 0.0), brass,
              rot=game_euler(0.0, 0.0, -35.0 * side), vertices=12)
-    # Flaming sword held at the right side.
+    # Flaming sword held at the right side + gold guard.
     box_game("sword", (0.12, 1.20, 0.04), B(0.74, 0.85, 0.15), steel,
              rot=game_euler(0.0, 0.0, -15.0), bevel=0.01)
     cone("sword_tip", 0.10, 0.30, B(0.90, 1.48, 0.15), steel,
          rot=game_euler(0.0, 0.0, -15.0), vertices=12)
+    box_game("sword_guard", (0.30, 0.06, 0.06), B(0.60, 0.30, 0.15),
+             brass, rot=game_euler(0.0, 0.0, -15.0), bevel=0.01)
+    # Gold trim ring at the torso foot.
+    torus("trim_foot", 0.72, 0.035, B(0.0, 0.20, 0.0), brass)
     export("tower_6b")
 
 
@@ -434,14 +446,14 @@ def build_6b_glow():
     clear_scene()
     lava = make_material("lava", EMBER, metallic=0.0, roughness=0.4,
                          emission=EMBER, emission_strength=2.2)
-    # Lava cracks + chest core + glowing sword blade.
+    # Lava cracks + chest core + glowing sword blade (wider).
     for i, x in enumerate((-0.24, 0.0, 0.24)):
-        crack = box_game("crack_%d" % i, (0.06, 0.55, 0.02),
+        crack = box_game("crack_%d" % i, (0.08, 0.60, 0.02),
                          B(x, 0.80, 0.60), lava, bevel=0.008)
         crack.rotation_euler = game_euler(0.0, 0.0, 10.0 * (i - 1))
-    sphere("chest", 0.22, B(0.0, 1.05, 0.50), lava,
+    sphere("chest", 0.26, B(0.0, 1.05, 0.50), lava,
            segments=24, rings=16, scale=(1.0, 0.55, 1.0))
-    box_game("sword_glow", (0.08, 1.00, 0.02), B(0.74, 0.85, 0.18),
+    box_game("sword_glow", (0.10, 1.00, 0.02), B(0.74, 0.85, 0.18),
              lava, rot=game_euler(0.0, 0.0, -15.0), bevel=0.008)
     export("tower_6b_glow")
 
@@ -465,15 +477,19 @@ def build_6c_body():
         x = -0.56 + 0.28 * i
         box_game("cren_%d" % i, (0.14, 0.16, 0.14), B(x, 1.12, 0.0),
                  top, bevel=0.01)
-    # Coiled serpent body (flat torus) + tapering tail.
-    torus("coil", 0.42, 0.14, B(0.0, 0.30, 0.35), ice)
+    # Coiled serpent body (flat torus, bigger) + tapering tail.
+    torus("coil", 0.46, 0.16, B(0.0, 0.30, 0.35), ice)
     tail = cone("tail", 0.14, 0.55, B(-0.55, 0.45, 0.35), ice,
                 rot=game_euler(0.0, 0.0, 55.0), vertices=12)
-    # Spine crystals along the wall top.
-    for i in range(5):
-        x = -0.48 + 0.24 * i
+    # Spine crystals along the wall top (7 now).
+    for i in range(7):
+        x = -0.60 + 0.20 * i
         crystal_shard("spine_%d" % i, 0.09, 0.30 + 0.05 * (i % 2),
                       (x, 1.05, 0.0), (8.0, 0.0, 0.0), ice)
+    # Gold trim band on the wall top.
+    gold = make_material("gold", GOLD, metallic=0.85, roughness=0.3)
+    box_game("wall_trim", (1.39, 0.06, 0.44), B(0.0, 1.06, 0.0), gold,
+             bevel=0.015)
     export("tower_6c")
 
 
@@ -481,12 +497,14 @@ def build_6c_glow():
     clear_scene()
     ice = make_material("ice", ICE, metallic=0.05, roughness=0.25,
                         emission=ICE, emission_strength=1.6)
-    # Frost rune circle on the wall front + ice orbs in the coil.
-    rune = torus("rune_ring", 0.30, 0.02, B(0.0, 0.70, 0.22), ice)
+    # Frost rune circle on the wall front + ice orbs in the coil
+    # (bigger ring and orbs).
+    rune = torus("rune_ring", 0.34, 0.025, B(0.0, 0.70, 0.22), ice)
     rune.rotation_euler = game_euler(90.0, 0.0, 0.0)
     for i, (x, y) in enumerate([(-0.30, 0.30), (0.30, 0.30),
-                                (0.0, 0.55)]):
-        sphere("orb_%d" % i, 0.07, B(x, y, 0.55), ice,
+                                (0.0, 0.55), (-0.15, 0.48),
+                                (0.15, 0.48)]):
+        sphere("orb_%d" % i, 0.09, B(x, y, 0.55), ice,
                segments=12, rings=8)
     export("tower_6c_glow")
 
@@ -507,12 +525,19 @@ def build_6d_body():
     lathe("column", [
         (0.40, 0.30), (0.34, 0.60), (0.28, 0.80),
     ], segments=32, mat=brass_dark)
-    # Giant gear facing +z + hub.
+    # Giant gear facing +z + hub + gold rim ring on the gear face.
     gear = flat_gear("great_gear", 0.55, 12, 0.10, (0.0, 1.00, 0.0),
                      gold)
     gear.rotation_euler = game_euler(90.0, 0.0, 0.0)
     cylinder("hub", 0.18, 0.16, B(0.0, 1.00, 0.05), brass_dark,
              vertices=20, rot=game_euler(90.0, 0.0, 0.0))
+    gear_rim = torus("gear_rim", 0.42, 0.025, B(0.0, 1.00, 0.06), gold)
+    gear_rim.rotation_euler = game_euler(90.0, 0.0, 0.0)
+    for i in range(4):
+        a = 2.0 * math.pi * i / 4.0
+        sphere("hub_rivet", 0.04,
+               B(0.30 * math.cos(a), 1.00 + 0.30 * math.sin(a), 0.06),
+               brass_dark, segments=12, rings=8)
     # Tilted halo rings + side pistons + base gears.
     r1 = torus("halo_a", 0.70, 0.03, B(0.0, 1.00, 0.0), gold)
     r1.rotation_euler = game_euler(25.0, 0.0, 0.0)
@@ -523,6 +548,8 @@ def build_6d_body():
                  steel, vertices=12)
         side_gear("base_gear", 0.20, 8, 0.07,
                   (0.60 * side, 0.35, 0.10), brass_dark)
+    # Brass trim ring on the pedestal.
+    torus("trim_pedestal", 0.55, 0.03, B(0.0, 0.30, 0.0), brass_dark)
     export("tower_6d")
 
 
@@ -530,11 +557,11 @@ def build_6d_glow():
     clear_scene()
     bolt = make_material("bolt", BOLT, metallic=0.1, roughness=0.3,
                          emission=BOLT, emission_strength=2.4)
-    disc = cylinder("core", 0.18, 0.12, B(0.0, 1.00, 0.12), bolt,
+    disc = cylinder("core", 0.22, 0.12, B(0.0, 1.00, 0.12), bolt,
                     vertices=24, rot=game_euler(90.0, 0.0, 0.0))
-    for i in range(4):
-        a = 2.0 * math.pi * i / 4.0
-        sphere("ring_dot_%d" % i, 0.05,
+    for i in range(8):
+        a = 2.0 * math.pi * i / 8.0
+        sphere("ring_dot_%d" % i, 0.06,
                B(0.70 * math.cos(a), 1.00 + 0.70 * math.sin(a), 0.0),
                bolt, segments=12, rings=8)
     export("tower_6d_glow")

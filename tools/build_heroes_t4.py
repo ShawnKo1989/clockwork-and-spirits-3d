@@ -26,15 +26,17 @@ import bpy
 
 OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "models")
 
-# Palette matches scripts/theme.gd.
-RUST = (0.42, 0.40, 0.38)
+# Palette matches scripts/theme.gd — warmed up for the visual pass
+# (rust/stone/wood were reading as flat grey in-game; the merge
+# flattens metallic/roughness, so albedo warmth is the only lever).
+RUST = (0.48, 0.38, 0.28)
 BRASS = (0.788, 0.592, 0.247)
 BRASS_DARK = (0.541, 0.392, 0.125)
 COPPER = (0.722, 0.451, 0.200)
-WOOD = (0.45, 0.32, 0.18)
-WOOD_DARK = (0.30, 0.20, 0.11)
-STONE = (0.55, 0.55, 0.58)
-STONE_DARK = (0.29, 0.27, 0.22)
+WOOD = (0.50, 0.35, 0.18)
+WOOD_DARK = (0.34, 0.22, 0.12)
+STONE = (0.58, 0.55, 0.50)
+STONE_DARK = (0.35, 0.30, 0.23)
 FROST_STONE = (0.62, 0.68, 0.72)
 FROST_TOP = (0.85, 0.92, 0.97)
 CRYSTAL = (0.62, 0.35, 0.95)
@@ -42,7 +44,7 @@ ICE = (0.55, 0.82, 1.0)
 FLAME = (1.0, 0.48, 0.16)
 PLASMA = (1.0, 0.55, 0.15)
 BOLT = (1.0, 0.85, 0.24)
-IRON = (0.35, 0.36, 0.40)
+IRON = (0.42, 0.44, 0.50)
 WRAITH = (0.60, 0.85, 1.0)
 
 
@@ -372,17 +374,23 @@ def build_4a_body():
     # Anvil block + brass piston on top.
     box_game("anvil", (0.70, 0.28, 0.50), B(0.0, 1.22, 0.0), steel_l,
              bevel=0.03)
+    box_game("anvil_trim", (0.74, 0.06, 0.54), B(0.0, 1.30, 0.0), brass,
+             bevel=0.015)
     cylinder("piston", 0.16, 0.30, B(0.0, 1.38, 0.0), brass,
              vertices=24)
     cylinder("piston_cap", 0.20, 0.06, B(0.0, 1.52, 0.0), brass_dark,
              vertices=24)
-    # Side hammer arms (angled) + hammer heads.
+    # Side hammer arms (angled) + hammer heads with brass bands.
     for side in (-1.0, 1.0):
         box_game("arm", (0.12, 0.80, 0.12), B(0.60 * side, 0.85, 0.10),
                  steel, rot=game_euler(0.0, 0.0, -25.0 * side),
                  bevel=0.015)
-        box_game("hammer", (0.24, 0.24, 0.24),
-                 B(0.80 * side, 1.18, 0.10), steel_l, bevel=0.02)
+        box_game("hammer", (0.28, 0.28, 0.28),
+                 B(0.80 * side, 1.18, 0.10), steel_l, bevel=0.03)
+        box_game("hammer_band", (0.30, 0.07, 0.30),
+                 B(0.80 * side, 1.18, 0.10), brass, bevel=0.01)
+    # Gold trim ring at the body foot (outside the 0.68 body radius).
+    torus("trim_foot", 0.70, 0.035, B(0.0, 0.20, 0.0), brass)
     export("tower_4a")
 
 
@@ -390,11 +398,13 @@ def build_4a_glow():
     clear_scene()
     ember = make_material("ember", EMBER, metallic=0.0, roughness=0.4,
                           emission=EMBER, emission_strength=2.2)
-    # Glowing steel-heart core on the front + two ember studs.
-    sphere("heart", 0.28, B(0.0, 0.72, 0.48), ember,
+    # Glowing steel-heart core on the front + ember studs (bigger).
+    sphere("heart", 0.32, B(0.0, 0.72, 0.48), ember,
            segments=32, rings=16, scale=(1.0, 0.55, 1.0))
     for side in (-1.0, 1.0):
-        sphere("stud", 0.06, B(0.34 * side, 0.72, 0.50), ember,
+        sphere("stud", 0.07, B(0.36 * side, 0.72, 0.50), ember,
+               segments=12, rings=8)
+        sphere("stud_up", 0.06, B(0.22 * side, 0.95, 0.50), ember,
                segments=12, rings=8)
     export("tower_4a_glow")
 
@@ -407,6 +417,7 @@ def build_4b_body():
     clear_scene()
     obs = make_material("obsidian", OBSIDIAN, metallic=0.15,
                         roughness=0.85)
+    brass = make_material("brass", BRASS, metallic=0.8, roughness=0.35)
     brass_dark = make_material("brass_dark", BRASS_DARK, metallic=0.6,
                                roughness=0.5)
     stone = make_material("stone_dark", STONE_DARK, metallic=0.1,
@@ -417,7 +428,11 @@ def build_4b_body():
         (0.68, 0.18), (0.72, 0.40), (0.60, 0.90), (0.52, 1.15),
         (0.40, 1.25),
     ], segments=48, mat=obs)
-    torus("belt", 0.62, 0.04, B(0.0, 0.55, 0.0), brass_dark)
+    torus("belt", 0.70, 0.04, B(0.0, 0.55, 0.0), brass_dark)
+    # Gold belt buckle on the front + trim ring on the base slab.
+    box_game("buckle", (0.20, 0.14, 0.05), B(0.0, 0.55, 0.70),
+             brass, bevel=0.01)
+    torus("trim_base", 0.70, 0.03, B(0.0, 0.26, 0.0), brass_dark)
     # Shoulder pauldrons + arms + fists.
     for side in (-1.0, 1.0):
         sphere("pauldron", 0.26, B(0.55 * side, 1.18, 0.0), obs,
@@ -436,15 +451,16 @@ def build_4b_glow():
     clear_scene()
     lava = make_material("lava", EMBER, metallic=0.0, roughness=0.4,
                          emission=EMBER, emission_strength=2.2)
-    # Lava cracks on the front + chest lava pool + shoulder dots.
+    # Lava cracks on the front + chest lava pool + shoulder dots
+    # (wider cracks, bigger chest core).
     for i, x in enumerate((-0.22, 0.0, 0.22)):
-        crack = box_game("crack_%d" % i, (0.06, 0.50, 0.02),
+        crack = box_game("crack_%d" % i, (0.08, 0.55, 0.02),
                          B(x, 0.75, 0.63), lava, bevel=0.008)
         crack.rotation_euler = game_euler(0.0, 0.0, 10.0 * (i - 1))
-    sphere("chest", 0.20, B(0.0, 1.05, 0.48), lava,
+    sphere("chest", 0.24, B(0.0, 1.05, 0.48), lava,
            segments=24, rings=16, scale=(1.0, 0.55, 1.0))
     for side in (-1.0, 1.0):
-        sphere("shoulder_dot", 0.08, B(0.55 * side, 1.30, 0.10), lava,
+        sphere("shoulder_dot", 0.10, B(0.55 * side, 1.30, 0.10), lava,
                segments=12, rings=8)
     export("tower_4b_glow")
 
@@ -480,6 +496,10 @@ def build_4c_body():
         crystal_shard("base_shard_%d" % i, 0.08, 0.35,
                       (0.58 * math.cos(a), 0.20, 0.58 * math.sin(a)),
                       (10.0 * math.cos(a), 0.0, 10.0 * math.sin(a)), ice)
+    # Gold trim ring at the robe foot + ice trim on the shoulders.
+    brass = make_material("brass", BRASS, metallic=0.8, roughness=0.35)
+    torus("trim_foot", 0.64, 0.03, B(0.0, 0.20, 0.0), brass)
+    torus("shoulder_trim", 0.24, 0.025, B(0.0, 1.24, 0.0), ice)
     export("tower_4c")
 
 
@@ -487,12 +507,13 @@ def build_4c_glow():
     clear_scene()
     ice = make_material("ice", ICE, metallic=0.05, roughness=0.25,
                         emission=ICE, emission_strength=1.6)
-    # Halo ring above the hood + chest crystal + glowing eyes.
-    torus("halo", 0.30, 0.03, B(0.0, 1.62, 0.0), ice)
-    crystal_shard("chest", 0.12, 0.30, (0.0, 0.90, 0.44),
+    # Halo ring above the hood + chest crystal + glowing eyes
+    # (bigger halo and crystal).
+    torus("halo", 0.34, 0.035, B(0.0, 1.62, 0.0), ice)
+    crystal_shard("chest", 0.14, 0.38, (0.0, 0.90, 0.44),
                   (12.0, 0.0, 0.0), ice)
     for side in (-1.0, 1.0):
-        sphere("eye", 0.04, B(0.08 * side, 1.32, 0.20), ice,
+        sphere("eye", 0.05, B(0.08 * side, 1.32, 0.20), ice,
                segments=12, rings=8)
     export("tower_4c_glow")
 
@@ -512,12 +533,19 @@ def build_4d_body():
         (0.38, 1.15),
     ], segments=48, mat=brass)
     torus("band", 0.58, 0.04, B(0.0, 0.45, 0.0), brass_dark)
-    # Big front flywheel (gear facing +z) + hub.
+    # Big front flywheel (gear facing +z) + hub + gold hub ring +
+    # 4 spokes so the wheel reads as a wheel, not a disc.
     wheel = flat_gear("flywheel", 0.42, 12, 0.08, (0.0, 0.75, 0.55),
                       steel)
     wheel.rotation_euler = game_euler(90.0, 0.0, 0.0)
     cylinder("hub", 0.12, 0.14, B(0.0, 0.75, 0.58), brass_dark,
              vertices=16, rot=game_euler(90.0, 0.0, 0.0))
+    hub_ring = torus("hub_ring", 0.20, 0.025, B(0.0, 0.75, 0.60), brass)
+    hub_ring.rotation_euler = game_euler(90.0, 0.0, 0.0)
+    for i in range(4):
+        spoke = box_game("spoke_%d" % i, (0.06, 0.62, 0.03),
+                         B(0.0, 0.75, 0.60), brass,
+                         rot=game_euler(0.0, 0.0, 45.0 * i), bevel=0.008)
     # Flank gears + top gear.
     side_gear("gear_l", 0.26, 8, 0.08, (-0.62, 0.60, 0.0), brass_dark)
     side_gear("gear_r", 0.26, 8, 0.08, (0.62, 0.60, 0.0), brass_dark)
@@ -531,6 +559,8 @@ def build_4d_body():
     for side in (-1.0, 1.0):
         cylinder("rod", 0.05, 0.60, B(0.30 * side, 0.90, -0.45), steel,
                  vertices=12)
+    # Brass trim ring at the body foot.
+    torus("trim_foot", 0.60, 0.03, B(0.0, 0.20, 0.0), brass)
     export("tower_4d")
 
 
@@ -565,8 +595,11 @@ def build_4e_body():
                  brass, vertices=8)
         cylinder("pan", 0.14, 0.03, B(0.38 * side, 1.00, 0.42), brass,
                  vertices=20)
-    # Hooded top.
+    # Hooded top + brass ring at the hood base.
     cone("hood", 0.22, 0.30, B(0.0, 1.55, 0.0), dark, vertices=24)
+    torus("hood_ring", 0.24, 0.025, B(0.0, 1.42, 0.0), brass)
+    # Gold trim ring on the base slab.
+    torus("trim_base", 0.55, 0.03, B(0.0, 0.25, 0.0), brass)
     export("tower_4e")
 
 
@@ -574,13 +607,14 @@ def build_4e_glow():
     clear_scene()
     vio = make_material("violet", VIOLET, metallic=0.1, roughness=0.3,
                         emission=VIOLET, emission_strength=1.6)
-    # 3 violet rune strips on the front face (face at z ~0.31).
+    # 3 violet rune strips on the front face (face at z ~0.31) —
+    # wider strips, bigger eyes.
     for i, y in enumerate((0.70, 0.95, 1.20)):
-        box_game("rune_%d" % i, (0.34, 0.05, 0.02), B(0.0, y, 0.33),
+        box_game("rune_%d" % i, (0.40, 0.06, 0.02), B(0.0, y, 0.33),
                  vio, bevel=0.008)
     # Glowing eyes under the hood.
     for side in (-1.0, 1.0):
-        sphere("eye", 0.045, B(0.09 * side, 1.52, 0.20), vio,
+        sphere("eye", 0.06, B(0.09 * side, 1.52, 0.20), vio,
                segments=12, rings=8)
     export("tower_4e_glow")
 
@@ -616,8 +650,13 @@ def build_4f_body():
     shield_rim = torus("shield_rim", 0.28, 0.03, B(-0.38, 0.75, 0.48),
                        steel)
     shield_rim.rotation_euler = game_euler(90.0, 0.0, 0.0)
+    sphere("shield_boss", 0.09, B(-0.38, 0.75, 0.50), gold,
+           segments=16, rings=12)
     box_game("crest", (0.06, 0.30, 0.35), B(0.0, 1.32, 0.0), gold,
              bevel=0.01)
+    # Gold belt band on the torso + trim ring at the foot.
+    torus("belt", 0.56, 0.03, B(0.0, 0.55, 0.0), gold)
+    torus("trim_foot", 0.56, 0.03, B(0.0, 0.20, 0.0), gold)
     export("tower_4f")
 
 
@@ -628,9 +667,12 @@ def build_4f_glow():
     gold_g = make_material("gold_glow", GOLD, metallic=0.2,
                            roughness=0.4, emission=GOLD,
                            emission_strength=1.4)
-    torus("halo", 0.30, 0.03, B(0.0, 1.48, 0.0), gold_g)
-    sphere("gem", 0.08, B(0.0, 0.95, 0.42), bolt,
+    torus("halo", 0.34, 0.035, B(0.0, 1.48, 0.0), gold_g)
+    sphere("gem", 0.10, B(0.0, 0.95, 0.42), bolt,
            segments=12, rings=8)
+    for side in (-1.0, 1.0):
+        sphere("gem_side", 0.06, B(0.24 * side, 0.88, 0.38), bolt,
+               segments=12, rings=8)
     sphere("spear_glow", 0.06, B(0.72, 1.66, 0.10), bolt,
            segments=12, rings=8)
     export("tower_4f_glow")

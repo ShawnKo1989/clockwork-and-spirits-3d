@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://v3r1fym0d3ls"]
+
+[ext_resource type="Script" path="res://tests/verify_models.gd" id="1"]
+
+[node name="VerifyModels" type="Node"]
+script = ExtResource("1")
