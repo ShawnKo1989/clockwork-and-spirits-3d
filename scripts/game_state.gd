@@ -22,6 +22,7 @@ var discovered_recipes: Dictionary = {} # resultId -> true
 var obtained_towers: Dictionary = {} # towerId -> true (summoned or fused at least once)
 var selected_stage: String = "stage-1"
 var start_with_carryover: bool = false
+var muted: bool = false # sound muted (battle mute button); lobby BGM respects this
 
 
 func _ready() -> void:
@@ -65,6 +66,7 @@ func load_save() -> void:
 		for k in ot.keys():
 			obtained_towers[str(k)] = true
 	selected_stage = str(d.get("selected_stage", "stage-1"))
+	muted = bool(d.get("muted", false))
 
 
 func save_game() -> void:
@@ -78,6 +80,7 @@ func save_game() -> void:
 		"discovered_recipes": discovered_recipes,
 		"obtained_towers": obtained_towers,
 		"selected_stage": selected_stage,
+		"muted": muted,
 	}
 	var f: FileAccess = FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f == null:

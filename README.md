@@ -246,6 +246,49 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   faint against dark S10 art; icon-button fix needs the user's live
   check on the real Pages link; launch total time on web still needs
   the user's check.
+- **Lobby frame fit + lobby BGM (2026-11-26, GDD ch. 29):** user review
+  of the ch. 28 live build (close-up screenshot) + a BGM request, all in
+  `scripts/lobby.gd` (+ `scripts/game_state.gd`, `scripts/battle.gd` for
+  mute persistence) and new `tools/gen_bgm.py`. (1) Frame fit: the border
+  was width-scaled only (320→641px) so it floated with gaps at other
+  window sizes. Now a NinePatchRect (patch margins side 48, top/bottom
+  60) with the texture cropped to its opaque bbox (262×648; raw 353×707
+  is mostly transparent margin) fitted to the panel's EXACT rect in
+  `_layout_preview_frame()` on every resize — verified at 1280×720 and
+  1600×900, hugs all four sides. (2) Warm brown gradient: the lower
+  panel (name/waves/launch area) changed from navy SURFACE to a generated
+  1×64 gradient StyleBoxTexture — #3A2A18 flat to 62%, #6B4F2A glow peak
+  at 86% behind the plaque, #241708 at the bottom (sampled from the
+  user's reference); waves line recolored to cream TEXT_PRIMARY.
+  Gotcha: StyleBoxTexture has no `set_corner_radius_all` in Godot 4.4 —
+  calling it aborted the function; removed, panel corners are square
+  under the frame. (3) Gears: 320×107 → 470×156 (wider than the 320px
+  panel), `clip_contents = true` on the panel so the outer halves are
+  actually cut at the panel edges, GEARS_TINT 1.16 brightening →
+  Color(0.62, 0.57, 0.50) darker/desaturated, still behind the 260×86
+  plaque; "출전" fully readable. (4) Lobby BGM: soft cheerful music-box
+  loop synthesized by `tools/gen_bgm.py` (120 BPM, 4/4, 16 bars = 32.0s,
+  C major I–vi–IV–V → I–vi–V–I, pentatonic melody, sine + soft harmonics
+  with ~1.2s decay, no drums) → `audio/bgm_lobby.ogg` (100,621 bytes,
+  Vorbis q5; .ogg binary ships in the web zip only, `.import` is text
+  and pushed). Lobby `_start_bgm()` autoplays at -18 dB with
+  `loop = true` (the .import default is loop=false, and this Godot
+  version has no `loop_begin`/`loop_end` on AudioStreamOggVorbis); the
+  player is a lobby child so it stops on scene change — battle stays
+  SFX-only. Mute: `GameState.muted` is now persisted in
+  `user://save.json`; the battle mute button writes it through, and the
+  lobby applies it to its SoundManager and the BGM. (5) Deliberately
+  NOT done: the recipe/gallery ~5s first-open freeze — the user cancelled
+  it ("일단은 냅둬"), they will fully redo those two screens after the
+  lobby design is finished. Re-verified: `tests/lobby_probe.gd`
+  LOBBY_PROBE_OK (459, incl. new frame + BGM checks),
+  `tests/lobby_worldmap_test.tscn` LOBBY_PROBE_OK (136),
+  `tests/lobby_click_test.tscn` LOBBY_CLICK_OK (23),
+  `tests/lobby_launch_test.tscn` LAUNCH_TEST_OK (14),
+  `tests/smoke_test.gd` SMOKE_TEST_OK; real-render draw calls
+  **140 / 130** at both 1280×720 and 1600×900 (unchanged); renders at
+  `~/workspace/lobby-verification/lobby_shot_1280.png`,
+  `lobby_shot_1600.png` (+ cleared/stage10 variants).
 - **Balance pass (2026-11-25, Stage-1 playtest feedback):** economy
   loosened — start mana 90 → 105, wave-clear bonus base 14 → 18, kill
   rewards basic/fast 1 → 2, tank/special 2 → 3 (first fusion ~waves
@@ -539,7 +582,8 @@ under `merge-tower-defense-gdd/`. Migration plan:
 
 - Proposed towers (3-G/3-H/4-G/4-H/5-E/5-F) are still generic fallbacks,
   excluded until the balancing stage confirms them.
-- No BGM yet (SFX only).
+- Lobby BGM added 2026-11-26 (soft cheerful music-box loop, 32s, -18 dB,
+  lobby only); battle is still SFX-only, no battle BGM yet.
 - Initial camera frames the main entrance; no minimap yet.
 - Balance numbers are the Flutter placeholders, except the M5 difficulty
   curve (GDD ch. 18) and the 2026-11-25 balance pass.

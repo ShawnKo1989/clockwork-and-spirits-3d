@@ -83,6 +83,7 @@ func _finish() -> void:
 		_gs.selected_stage = str(_snap["selected"])
 		_gs.beads = int(_snap["beads"])
 		_gs.bead_updated_at = int(_snap["bead_at"])
+		_gs.set("muted", bool(_snap.get("muted", false)))
 		_gs.start_with_carryover = false
 		_gs.save_game()
 	if _failures.is_empty():
@@ -107,6 +108,7 @@ func _ready() -> void:
 		"selected": _gs.selected_stage,
 		"beads": _gs.beads_now(),
 		"bead_at": _gs.bead_updated_at,
+		"muted": bool(_gs.muted),
 	}
 	# Fresh save: nothing cleared, full beads, stage 1 selected.
 	_gs.cleared_stages = []
@@ -293,6 +295,9 @@ func _run_checks() -> void:
 	# press (2026-11-26, see _run_frame_checks).
 	await _run_frame_checks(lobby)
 
+	# --- Lobby BGM (2026-11-26, see _run_bgm_checks).
+	await _run_bgm_checks(lobby)
+
 	# --- Draw calls (M1 bar: < 200, same as battle).
 	await get_tree().process_frame
 	var draws: int = RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
@@ -443,21 +448,28 @@ func _run_frame_checks(lobby: Control) -> void:
 			var t: Texture2D = load(p) as Texture2D
 			_check(t != null, "frame: art loads: %s" % p)
 
-	# 2. Border: whole-panel TextureRect, mouse-transparent, warm
-	# tint, width-fit (320 wide -> 641 tall), above the panel
-	# subtree but below the info chip.
-	var border: TextureRect = lobby.get("_preview_border")
+	# 2. Border: whole-panel NinePatchRect (frame fix 2026-11-26,
+	# supersedes the old width-fit TextureRect), mouse-transparent,
+	# warm tint, fitted to the panel's EXACT rect at any window
+	# size, above the panel subtree but below the info chip.
+	var border: NinePatchRect = lobby.get("_preview_border")
 	_check(border != null, "frame: border node exists (_preview_border)")
 	if border != null:
 		_check(border.texture != null, "frame: border texture loads")
 		_check(border.mouse_filter == Control.MOUSE_FILTER_IGNORE, "frame: border is mouse-transparent (never blocks clicks)")
 		_check(border.modulate == Lobby.BORDER_TINT, "frame: border harmony tint %s" % str(border.modulate))
 		_check(border.get_parent() == lobby, "frame: border is a root child (above the panel, below the chip)")
+		_check(border.patch_margin_left == Lobby.FRAME_PATCH_MARGIN_SIDE and border.patch_margin_right == Lobby.FRAME_PATCH_MARGIN_SIDE, "frame: border patch side margins keep the corner gears undistorted (got %d/%d)" % [border.patch_margin_left, border.patch_margin_right])
+		_check(border.patch_margin_top == Lobby.FRAME_PATCH_MARGIN_TOP_BOTTOM and border.patch_margin_bottom == Lobby.FRAME_PATCH_MARGIN_TOP_BOTTOM, "frame: border patch top/bottom margins keep the bands undistorted (got %d/%d)" % [border.patch_margin_top, border.patch_margin_bottom])
+		if border.texture != null:
+			# Cropped to the opaque bbox (262x647 measured off the
+			# PNG): the raw 353x707 has transparent margins, so an
+			# uncropped texture could never hug the panel edge.
+			_check(border.texture.get_width() < 353 and border.texture.get_height() < 707, "frame: border texture is cropped to its opaque bbox (got %dx%d, raw is 353x707)" % [border.texture.get_width(), border.texture.get_height()])
 		if panel != null:
 			var pr: Rect2 = panel.get_global_rect()
-			_check(absf(border.size.x - pr.size.x) < 2.0, "frame: border width fits panel width (%.1f vs %.1f)" % [border.size.x, pr.size.x])
-			_check(absf(border.size.y - pr.size.x * 707.0 / 353.0) < 2.0, "frame: border height is width-fit 353x707 (got %.1f)" % border.size.y)
-			_check(absf(border.position.y - (pr.position.y + (pr.size.y - border.size.y) * 0.5)) < 2.0, "frame: border centered vertically on the panel")
+			_check(border.get_global_rect() == pr, "frame: border fits the panel EXACTLY (border %s vs panel %s)" % [str(border.get_global_rect()), str(pr)])
+			_check(panel.clip_contents, "frame: panel clips so the oversized gears are cut at its edges")
 	var chip: PanelContainer = lobby.get("_preview_overlay")
 	if chip != null and border != null:
 		_check(chip.get_parent() == lobby, "frame: info chip is a root child too")
@@ -482,7 +494,12 @@ func _run_frame_checks(lobby: Control) -> void:
 		_check(absf(wrap.custom_minimum_size.x - 296.0) < 1.0 and absf(wrap.custom_minimum_size.y - 98.0) < 1.0, "frame: banner wrap is 296x98 (got %s)" % str(wrap.custom_minimum_size))
 
 	# 4. Gears: behind the plaque (index 0), plaque shrunk so the
-	# end gears peek out, gears tinted, launch text still on top.
+	# end gears peek out, gears tinted dark/desaturated, launch
+	# text still on top. Frame fix 2026-11-26: the gears are now
+	# 470x156 — wider than the 320 panel — so their outer halves
+	# are cut off by the panel edges (the gears rect extends past
+	# the panel on both sides and the panel clips); the panel
+	# background is the warm brown gradient, not navy.
 	var gears: TextureRect = lobby.get("_launch_gears")
 	var launch_wrap: Control = lobby.get("_launch_wrap")
 	var launch_frame: TextureRect = lobby.get("_launch_frame")
@@ -493,9 +510,19 @@ func _run_frame_checks(lobby: Control) -> void:
 		_check(gears.get_index() == 0, "frame: gears are index 0 (behind the plaque)")
 		_check(launch_frame.get_index() > gears.get_index(), "frame: plaque draws above the gears")
 		_check(gears.modulate == Lobby.GEARS_TINT, "frame: gears harmony tint %s" % str(gears.modulate))
-		_check(gears.size == Vector2(320, 107), "frame: gears are 320x107 (got %s)" % str(gears.size))
+		_check(gears.size == Vector2(470, 156), "frame: gears are 470x156, larger than the panel (got %s)" % str(gears.size))
 		_check(launch_frame.size == Vector2(260, 86), "frame: plaque shrunk to 260x86 so gears peek out (got %s)" % str(launch_frame.size))
 		_check(gears.mouse_filter == Control.MOUSE_FILTER_IGNORE, "frame: gears are mouse-transparent")
+		if panel != null:
+			var gr: Rect2 = gears.get_global_rect()
+			var pr2: Rect2 = panel.get_global_rect()
+			_check(gr.position.x < pr2.position.x - 10.0 and gr.end.x > pr2.end.x + 10.0, "frame: gears overflow the panel on both sides, so the panel edge crops them (gears %s vs panel %s)" % [str(gr), str(pr2)])
+	if panel != null:
+		var psb: StyleBox = panel.get_theme_stylebox("panel")
+		_check(psb is StyleBoxTexture, "frame: panel background is a gradient StyleBoxTexture, not the navy flat stylebox")
+		var pv_info: Label = lobby.get("_preview_info")
+		if pv_info != null:
+			_check(pv_info.get_theme_color("font_color") == DesignTokens.TEXT_PRIMARY, "frame: waves line is cream (readable on the warm brown)")
 	if launch_btn != null and launch_frame != null:
 		_check(launch_btn.get_index() > launch_frame.get_index(), "frame: launch button is above the plaque (text never covered)")
 
@@ -606,6 +633,48 @@ func _run_frame_checks(lobby: Control) -> void:
 		_check(launch_wrap.position.distance_to(base_pos) < 1.5, "press: launch returns to its layout position on release (got %s, want %s)" % [str(launch_wrap.position), str(base_pos)])
 		var prof: Array = lobby.get("_press_profile").get(launch_wrap, [])
 		_check(prof.size() == 3 and absf(float(prof[0]) - 0.88) < 0.001 and absf(float(prof[1]) - 3.0) < 0.001, "press: launch uses the deepest profile (0.88 / 3px, got %s)" % str(prof))
+
+
+func _run_bgm_checks(lobby: Control) -> void:
+	# Lobby BGM (2026-11-26): soft cheerful music-box loop, autoplay
+	# at -18 dB, looped, silent when muted. File is OGG (tools/gen_bgm.py
+	# is the source of truth — the .ogg binary is not on GitHub).
+	_check(ResourceLoader.exists(Lobby.BGM_PATH), "bgm: file exists: %s" % Lobby.BGM_PATH)
+	var base: AudioStreamOggVorbis = load(Lobby.BGM_PATH) as AudioStreamOggVorbis
+	_check(base != null, "bgm: loads as AudioStreamOggVorbis")
+	if base != null:
+		_check(absf(base.get_length() - 32.0) < 0.5, "bgm: length ~32s (got %.2f)" % base.get_length())
+	var player: AudioStreamPlayer = lobby.get("_bgm_player")
+	_check(player != null, "bgm: player started with the lobby (_bgm_player)")
+	if player != null:
+		_check(player.playing, "bgm: player is playing")
+		_check(player.stream is AudioStreamOggVorbis, "bgm: player stream is the OGG loop")
+		var s: AudioStreamOggVorbis = player.stream as AudioStreamOggVorbis
+		if s != null:
+			_check(s.loop, "bgm: loop enabled on the player stream")
+		_check(absf(player.volume_db - Lobby.BGM_VOLUME_DB) < 0.01, "bgm: volume %.1f dB (want %.1f)" % [player.volume_db, Lobby.BGM_VOLUME_DB])
+		_check(player.get_parent() == lobby, "bgm: player is a lobby child (stops on scene change)")
+	# Muted path: no player may start while muted, and it must start
+	# again once unmuted.
+	var snd: SoundManager = lobby.get("_sound")
+	if snd != null and player != null:
+		snd.set_muted(true)
+		player.queue_free()
+		lobby.set("_bgm_player", null)
+		await get_tree().process_frame
+		lobby.call("_start_bgm")
+		_check(lobby.get("_bgm_player") == null, "bgm: silent while muted (no player started)")
+		snd.set_muted(false)
+		lobby.call("_start_bgm")
+		_check(lobby.get("_bgm_player") != null, "bgm: restarts after unmute")
+	# Mute persists through GameState save/load (battle toggle writes it).
+	var orig_muted: bool = bool(_gs.muted)
+	_gs.set("muted", true)
+	_gs.save_game()
+	_gs.load_save()
+	_check(_gs.muted == true, "bgm: muted persists through save/load")
+	_gs.set("muted", orig_muted)
+	_gs.save_game()
 
 
 func _has_signal_handler(node: Object, signal_name: String, method: String) -> bool:

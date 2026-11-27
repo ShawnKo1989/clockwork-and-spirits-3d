@@ -4261,6 +4261,10 @@ func _on_speed_pressed() -> void:
 func _on_mute_pressed() -> void:
 	sound.set_muted(not sound.muted)
 	_mute_button.text = "🔇 음소거" if sound.muted else "🔊 소리"
+	# Persist so the lobby (own SoundManager instance + BGM) respects it.
+	if _gs != null:
+		_gs.set("muted", sound.muted)
+		_gs.call("save_game")
 
 
 func _on_start_wave_pressed() -> void:

@@ -61,15 +61,18 @@ extends Control
 ## stays fully opaque. The island miniature is gone from the panel
 ## (it stays on the map itself). Below the art: stage name, waves +
 ## clear status, golden launch frame — unchanged.
-## FRAME ASSEMBLY (2026-11-26): the panel wears the user-supplied
-## portrait border frame over the whole panel (a root-level
-## TextureRect, above the art but below the info chip, mouse
-## IGNORE), the stage name renders on the steel name-banner image
-## (20px gold), and the gear row sits behind the launch plaque with
-## the big end gears peeking out — see _apply_preview_frames. A
-## missing frame image falls back to the unframed panel. The three
-## new images are color-harmony matched to the launch plaque with
-## slight modulate tints (BORDER_TINT / BANNER_TINT / GEARS_TINT).
+## FRAME ASSEMBLY (2026-11-26, frame fix 2026-11-26): the panel
+## wears the user-supplied portrait border frame over the whole
+## panel (a root-level NinePatchRect fitted to the panel's EXACT
+## rect, above the art but below the info chip, mouse IGNORE),
+## the stage name renders on the steel name-banner image
+## (20px gold), and the gear row sits behind the launch plaque,
+## larger than the panel and half-cropped at its edges — see
+## _apply_preview_frames. A missing frame image falls back to the
+## unframed panel. The three new images are color-harmony matched
+## to the launch plaque with slight modulate tints (BORDER_TINT /
+## BANNER_TINT / GEARS_TINT), and the panel background is a warm
+## brown gradient (see _preview_panel_stylebox).
 ## SMOOTH FEEL (polish round 2026-11-26, press strengthened
 ## 2026-11-26): every lobby button and island lifts on hover (scale
 ## ~1.05, ~0.12s tween); every press SINKS on button_down (launch
@@ -247,21 +250,53 @@ const UI_ART: Dictionary = {
 ##    cooler (R/G 1.08) — BANNER_TINT is a whisper-warm so the trim
 ##    joins the brass family without yellowing the steel.
 ## All three are slight modulates in code, not regenerated art.
+## GEARS_TINT (frame fix 2026-11-26, ref image-8ddc6040.png):
+## SUPERSEDES the brightening above — the gears now read as
+## background decoration melting into the warm brown panel, not
+## separate bright objects: darker/desaturated warm
+## (~0.6 brightness), so the plaque and "출전" stay the focus.
 const BORDER_TINT := Color(1.06, 1.0, 0.84)
 const BANNER_TINT := Color(1.03, 1.0, 0.94)
-const GEARS_TINT := Color(1.16, 1.14, 1.10)
+const GEARS_TINT := Color(0.62, 0.57, 0.50)
 ## Preview-frame display sizes (design 1280x720, panel 320 wide):
-## the border is 353x707 portrait, width-fit (320 wide -> 641
-## tall), centered vertically on the panel; the name banner is
-## 866x288 shown at 296 wide -> 98 tall with the name in 20px gold
-## on the steel plaque; the gears are 866x288 shown at 320x107
-## centered on the launch wrap so the big end gears peek out past
-## the 260x86 plaque (30px each side), the small middle gears
-## hidden behind it.
-const PANEL_BORDER_SRC := Vector2(353, 707)
+## the name banner is 866x288 shown at 296 wide -> 98 tall with
+## the name in 20px gold on the steel plaque; the gears are
+## 866x288 shown at 470x156 centered on the launch wrap (frame fix
+## 2026-11-26 — was 320x107: now LARGER than the 296x98 wrap and
+## wider than the 320 panel, so their outer halves are CUT OFF by
+## the panel edges — the panel clips, see _build_ui — while the
+## plaque stays 260x86 in the middle).
+## The border frame (frame fix 2026-11-26, supersedes the old
+## width-fit 353x707 -> 641 tall): the texture's opaque art is
+## only the inner 262x647 (transparent margins ~46px sides,
+## ~21px top, ~40px bottom — measured off the PNG), so it is
+## cropped to its alpha bbox first (see _cropped_frame_texture)
+## and drawn as a NinePatchRect stretched to the panel's EXACT
+## rect — no gaps, no floating, at any window size. Patch
+## margins keep the corner gear clusters (~40px wide) and the
+## top/bottom bands (~55px deep, sunburst + horizontal lines)
+## undistorted; only the straight double-line middle bands
+## stretch. The border's outer edge then coincides with the
+## panel's outer edge by construction.
+const FRAME_PATCH_MARGIN_SIDE := 48
+const FRAME_PATCH_MARGIN_TOP_BOTTOM := 60
 const NAME_BANNER_SIZE := Vector2(296, 98)
-const LAUNCH_GEARS_SIZE := Vector2(320, 107)
+const LAUNCH_GEARS_SIZE := Vector2(470, 156)
 const LAUNCH_PLAQUE_FRAMED_SIZE := Vector2(260, 86)
+## Warm brown panel gradient (frame fix 2026-11-26, sampled from
+## ref image-8ddc6040.png — supersedes the navy SURFACE panel):
+## top of the lower section dark warm brown #3A2A18, a lighter
+## warm glow #6B4F2A behind the launch area, bottom dark warm
+## brown #241708. The gradient is a generated 1x64 texture used
+## as the panel's StyleBoxTexture (0 extra draw calls). Stops are
+## placed on the WHOLE panel height: the art covers the top
+## ~51-63% (window-size dependent), so the flat #3A2A18 run to
+## 62% keeps the visible lower-section top dark, the glow peaks
+## at 86% (just behind the launch plaque at both 720p and 900p),
+## and the bottom fades to #241708.
+const PANEL_GRADIENT_TOP := Color(0.227, 0.165, 0.094) # #3A2A18
+const PANEL_GRADIENT_GLOW := Color(0.420, 0.310, 0.165) # #6B4F2A
+const PANEL_GRADIENT_BOTTOM := Color(0.141, 0.090, 0.031) # #241708
 ## Selected-island blue aura (2026-11-26, ref image-5b56a009.png):
 ## a soft cyan-blue radial aura, slightly larger than the island
 ## node (270x200 over the 230x166 node), with 3 small glowing orbs
@@ -486,6 +521,7 @@ var _icon_buttons: Array = [] # Control (whole-column click target) per top-righ
 var _launch_wrap: Control = null
 var _launch_button: Button = null
 var _sound: SoundManager = null
+var _bgm_player: AudioStreamPlayer = null # lobby BGM (2026-11-26), null when muted/missing
 var _click_plays: int = 0 # times _play_click ran (test-visible)
 var _hover_tweens: Dictionary = {} # Control -> Tween (hover or press)
 var _hover_state: Dictionary = {} # Control -> bool (mouse inside now)
@@ -496,7 +532,7 @@ var _preview_fade_tween: Tween = null
 # their texture failed to load, see _apply_preview_frames).
 var _preview_panel: PanelContainer = null
 var _preview_lower_vbox: VBoxContainer = null
-var _preview_border: TextureRect = null
+var _preview_border: NinePatchRect = null
 var _preview_frame_rect: Rect2 = Rect2()
 var _name_banner_wrap: Control = null
 var _name_banner: TextureRect = null
@@ -548,6 +584,12 @@ func _ready() -> void:
 	# not an autoload): the lobby's click SFX comes from here.
 	_sound = SoundManager.new()
 	add_child(_sound)
+	# Mute is persisted in GameState (set from the battle mute button):
+	# apply it to this lobby's SoundManager AND to the BGM below, so a
+	# mute from the last battle carries into the lobby.
+	if _gs != null:
+		_sound.set_muted(bool(_gs.muted))
+	_start_bgm()
 	data = DataLoader.new()
 	if not data.load_all():
 		push_error("Lobby: failed to load game data")
@@ -743,36 +785,42 @@ func _load_texture(path: String) -> Texture2D:
 ## element, so a missing file falls back to the current unframed
 ## panel instead of a broken one. The probe exercises this directly
 ## with (null, null, null) and then restores the real textures.
-##  * border: a TextureRect over the WHOLE preview panel, a direct
+##  * border: a NinePatchRect over the WHOLE preview panel, a direct
 ##    child of the lobby root (above the panel subtree, below the
 ##    info chip — see the layering note at the end of _build_ui).
-##    Width-fit (353x707 portrait at panel width -> 641 tall),
-##    centered vertically by _layout_preview_frame; mouse IGNORE so
+##    The texture is cropped to its opaque bbox first (see
+##    _cropped_frame_texture) and the NinePatch stretches to the
+##    panel's EXACT rect in _layout_preview_frame — no gaps, no
+##    floating, at any window size (frame fix 2026-11-26,
+##    supersedes the old width-fit TextureRect); mouse IGNORE so
 ##    it never blocks clicks; BORDER_TINT warms its gold to the
-##    launch plaque. STRETCH_SCALE fills the rect exactly — the
-##    7% anisotropic stretch is invisible on thin frame lines.
+##    launch plaque.
 ##  * name banner: the plain name label moves into a 296x98 wrap
 ##    with the steel banner image behind it (label on top, 20px gold
 ##    — the banner's flat center fits ~200px of text, so 24px would
 ##    spill onto the folded ribbon ends); BANNER_TINT is a
 ##    whisper-warm. The waves/status line below is untouched.
-##  * gears: 320x107 centered on the launch wrap, BEHIND the plaque
-##    (added before the frame node); the plaque shrinks to 260x86 so
-##    the big end gears peek out 30px each side and the small middle
-##    gears hide behind it. GEARS_TINT lifts the gears' brightness
-##    to the plaque. Without the gears texture the plaque stays
-##    full-rect as before.
+##  * gears: 470x156 centered on the launch wrap, BEHIND the plaque
+##    (added before the frame node); the plaque shrinks to 260x86
+##    and the gears extend past the PANEL edges — the panel clips
+##    (clip_contents, see _build_ui), so their outer halves are cut
+##    off at the panel edge like the reference. GEARS_TINT
+##    darkens/desaturates them into the warm brown so they read as
+##    background decoration. Without the gears texture the plaque
+##    stays full-rect as before.
 func _apply_preview_frames(border_tex: Texture2D, banner_tex: Texture2D, gears_tex: Texture2D) -> void:
 	# --- Border frame (whole panel).
 	if _preview_border != null and is_instance_valid(_preview_border):
 		_preview_border.queue_free()
 		_preview_border = null
 	if border_tex != null and _preview_panel != null:
-		var border := TextureRect.new()
+		var border := NinePatchRect.new()
 		border.name = "PreviewBorder"
-		border.texture = border_tex
-		border.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		border.stretch_mode = TextureRect.STRETCH_SCALE
+		border.texture = _cropped_frame_texture(border_tex)
+		border.patch_margin_left = FRAME_PATCH_MARGIN_SIDE
+		border.patch_margin_right = FRAME_PATCH_MARGIN_SIDE
+		border.patch_margin_top = FRAME_PATCH_MARGIN_TOP_BOTTOM
+		border.patch_margin_bottom = FRAME_PATCH_MARGIN_TOP_BOTTOM
 		border.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		border.modulate = BORDER_TINT
 		add_child(border)
@@ -867,7 +915,10 @@ func _apply_preview_frames(border_tex: Texture2D, banner_tex: Texture2D, gears_t
 ## Keep the border frame wrapped on the preview panel and the info
 ## chip glued to the art's top-left (panel-global + (11,11)). Called
 ## once the panel is laid out and whenever its rect changes (see
-## _process) — a window resize moves the panel.
+## _process) — a window resize moves the panel. The frame is a
+## NinePatchRect fitted to the panel's EXACT rect (frame fix
+## 2026-11-26): its outer edge coincides with the panel's outer
+## edge at any window size — no gaps, no floating, no overhang.
 func _layout_preview_frame() -> void:
 	if _preview_panel == null:
 		return
@@ -876,12 +927,86 @@ func _layout_preview_frame() -> void:
 		return
 	_preview_frame_rect = r
 	if _preview_border != null and is_instance_valid(_preview_border):
-		var bw: float = r.size.x
-		var bh: float = bw * PANEL_BORDER_SRC.y / PANEL_BORDER_SRC.x
-		_preview_border.position = r.position + Vector2(0, (r.size.y - bh) * 0.5)
-		_preview_border.size = Vector2(bw, bh)
+		_preview_border.position = r.position
+		_preview_border.size = r.size
 	if _preview_overlay != null and _preview_overlay.get_parent() == self:
 		_preview_overlay.position = r.position + Vector2(11, 11)
+
+
+## Crop the border-frame texture to its opaque bbox (frame fix
+## 2026-11-26): the 353x707 PNG is mostly transparent margin
+## (~46px sides, ~21px top, ~40px bottom — measured), so the
+## visible gold lines only hug the panel edge once the margins are
+## gone (cropped 262x647). Cached — the crop runs once per lobby.
+static var _cropped_border_texture: Texture2D = null
+
+
+static func _cropped_frame_texture(tex: Texture2D) -> Texture2D:
+	if tex == null:
+		return null
+	if _cropped_border_texture != null:
+		return _cropped_border_texture
+	var img: Image = tex.get_image()
+	if img == null or img.is_empty():
+		return tex
+	var used: Rect2i = img.get_used_rect()
+	if used.size.x <= 0 or used.size.y <= 0:
+		return tex
+	_cropped_border_texture = ImageTexture.create_from_image(img.get_region(used))
+	return _cropped_border_texture
+
+
+## Warm brown panel gradient (frame fix 2026-11-26, sampled from
+## ref image-8ddc6040.png): a generated 1x64 vertical gradient
+## used as the panel's StyleBoxTexture — 0 extra draw calls.
+## Stops (whole-panel fractions, see the consts above): flat dark
+## warm brown to 62%, glow peak at 86% (behind the launch plaque),
+## dark warm brown at the bottom. Cached — generated once.
+static var _panel_gradient_texture: Texture2D = null
+
+
+static func _warm_panel_gradient_texture() -> Texture2D:
+	if _panel_gradient_texture != null:
+		return _panel_gradient_texture
+	var stops: Array = [
+		[0.0, PANEL_GRADIENT_TOP],
+		[0.62, PANEL_GRADIENT_TOP],
+		[0.86, PANEL_GRADIENT_GLOW],
+		[1.0, PANEL_GRADIENT_BOTTOM],
+	]
+	var img := Image.create(1, 64, false, Image.FORMAT_RGBA8)
+	for y in range(64):
+		img.set_pixel(0, y, _sample_gradient(stops, float(y) / 63.0))
+	_panel_gradient_texture = ImageTexture.create_from_image(img)
+	return _panel_gradient_texture
+
+
+static func _sample_gradient(stops: Array, t: float) -> Color:
+	var tt: float = clampf(t, 0.0, 1.0)
+	for i in range(stops.size() - 1):
+		var t0: float = float(stops[i][0])
+		var t1: float = float(stops[i + 1][0])
+		if tt >= t0 and tt <= t1:
+			var f: float = 0.0 if t1 <= t0 else (tt - t0) / (t1 - t0)
+			return (stops[i][1] as Color).lerp(stops[i + 1][1] as Color, f)
+	return stops[stops.size() - 1][1] as Color
+
+
+## The panel's background stylebox (frame fix 2026-11-26): the
+## warm gradient above, 0 content margins so the art touches the
+## panel edges. NOTE: StyleBoxTexture has no corner radius in
+## Godot 4.4 (set_corner_radius_all does not exist on it — calling
+## it aborts the function and leaves the panel unstyled), so the
+## panel corners are square; the border frame drawn over the
+## panel edge covers them.
+static func _preview_panel_stylebox() -> StyleBoxTexture:
+	var sb := StyleBoxTexture.new()
+	sb.texture = _warm_panel_gradient_texture()
+	sb.content_margin_left = 0.0
+	sb.content_margin_right = 0.0
+	sb.content_margin_top = 0.0
+	sb.content_margin_bottom = 0.0
+	return sb
 
 
 ## Preview-art source (polish round 2026-11-26): concept art first,
@@ -916,6 +1041,35 @@ func _play_click() -> void:
 	_click_plays += 1
 	if _sound != null:
 		_sound.play("click")
+
+
+## Lobby BGM (2026-11-26): soft cheerful music-box loop
+## (audio/bgm_lobby.ogg, 32s, synthesized by tools/gen_bgm.py).
+## Autoplay at -18 dB, looped. Silent when muted (GameState.muted).
+## A plain child of the lobby scene, so it stops automatically when
+## the scene changes to battle — battle stays SFX-only.
+const BGM_PATH := "res://audio/bgm_lobby.ogg"
+const BGM_VOLUME_DB := -18.0
+
+
+func _start_bgm() -> void:
+	if _bgm_player != null:
+		return
+	if _sound != null and _sound.muted:
+		return
+	if not ResourceLoader.exists(BGM_PATH):
+		return
+	var base: AudioStreamOggVorbis = load(BGM_PATH) as AudioStreamOggVorbis
+	if base == null:
+		return
+	var stream: AudioStreamOggVorbis = base.duplicate() as AudioStreamOggVorbis
+	stream.loop = true
+	_bgm_player = AudioStreamPlayer.new()
+	_bgm_player.stream = stream
+	_bgm_player.volume_db = BGM_VOLUME_DB
+	_bgm_player.bus = "Master"
+	add_child(_bgm_player)
+	_bgm_player.play()
 
 
 ## Shared press handler for every lobby button: click sound plus a
@@ -1322,12 +1476,14 @@ func _build_ui() -> void:
 	var preview_panel := PanelContainer.new()
 	preview_panel.custom_minimum_size = Vector2(320, 0)
 	_preview_panel = preview_panel
-	var preview_sb := DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 12)
-	preview_sb.content_margin_left = 0.0
-	preview_sb.content_margin_right = 0.0
-	preview_sb.content_margin_top = 0.0
-	preview_sb.content_margin_bottom = 0.0
-	preview_panel.add_theme_stylebox_override("panel", preview_sb)
+	# Warm brown gradient background (frame fix 2026-11-26,
+	# supersedes the navy SURFACE stylebox) + clipping: the
+	# launch gears overflow the panel sideways on purpose and
+	# the panel cuts them off at its edges (see _apply_preview_
+	# frames). The border frame and info chip are root-level
+	# siblings, so clipping the panel never touches them.
+	preview_panel.clip_contents = true
+	preview_panel.add_theme_stylebox_override("panel", _preview_panel_stylebox())
 	main.add_child(preview_panel)
 	var preview_vbox := VBoxContainer.new()
 	preview_vbox.add_theme_constant_override("separation", 0)
@@ -1414,7 +1570,9 @@ func _build_ui() -> void:
 	lower_vbox.add_child(_preview_name)
 	_preview_info = _make_label()
 	_preview_info.add_theme_font_size_override("font_size", 17)
-	_preview_info.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
+	# Cream on the warm brown gradient (frame fix 2026-11-26):
+	# the old cool-grey TEXT_SECONDARY read washed-out on brown.
+	_preview_info.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
 	_preview_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lower_vbox.add_child(_preview_info)
 	# Launch button: the v2 golden plaque frame with "출전" rendered
@@ -1422,11 +1580,12 @@ func _build_ui() -> void:
 	# (3.01:1), so at 296px wide it is 98px tall and fills the wrap;
 	# the Button itself is a transparent flat button over the whole
 	# wrap (empty styleboxes, dark text on the light-gold plaque).
-	# FRAME ASSEMBLY 2026-11-26: when the gear texture loads, the
-	# plaque shrinks to 260x86 centered on the wrap and the gears
-	# (320x107, see _apply_preview_frames) sit behind it, the big
-	# end gears peeking out left and right; without the gears the
-	# plaque stays full-rect as before. The launch wrap gets the
+	# FRAME ASSEMBLY 2026-11-26 (frame fix 2026-11-26): when the
+	# gear texture loads, the plaque shrinks to 260x86 centered
+	# on the wrap and the gears (470x156, see
+	# _apply_preview_frames) sit behind it, larger than the panel
+	# and half-cropped at its edges; without the gears the plaque
+	# stays full-rect as before. The launch wrap gets the
 	# DEEPEST press profile (0.88 / 3px / 0.82) — the most physical
 	# button in the lobby.
 	var launch_wrap := Control.new()
