@@ -86,6 +86,37 @@ func _reset_bench(b: Battle) -> void:
 	b._refresh_bench()
 
 
+func _find_panel_container(n: Node) -> PanelContainer:
+	# The redesigned panel (2026-11-27) has a fixed-size wrap Control
+	# between the CenterContainer and the PanelContainer (the frame
+	# TextureRect straddles the wrap's edges), so search recursively.
+	for ch in n.get_children():
+		if ch is PanelContainer:
+			return ch
+		var found: PanelContainer = _find_panel_container(ch)
+		if found != null:
+			return found
+	return null
+
+
+func _check_icon_button(btn: Control, label: String) -> void:
+	# The 2026-11-27 gear emblem: a Control root (whole-icon click
+	# target) with the gear TextureRect + a transparent Button whose
+	# tooltip is "설정" — the old text button is gone.
+	_check(btn != null, label + ": gear button exists")
+	if btn == null:
+		return
+	var tex_ok: bool = false
+	var tip_ok: bool = false
+	for ch in btn.get_children():
+		if ch is TextureRect and (ch as TextureRect).texture != null:
+			tex_ok = true
+		if ch is Button and str((ch as Button).tooltip_text) == "설정":
+			tip_ok = true
+	_check(tex_ok, label + ": gear emblem texture loads")
+	_check(tip_ok, label + ": gear button tooltip is 설정")
+
+
 func _check_panel_centered(sp: Control, label: String) -> void:
 	# Regression (ch. 33 fix): set_anchors_preset alone, called in
 	# the panel's _ready, kept the 0x0 rect as negative offsets, so
@@ -96,9 +127,7 @@ func _check_panel_centered(sp: Control, label: String) -> void:
 	var inner: PanelContainer = null
 	for ch in sp.get_children():
 		if ch is CenterContainer:
-			for g in ch.get_children():
-				if g is PanelContainer:
-					inner = g
+			inner = _find_panel_container(ch)
 	_check(inner != null, label + ": inner panel exists")
 	if inner != null:
 		var c: Vector2 = inner.get_global_rect().get_center()
@@ -201,8 +230,7 @@ func _step_battle_settings() -> void:
 	add_child(_b)
 	# The battle must start unmuted from the migrated flags.
 	_check(not _b.sound.muted, "battle SoundManager starts unmuted from sfx_on=true")
-	_check(_b._settings_button != null and _b._settings_button.text == "설정",
-		"battle HUD has a 설정 button (got %s)" % (str(_b._settings_button.text) if _b._settings_button != null else "null"))
+	_check_icon_button(_b._settings_button, "battle HUD settings gear button")
 	_check(_b._settings_panel != null and not _b._settings_panel.visible,
 		"battle settings panel exists and starts hidden")
 	_b._on_settings_pressed()
@@ -391,8 +419,8 @@ func _step_lobby_settings() -> void:
 	_check(packed != null, "lobby scene loads")
 	_lobby = packed.instantiate()
 	add_child(_lobby)
-	_check(_lobby._settings_button != null and _lobby._settings_button.text == "설정",
-		"lobby top bar has a 설정 button (got %s)" % (str(_lobby._settings_button.text) if _lobby._settings_button != null else "null"))
+	_check(_lobby._settings_button != null, "lobby top bar has a settings gear button")
+	_check_icon_button(_lobby._settings_button, "lobby top bar settings gear button")
 	_check(_lobby._settings_panel != null and not _lobby._settings_panel.visible,
 		"lobby settings panel exists and starts hidden")
 	# BGM starts with the lobby when the flag is on.

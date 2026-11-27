@@ -52,7 +52,17 @@ These images come from the 2D design mockup
   behind the launch plaque, shown 320×107; plaque shrunk to 260×86
   so the end gears peek out 30px each side). Tints in code:
   BORDER_TINT (1.06, 1.0, 0.84), GEARS_TINT (1.16, 1.14, 1.10),
-  BANNER_TINT (1.03, 1.0, 0.94).
+  BANNER_TINT (1.03, 1.0, 0.94). Settings redesign (2026-11-27, GDD
+  ch. 33.5): `settings-frame.png` (1646×1127 RGBA) — the settings
+  panel's ornate gold clockwork frame (corner gear clusters, top
+  sunburst, edge diamonds), generated on pure black and bg-removed
+  like the lobby frames (the lobby `panel-border-frame.png` nine-patch
+  reuse was tested and rejected: the top sunburst stretched ~3.2×);
+  `settings-gear-button.png` (421×421 RGBA) — the user-supplied
+  bg-removed gear emblem, alpha-cropped from its 500×500 source,
+  shown 56px in the lobby top bar and 36px in the battle HUD
+  (the emblem has "설정" baked at its bottom, so there is no extra
+  text label; frame tint FRAME_TINT (1.15, 1.08, 0.92)).
 - `concept/concept-stage1-10.webp` — per-stage concept art for the
   lobby preview panel (2026-11-26 polish round, 1920×1280 WebP,
   438–671 KB each): each stage's environment + 2–3 of its real

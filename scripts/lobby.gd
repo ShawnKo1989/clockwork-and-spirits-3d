@@ -255,6 +255,7 @@ const UI_ART: Dictionary = {
 	"ad": "res://assets/art/lobby-ui/ad-play.png",
 	"recipe": "res://assets/art/lobby-ui/recipe-flask.png",
 	"gallery": "res://assets/art/lobby-ui/gallery-book.png",
+	"settings_gear": "res://assets/art/lobby-ui/settings-gear-button.png",
 	"launch": "res://assets/art/lobby-ui/launch-frame.png",
 	"logo": "res://assets/art/lobby-ui/game-logo.png",
 	# Preview-panel frame assembly (2026-11-26, user-supplied
@@ -574,7 +575,7 @@ var _bgm_player: AudioStreamPlayer = null # lobby BGM (2026-11-26), null when mu
 # from its HUD gear button. Built last in _ready so it draws above
 # the recipe/gallery/ad overlays; hidden until the gear is pressed.
 var _settings_panel: SettingsPanel = null
-var _settings_button: Button = null
+var _settings_button: Control = null
 var _click_plays: int = 0 # times _play_click ran (test-visible)
 var _hover_tweens: Dictionary = {} # Control -> Tween (hover or press)
 var _hover_state: Dictionary = {} # Control -> bool (mouse inside now)
@@ -1567,13 +1568,16 @@ func _build_ui() -> void:
 	top.add_child(_make_icon_button(str(UI_ART["ad"]), AdService.ad_button_text(), _on_ad_button_pressed))
 	top.add_child(_make_icon_button(str(UI_ART["recipe"]), "조합식", _open_recipe_book))
 	top.add_child(_make_icon_button(str(UI_ART["gallery"]), "타워 도감", _open_gallery))
-	# Settings (2026-11-26, ch. 33): a plain text button, NOT another
-	# medallion icon — there is no gear art, and an emoji gear would
-	# render as a missing-glyph circle in NotoSansKR (same reason the
-	# lock badge is drawn, not emoji). Same panel as the battle HUD.
-	_settings_button = _make_button("설정")
-	_settings_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_settings_button.pressed.connect(_on_settings_pressed)
+	# Settings (2026-11-27, gear emblem): the user-supplied bg-removed
+	# gear medallion replaces the old plain text button — the emblem
+	# already has "설정" baked at its bottom, so the icon-button's own
+	# label is hidden (it still sizes the 56x97 column, aligned with
+	# the ad/recipe/gallery icons, and its text is the tooltip).
+	# Same panel as the battle HUD.
+	_settings_button = _make_icon_button(str(UI_ART["settings_gear"]), "설정", _on_settings_pressed)
+	for ch in _settings_button.get_children():
+		if ch is Label:
+			(ch as Label).visible = false
 	top.add_child(_settings_button)
 
 	# Main area: world map (left) + selected-stage preview (right).

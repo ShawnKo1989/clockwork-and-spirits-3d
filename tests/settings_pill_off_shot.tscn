@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://setpilloff271"]
+
+[ext_resource type="Script" path="res://tests/settings_pill_off_shot.gd" id="1"]
+
+[node name="SettingsPillOffShot" type="Node"]
+script = ExtResource("1")

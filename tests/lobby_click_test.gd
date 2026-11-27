@@ -210,6 +210,8 @@ func _overlay_for(tooltip: String) -> Control:
 			return _lobby.get("_recipe_overlay")
 		"타워 도감":
 			return _lobby.get("_gallery_overlay")
+		"설정":
+			return _lobby.get("_settings_panel")
 	return null
 
 
@@ -220,7 +222,7 @@ func _run_click_checks() -> void:
 	# The click target must be the WHOLE column: the Button's rect
 	# must equal the root's rect (icon + label), not just the icon.
 	var icon_btns: Array = _lobby.get("_icon_buttons")
-	_check(icon_btns.size() == 3, "3 top-right icon buttons registered (got %d)" % icon_btns.size())
+	_check(icon_btns.size() == 4, "4 top-right icon buttons registered (got %d)" % icon_btns.size())
 	for root in icon_btns:
 		var b: Button = _find_button_in(root)
 		_check(b != null, "icon button has a Button child")
@@ -230,7 +232,7 @@ func _run_click_checks() -> void:
 			_check(btn_rect == root_rect, "Button covers the whole column for '%s' (btn %s vs root %s)" % [b.tooltip_text, str(btn_rect), str(root_rect)])
 			_check(b.get_index() == (root as Control).get_child_count() - 1, "Button is the topmost child for '%s' (draws above icon + label)" % b.tooltip_text)
 
-	for tooltip in ["광고", "조합식", "타워 도감"]:
+	for tooltip in ["광고", "조합식", "타워 도감", "설정"]:
 		var btn: Button = _find_icon_button(tooltip)
 		_check(btn != null, "%s icon button found" % tooltip)
 		if btn == null:
@@ -271,7 +273,7 @@ func _run_click_checks() -> void:
 
 	# --- Overlay close buttons still work (click 닫기 inside each
 	# overlay after opening it via a simulated click).
-	for tooltip in ["조합식", "타워 도감"]:
+	for tooltip in ["조합식", "타워 도감", "설정"]:
 		var btn: Button = _find_icon_button(tooltip)
 		if btn == null:
 			continue

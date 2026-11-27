@@ -190,9 +190,9 @@ var _start_button: Button = null
 var _speed_button: Button = null
 var _mute_button: Button = null
 # Settings (2026-11-26, ch. 33): the SAME panel the lobby opens from
-# its gear button. Small "설정" button in the top bar, next to the
-# mute button — clear of the resource labels, boss bar and perf overlay.
-var _settings_button: Button = null
+# its gear button. Small gear-emblem button in the top bar, next to
+# the mute button — clear of the resource labels, boss bar and perf overlay.
+var _settings_button: Control = null
 var _settings_panel: SettingsPanel = null
 # (No HUD buttons for merchant/well anymore — they are 3D objects in
 # the map; the player clicks/touches the well or the merchant himself.)
@@ -2394,6 +2394,46 @@ func _make_button(text: String, primary: bool = false) -> Button:
 	return b
 
 
+## Round icon button (2026-11-27, settings gear emblem): the same
+## whole-icon click target as the lobby's _make_icon_button — a plain
+## Control root sized to the icon, the TextureRect visual only
+## (mouse-ignore), and ONE transparent Button over the entire rect,
+## added last so it draws (and picks) on top. NOT a TextureButton:
+## its minimum size is its 500px texture and it would blow the 44px
+## top bar up. Hover/press feel: battle buttons have no sink/spring
+## wiring, so the icon brightens on hover and dims while held
+## (modulate only — the click itself is unchanged).
+func _make_icon_button(tex_path: String, tooltip_text: String, on_pressed: Callable, icon_size: float = 36.0) -> Control:
+	var root := Control.new()
+	root.custom_minimum_size = Vector2(icon_size, icon_size)
+	root.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var icon := TextureRect.new()
+	if ResourceLoader.exists(tex_path):
+		icon.texture = load(tex_path) as Texture2D
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.set_anchors_preset(Control.PRESET_FULL_RECT)
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(icon)
+	var btn := Button.new()
+	var empty_sb := StyleBoxEmpty.new()
+	btn.add_theme_stylebox_override("normal", empty_sb)
+	btn.add_theme_stylebox_override("hover", empty_sb)
+	btn.add_theme_stylebox_override("pressed", empty_sb)
+	btn.add_theme_stylebox_override("focus", empty_sb)
+	btn.add_theme_stylebox_override("disabled", empty_sb)
+	btn.tooltip_text = tooltip_text
+	btn.focus_mode = Control.FOCUS_NONE
+	root.add_child(btn)
+	btn.set_anchors_preset(Control.PRESET_FULL_RECT)
+	btn.pressed.connect(on_pressed)
+	btn.mouse_entered.connect(func() -> void: icon.modulate = Color(1.15, 1.12, 1.05))
+	btn.mouse_exited.connect(func() -> void: icon.modulate = Color.WHITE)
+	btn.button_down.connect(func() -> void: icon.modulate = Color(0.85, 0.85, 0.85))
+	btn.button_up.connect(func() -> void: icon.modulate = Color(1.15, 1.12, 1.05))
+	return root
+
+
 func _make_label() -> Label:
 	var l: Label = Label.new()
 	l.add_theme_font_override("font", FONT_KR)
@@ -2444,11 +2484,13 @@ func _build_hud() -> void:
 	_mute_button = _make_button("🔊 소리")
 	_mute_button.pressed.connect(_on_mute_pressed)
 	top_box.add_child(_mute_button)
-	# Settings (2026-11-26, ch. 33): same panel as the lobby gear
-	# button — small, in the top bar next to the mute button, clear
-	# of the resource labels, boss bar and perf overlay.
-	_settings_button = _make_button("설정")
-	_settings_button.pressed.connect(_on_settings_pressed)
+	# Settings (2026-11-27, gear emblem): the user-supplied bg-removed
+	# gear medallion replaces the old text button — the emblem already
+	# has "설정" baked at its bottom, so there is no extra text label.
+	# Same panel as the lobby gear button. The top bar is 44px tall
+	# with 6px stylebox margins, so a 40px icon overhangs its bottom
+	# edge by ~3px — 36px fits the slot (first render).
+	_settings_button = _make_icon_button("res://assets/art/lobby-ui/settings-gear-button.png", "설정", _on_settings_pressed, 36.0)
 	top_box.add_child(_settings_button)
 	# M3: quit to lobby (the attempt is discarded, no bead refund).
 	_quit_button = _make_button("나가기")

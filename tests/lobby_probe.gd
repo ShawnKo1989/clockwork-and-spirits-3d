@@ -388,7 +388,7 @@ func _run_polish_checks(lobby: Control) -> void:
 	if beads_panel != null:
 		hover_targets.append(["bead panel", beads_panel])
 	var icon_btns: Array = lobby.get("_icon_buttons")
-	_check(icon_btns.size() == 3, "polish: 3 top-right icon buttons registered (got %d)" % icon_btns.size())
+	_check(icon_btns.size() == 4, "polish: 4 top-right icon buttons registered (got %d)" % icon_btns.size())
 	for ib in icon_btns:
 		hover_targets.append(["icon button", ib])
 	var launch_wrap: Control = lobby.get("_launch_wrap")

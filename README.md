@@ -621,7 +621,8 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   finals with 0 leaks; worst margin S5W20 1.28×. Regression test
   `tests/balance_curve_test.gd` (BALANCE_CURVE_OK). Settings panel
   (`scripts/settings_panel.gd`, one panel, two entry points: lobby
-  "설정" button + battle HUD "설정" button) with three persisted toggles
+  gear-emblem button (56px, `assets/art/lobby-ui/settings-gear-button.png`)
+  + battle HUD gear-emblem button (36px)) with three persisted toggles
   — 배경음악, 효과음, 일반몹 체력바 표시 (default ON, boss bar never
   affected; old `muted` migrates to the two audio flags). Bench towers
   are sellable from the same info panel as field towers (flat +10
