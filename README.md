@@ -288,8 +288,11 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   lobby design is finished. UPDATE 2026-11-26 (GDD ch. 30): the user
   asked for the GALLERY overhaul after the lobby was declared final, so
   the gallery is now redone (all 39 towers illustrated, freeze gone:
-  first open ~400ms, see the gallery bullet below). The RECIPE book
-  freeze is still untouched (it still uses BenchPreview). (6) Thin-line refinement (same day, GDD
+  first open ~400ms, see the gallery bullet below). UPDATE 2026-11-26
+  (GDD ch. 31): the RECIPE book got its own redesign the same day
+  (same reference treatment as the gallery — see the recipe bullet
+  below; first open 11076ms → ~300ms, BenchPreview gone).
+  (6) Thin-line refinement (same day, GDD
   ch. 29 §29.8): the user said the frame still sat inside the panel and
   the outermost thin gold line must sit exactly on the panel edge.
   Cause: the line itself is inset inside the cropped texture (measured
@@ -365,9 +368,11 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   freezecrystal, rod, ballista, furnace, snowtower, golem, obelisk,
   stele, crusher, ifrit, zeroguardian, executor, judge, valkyrie,
   omega, ra, skadi, akashic, scrap, chimera — `assets/art/towers/
-  t-<stem>.webp`, 600×600 pure-black bg, via `tools/prep_gallery_art.py`;
+  t-<stem>.webp`, 600×600, via `tools/prep_gallery_art.py`;
   the old 13 had their dark-navy bg normalized to pure black, backups
-  in `~/workspace/gallery-art/orig-13/`). Panel 1080×640, dark warm
+  in `~/workspace/gallery-art/orig-13/`). The pure-black backgrounds
+  were stripped to transparent alpha the same day (see the
+  background-removal bullet below), so the art is now RGBA. Panel 1080×640, dark warm
   near-black brown, double gold border (outer 2px BRASS + inner 1px
   BRASS), 4 gear corner ornaments (64px, cropped from
   `launch-gears.png` → `assets/art/gallery/gear-corner.png`,
@@ -377,8 +382,9 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   near-black; locked cards: black silhouette (`sil_<stem>.png`) on a
   lighter slate bg + `chain-drape.png` across the top +
   `padlock.png` centered at the bottom, NO text. The BenchPreview
-  branch is gone from the gallery entirely (the recipe book still
-  uses BenchPreview). First-open freeze fixed: 3114ms → ~400ms
+  branch is gone from the gallery entirely (the recipe book dropped
+  BenchPreview the same day too — see the recipe bullet below).
+  First-open freeze fixed: 3114ms → ~400ms
   headless (`tests/gallery_timing.gd`, kept in the tree for
   before/after numbers; second open 0ms). Gallery-open draw calls
   (real render, Xvfb + Mesa): **87** (13-unlocked mix) / **79** (all
@@ -408,7 +414,90 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   Still differs from the reference (honest): 닫기 is a solid gold
   button, not the reference's dark plaque; the count number is not
   cyan; a scrollbar shows; corner gears are 64px, smaller than the
-  reference's. Lobby map, preview panel, BGM, recipe book untouched.
+  reference's. Lobby map, preview panel, BGM untouched.
+- **Gallery illustration background removal (2026-11-26, GDD ch. 30
+  §30.9):** the user pointed out each illustration's pure-black square
+  background showed inside the gold-framed card. Fix:
+  `tools/strip_gallery_bg.py` removes only the edge-connected
+  near-black region (flood fill, threshold T=16 measured from corner
+  values, 2px alpha feather) — never a global luminance threshold, so
+  dark tower parts survive. All 39 `t-<stem>.webp` are now RGBA
+  600×600 (backups in `~/workspace/gallery-art/orig-black-bg/`);
+  contact sheets composited over the card colors
+  (`~/workspace/gallery-verification/contact_sheet_card_image_bg_5_5_8.png`,
+  `contact_sheet_card_panel_bg_26_23_20.png`) show no black box on any
+  tile, and fresh renders (`gallery_shot_all.png`,
+  `gallery_shot_all_scrolled.png`) confirm the towers float cleanly in
+  their frames. Honest fringe notes: t-deus / t-doll / t-rift / t-surtr
+  have glow that legitimately touches the frame corners (in the source
+  art, not leftover background); t-omega's golden halo has a faintly
+  straight edge at high zoom. Gallery first open re-measured at 501ms
+  after the strip (was ~400ms; second open 0ms). The same transparent
+  art is reused by the recipe book (see the recipe bullet below).
+- **Recipe book redesign (2026-11-26, GDD ch. 31):** right after the
+  gallery, the user asked for the recipe book (조합식) to get the same
+  treatment against its own reference image
+  (`Gemini_Generated_Image_iomiooiomiooiomi.jpg`). Same dark warm
+  panel as the gallery (1080×640, double gold border, 64px gear corner
+  ornaments, cyan "조합식" title with the `recipe-flask.png` emblem at
+  left) — but the 닫기 button IS the reference's dark plaque with gold
+  trim (`_make_dark_plaque_button`), not the gallery's solid gold.
+  Rows are full-width ornate bars: one generated texture
+  (`assets/art/recipe/recipe-row-bar.png`, 1040×86, PIL — dark warm
+  gradient, double gold border, pointed ends, transparent outside, 1
+  draw call each) with `[illustration] name + [illustration] name =
+  [illustration] name` and gold `+`/`=` signs; ingredient names cream,
+  revealed result names gold. Illustrations are the same transparent
+  2D tower art the gallery uses (`TOWER_ART`, `t-<stem>.webp`), drawn
+  DIRECTLY on the bar — no backing panel of any kind, so no black box
+  behind any tower image (the user's hard requirement: "이번에도 배경이
+  겹치게 하면 안돼"). Reveal rule (hard): a result shows its
+  illustration + name ONLY if the player fused it themselves
+  (`_gs.discovered_recipes`) — otherwise, INCLUDING every hidden-tower
+  result (H-1–H-4), the result slot shows ONLY the black silhouette
+  (`sil_<stem>.png`) + `???`, no name, no illustration, no stats.
+  First-open freeze fixed: 11076ms → ~300ms headless
+  (`tests/recipe_timing.gd`, 33 rows; second open 0ms). Two-step cause:
+  (1) BenchPreview SubViewports (~100 of them, one per tower slot)
+  were the ~11s; removing them got to ~1100ms. (2) The remaining ~800ms
+  was Korean text shaping — every Label shapes its text at ~7ms a pop
+  (measured `tests/recipe_label.gd`; ASCII labels are ~0.1ms, warm cache
+  does not help) and the book has ~130 name labels — so names are
+  pre-rendered white PNG textures (`tools/gen_recipe_name_textures.py`,
+  NotoSansKR regular + bold at 2x, `assets/art/recipe/names/n-<id>.png`
+  / `n-<id>-b.png`, tinted cream/gold/grey with `modulate`; Label
+  fallback if a texture is missing). 4-ingredient rows (6-tier +
+  hidden) are wider than the panel, so `_fit_recipe_rows()` scales
+  those rows' HBox down around its own center after layout (0.78–0.97;
+  2-ingredient rows stay at 1.0) — three render-round fixes to get
+  there: fitting before layout read the pre-layout 301px width and
+  shrank every row to ~46%; pivoting on the row center instead of the
+  HBox center pushed 6-C/6-D results out of view. Recipe-open draw
+  calls (real render, Xvfb + Mesa): **74** (6-discovered mix) /
+  **115** (mix, scrolled to the hidden rows) / **74** (all 33 revealed)
+  / **110** (all 33, scrolled to 5–6 tier) — under 200 because the
+  lobby content hides while the book is open (same
+  `visibility_changed` pattern as the gallery,
+  `_on_recipe_visibility_changed`). Re-verified: `tests/lobby_probe.gd`
+  LOBBY_PROBE_OK (1236 ok, 0 failures),
+  `tests/lobby_click_test.tscn` LOBBY_CLICK_OK,
+  `tests/lobby_launch_test.tscn` LAUNCH_TEST_OK,
+  `tests/smoke_test.gd` SMOKE_TEST_OK; renders at
+  `~/workspace/gallery-verification/recipe_shot.png` (mix),
+  `recipe_shot_hidden.png` (hidden rows),
+  `recipe_shot_all.png` (all 33 revealed),
+  `recipe_shot_all_mid.png` (5–6 tier). Shot script:
+  `tests/recipe_shot.gd` + `.tscn`, `tools/recipe_shot.sh`. Honest
+  gaps vs the reference: a scrollbar shows (33 rows need scrolling);
+  t-omega's soft golden halo has a faintly rectangular edge if you zoom
+  to 4x (at row size it reads as a glow aura, not a box — the art's own
+  halo, not a background, so no fix was attempted); the lobby-content
+  hide handlers of the gallery and the recipe book do not know about
+  each other (unreachable from the UI — the other overlay's button
+  hides with the lobby content — noted in the code, not fixed, to keep
+  the gallery code untouched). The gallery comment in
+  `_build_gallery_card` saying "the recipe book still uses
+  BenchPreview" is now stale (gallery code untouched by design).
 - **Balance pass (2026-11-25, Stage-1 playtest feedback):** economy
   loosened — start mana 90 → 105, wave-clear bonus base 14 → 18, kill
   rewards basic/fast 1 → 2, tank/special 2 → 3 (first fusion ~waves

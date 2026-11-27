@@ -1,0 +1,47 @@
+strip_gallery_bg report
+threshold=16 feather=2px quality=88 method=6 scipy=True
+eaten-sil% is informative only: old-13 silhouettes include the
+soft glow/shadow fringe as tower (see script docstring).
+
+tower             transp%      semi%    opaque%   removed%   eaten-sil%
+t-akashic           68.87       1.01      30.12      68.87         0.00
+t-amplifier         74.00       0.81      25.18      74.00         0.02
+t-asgard            61.94       1.09      36.97      61.94         8.99
+t-ballista          70.28       0.83      28.89      70.28         0.04
+t-cannon            66.22       0.64      33.14      66.22         4.54
+t-chimera           65.54       2.48      31.98      65.54         0.01
+t-coolspray         73.37       1.06      25.57      73.37         0.04
+t-crusher           73.67       1.13      25.20      73.67         0.01
+t-crystal           61.25       0.78      37.97      61.25        12.58
+t-deus              62.55       1.08      36.37      62.55         8.22
+t-doll              69.22       1.33      29.46      69.22         8.04
+t-executor          71.95       0.89      27.17      71.95         0.03
+t-fire              56.48       1.19      42.33      56.48        10.03
+t-flamespray        78.58       0.94      20.48      78.58         0.04
+t-freezecrystal      75.73       1.32      22.95      75.73         0.09
+t-frost             58.98       1.09      39.93      58.98        12.10
+t-furnace           66.23       1.42      32.35      66.23         0.02
+t-golem             58.05       1.33      40.62      58.05         0.01
+t-guardian          80.72       0.58      18.70      80.72         0.01
+t-ifrit             76.30       1.11      22.60      76.30         0.00
+t-jormun            68.22       1.00      30.78      68.22         4.70
+t-judge             70.88       0.97      28.15      70.88         0.02
+t-mace              84.10       1.82      14.08      84.10         0.07
+t-magma             78.27       0.82      20.91      78.27         0.02
+t-obelisk           71.11       1.20      27.69      71.11         0.03
+t-omega             61.71       0.69      37.60      61.71         0.00
+t-ra                56.36       1.14      42.50      56.36         0.00
+t-rift              54.72       1.38      43.89      54.72         6.24
+t-rod               86.32       1.30      12.38      86.32         0.06
+t-rust              65.58       0.83      33.59      65.58         7.02
+t-scrap             68.57       2.46      28.98      68.57         0.01
+t-skadi             70.33       0.85      28.82      70.33         0.00
+t-snowtower         65.08       2.10      32.82      65.08         0.01
+t-spark             54.81       1.27      43.92      54.81        14.01
+t-stele             74.00       1.64      24.36      74.00         0.03
+t-surtr             64.16       1.13      34.71      64.16         9.12
+t-valkyrie          79.52       0.88      19.60      79.52         0.04
+t-wood              75.93       0.70      23.36      75.93         5.85
+t-zeroguardian      70.66       1.03      28.31      70.66         0.00
+
+STRIP_OK
