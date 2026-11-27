@@ -95,7 +95,11 @@ func _ready() -> void:
 	if locked_sid != "":
 		lobby._select_stage(locked_sid)
 		_check(lobby.get("_selected_stage") == "stage-1", "locked %s refuses selection" % locked_sid)
-		_check(str(lobby.get("_message_label").text) != "", "locked select shows a message")
+		# Locked message moved (bug fix 2026-11-26): it now shows in
+		# place of the launch button (_locked_message_label), and the
+		# old message label below the wrap is cleared.
+		_check(str(lobby.get("_locked_message_label").text) != "" and (lobby.get("_locked_message_label") as Control).visible, "locked select shows a message")
+		_check(str(lobby.get("_message_label").text) == "", "locked select clears the message label below")
 	# Selected island has the soft elliptical glow behind the art
 	# (fix round 2026-11-26 — the old 3px rectangular brass frame
 	# is gone); no other island glows.
