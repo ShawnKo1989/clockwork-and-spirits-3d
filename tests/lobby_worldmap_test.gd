@@ -62,6 +62,27 @@ func _ready() -> void:
 	for i in range(rects.size()):
 		for j in range(i + 1, rects.size()):
 			_check(not rects[i].intersects(rects[j]), "islands %d and %d do not overlap" % [i + 1, j + 1])
+	# Row layout 3,4,3 (2026-11-26, was 3,3,4): top row (y 22) holds
+	# stages 8-10, middle row (y 222) holds 4-7, bottom row (y 422)
+	# holds 1-3; the 3-island rows are centered (x 115/345/575).
+	var row_counts: Dictionary = {22.0: [], 222.0: [], 422.0: []}
+	for sid in card_panels.keys():
+		var p2: PanelContainer = card_panels[sid]
+		row_counts[p2.position.y].append(int(str(sid).trim_prefix("stage-")))
+	_check((row_counts[422.0] as Array).size() == 3, "bottom row holds 3 islands (got %s)" % str(row_counts[422.0]))
+	_check((row_counts[222.0] as Array).size() == 4, "middle row holds 4 islands (got %s)" % str(row_counts[222.0]))
+	_check((row_counts[22.0] as Array).size() == 3, "top row holds 3 islands (got %s)" % str(row_counts[22.0]))
+	(row_counts[422.0] as Array).sort()
+	(row_counts[222.0] as Array).sort()
+	(row_counts[22.0] as Array).sort()
+	_check(row_counts[422.0] == [1, 2, 3], "bottom row is stages 1-3 (got %s)" % str(row_counts[422.0]))
+	_check(row_counts[222.0] == [4, 5, 6, 7], "middle row is stages 4-7 (got %s)" % str(row_counts[222.0]))
+	_check(row_counts[22.0] == [8, 9, 10], "top row is stages 8-10 (got %s)" % str(row_counts[22.0]))
+	# Snake order along the rows: bottom left->right, middle
+	# right->left, top left->right (stage 7 sits above stage 1's
+	# column end, stage 8 straight above stage 7).
+	_check((card_panels["stage-7"] as PanelContainer).position.x == 0.0, "stage-7 is the middle row's left end (snake turn)")
+	_check((card_panels["stage-8"] as PanelContainer).position.x == (card_panels["stage-7"] as PanelContainer).position.x + 115.0, "stage-8 sits one half-pitch right of stage-7 (centered top row)")
 	# Names come from data (not the garbled reference image).
 	var names: Dictionary = lobby.get("_card_name_labels")
 	_check(str(names["stage-1"].text) == "1. 푸른 초원", "stage-1 name from data: %s" % names["stage-1"].text)

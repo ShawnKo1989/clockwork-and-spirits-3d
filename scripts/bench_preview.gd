@@ -66,6 +66,11 @@ func _build_preview(tdef: Dictionary, update_mode: int, spin: bool) -> void:
 	var light := DirectionalLight3D.new()
 	light.rotation_degrees = Vector3(-50, -30, 0)
 	light.light_energy = 1.1
+	# Draw-call audit (2026-11-26): shadows OFF in the preview
+	# viewport. There is no ground plane for a shadow to fall on, so
+	# the shadow pass was pure waste — one extra shadow draw per
+	# bench item, scaling with bench size (30+ items before stacking).
+	light.shadow_enabled = false
 	vp.add_child(light)
 	var cam := Camera3D.new()
 	cam.position = Vector3(2.6, 2.3, 2.6)

@@ -57,6 +57,7 @@ var _wing_r: MeshInstance3D = null
 var _wing_mirrored: bool = false # true when wings are the Blender model (left one is mirrored with rotation.y = PI, so its flap sign differs)
 var _hp_fg: Sprite3D = null
 var _hp_mat: ShaderMaterial = null
+var _hp_bar_wanted: bool = true # last set_hp_bar_visible request (default ON, like the toggle)
 
 static var _white_tex: Texture2D = null
 static var _hp_shader_res: Shader = null
@@ -114,9 +115,16 @@ void fragment() {
 	return _hp_shader_res
 
 
+## 1x1 white texture for the HP bar quad (2026-11-26, ch. 33 fix):
+## Sprite3D sizes its quad as texture pixels x pixel_size, so with
+## the old 4x4 texture at pixel_size 0.01 the "1.35 wide" bar was
+## really 4*0.01*1.35 = 0.054 world units — ~2 screen pixels,
+## invisible in every render. With a 1x1 texture at pixel_size 1.0
+## the quad is exactly 1x1 world units, and the scale below makes it
+## bar_w x bar_h as the comments always claimed.
 static func white_texture() -> Texture2D:
 	if _white_tex == null:
-		var img: Image = Image.create(4, 4, false, Image.FORMAT_RGBA8)
+		var img: Image = Image.create(1, 1, false, Image.FORMAT_RGBA8)
 		img.fill(Color(1, 1, 1, 1))
 		_white_tex = ImageTexture.create_from_image(img)
 	return _white_tex
@@ -465,14 +473,28 @@ func _build_hp_bar() -> void:
 	var bar_h: float = 0.18 if is_boss else 0.15
 	_hp_fg = Sprite3D.new()
 	_hp_fg.texture = white_texture()
-	_hp_fg.pixel_size = 0.01
+	_hp_fg.pixel_size = 1.0 # see white_texture(): 1x1 tex -> quad is exactly scale-sized
 	_hp_fg.position = Vector3(0, bar_y, 0.01)
 	_hp_fg.scale = Vector3(bar_w, bar_h, 1)
 	var sm := ShaderMaterial.new()
 	sm.shader = _hp_shader()
 	_hp_fg.material_override = sm
 	_hp_mat = sm
+	# Draw-call audit (2026-11-26): a billboard HP bar must never cast
+	# a shadow — live measurement showed each bar cost 2 shadow draws
+	# (PSSM splits) on top of its 1 base draw, i.e. 40 wasted draws
+	# with 20 enemies, plus a phantom dark quad on the ground under
+	# every mob. No visual change (the bar floats; its shadow was
+	# never a readable feature).
+	_hp_fg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_hp_fg)
+	# HP-bar toggle (2026-11-26, ch. 33): the settings toggle hides
+	# NORMAL mobs' bars only. A boss's own 3D bar is part of the boss
+	# presentation (like the separate HUD boss bar in battle.gd) and
+	# is NEVER hidden by this toggle, so set_hp_bar_visible ignores
+	# bosses entirely. _hp_bar_wanted remembers the last request so
+	# the bar state survives a rebuild.
+	_hp_fg.visible = _hp_bar_wanted or is_boss
 	if bool(def.get("isBoss", false)):
 		# Boss danger ring at the base — bosses read first (ch. 3).
 		var boss_ring: MeshInstance3D = MeshInstance3D.new()
@@ -486,6 +508,18 @@ func _build_hp_bar() -> void:
 		boss_ring.scale = Vector3(1.0, 1.0, 0.5)
 		boss_ring.position = Vector3(0, 0.06, 0)
 		add_child(boss_ring)
+
+
+## HP-bar toggle (2026-11-26, ch. 33): show/hide this enemy's small
+## 3D HP bar. NORMAL mobs only — a boss's bar is never hidden (its
+## boss presentation, like the separate HUD boss bar, stays). Called
+## by Battle when the toggle flips (live enemies) and at spawn time.
+func set_hp_bar_visible(v: bool) -> void:
+	_hp_bar_wanted = v
+	if bool(def.get("isBoss", false)):
+		return
+	if _hp_fg != null:
+		_hp_fg.visible = v
 
 
 func speed_now() -> float:
@@ -696,5 +730,13 @@ func _die() -> void:
 	if not alive:
 		return
 	alive = false
+	# Draw-call audit (2026-11-26): hide at once, not just queue_free().
+	# queue_free() defers the actual free to end of frame, so without
+	# this the corpse still renders for the rest of the death frame
+	# (~3 draws per normal mob, ~10 for a boss) — visible in the
+	# smoke test's busy snapshot as a dead boss, and in live play as
+	# stale renders during multi-kills. The death burst is a separate
+	# node, so hiding the corpse changes nothing the player sees.
+	visible = false
 	died.emit(self)
 	queue_free()

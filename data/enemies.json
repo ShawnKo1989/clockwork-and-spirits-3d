@@ -1,6 +1,6 @@
 {
-  "version": 2,
-  "note": "GDD ch.10 roster. Difficulty tuning 2026-11-25 (M5): per-stage base factor 1.35^(s-1) capped at x6.0 is BAKED INTO base hp/shield below (battle.gd applies only the per-wave factor enemyHpScalePerWave=1.32^(w-1); the old balance.json keys stageHpMultiplier/waveHpScale are dead and not read by code). Boss base hp keeps the x27 mid / x45 final ratio vs the stage-1 basic (20); S10 final keeps its 1.5x premium (1350). Boss armor/magicResist ramp 3 + (s-1)//2; boss slowResist 0 / 0.25 / 0.35 / 0.5 for S1-3 / S4-5 / S6-7 / S8-10; boss speed 0.5 / 0.55 / 0.6 for S1-4 / S5-7 / S8-10. Boss every 5 waves (2026-11-25). Rewards per GDD ch.8.1.",
+  "version": 3,
+  "note": "GDD ch.10 roster. Difficulty tuning 2026-11-25 (M5): per-stage base factor 1.35^(s-1) capped at x6.0 is BAKED INTO base hp/shield below (battle.gd applies only the per-wave factor enemyHpScalePerWave=1.09^(w-1); the old balance.json keys stageHpMultiplier/waveHpScale are dead and not read by code). Boss base hp keeps the x27 mid / x45 final ratio vs the stage-1 basic (20); S10 final keeps its 1.5x premium (1350). Boss armor/magicResist ramp 3 + (s-1)//2; boss slowResist 0 / 0.25 / 0.35 / 0.5 for S1-3 / S4-5 / S6-7 / S8-10; boss speed 0.5 / 0.55 / 0.6 for S1-4 / S5-7 / S8-10. Boss every 5 waves (2026-11-25). Rewards per GDD ch.8.1. Difficulty retune 2026-11-26 (S5 W17-18 spike): per-wave scale 1.32 -> 1.09 (1.32 compounded to 195x across a 20-wave stage while tower DPS grows only ~112x from T1 16 to T6 1,800; 1.09 compounds to 5.1x) and wave compositions smoothed so no non-boss adjacent-wave total-HP jump exceeds 1.6x (boss-wave pairs <= 2.0x). Base hp/shield (1.35^(s-1) bake) and boss ratios unchanged.",
   "enemies": [
     {
       "id": "e-s1-basic",

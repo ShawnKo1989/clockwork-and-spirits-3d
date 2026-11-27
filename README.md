@@ -23,8 +23,8 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
 - **Lobby world-map redesign (2026-11-26):** the card-grid lobby is now
   a world map (`scripts/lobby.gd`, `scenes/lobby.tscn`): the 10 stages
   are terrain islands along one winding dotted path (serpentine: bottom
-  row 1–4 left→right, middle row 5–7 right→left, top row 8–10
-  left→right), cleared islands get a green check + gold 클리어 banner,
+  row 1–3 left→right, middle row 4–7 right→left, top row 8–10
+  left→right — 3,4,3 since 2026-11-26, was 4,3,3), cleared islands get a green check + gold 클리어 banner,
   locked islands are dimmed with a drawn brass padlock + 잠김 badge
   (no emoji — the 🔒 glyph rendered as a placeholder circle), the selected island
   gets a soft elliptical glow behind the art (fix round 2 replaced the
@@ -609,6 +609,33 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
 - **NPC presentation (2026-11-25):** the merchant and the well are real
   3D objects in the battle map, not text buttons — see
   [NPC presentation](#npc-presentation) below.
+- **Difficulty rebalance + settings + bench sell + upgrade merchant + map rows + draw-call audit (2026-11-26, GDD ch. 33–36 + §22.7):**
+  Stage 5 waves 17–18 were unwinnable with 6+ tier-6 towers — root cause
+  was the wave curve itself (`enemyHpScalePerWave` 1.32 compounded to
+  195× across a stage while tower DPS grows only ~112× T1→T6; S5W18
+  total HP was 736,753). Fix: 1.32 → **1.09** (`data/balance.json` v2),
+  wave-composition smoothing (`tools/smooth_waves.py`, adjacent-wave
+  ratio cap 1.56× non-boss), S5 final-boss escort trim. S5W18 total HP
+  736,753 → 21,249; S10W30 86.2M → 325k. Headless DPS-vs-HP simulation
+  (`tools/sim_balance.py`, NO-upgrade baseline) clears all 10 stage
+  finals with 0 leaks; worst margin S5W20 1.28×. Regression test
+  `tests/balance_curve_test.gd` (BALANCE_CURVE_OK). Settings panel
+  (`scripts/settings_panel.gd`, one panel, two entry points: lobby
+  "설정" button + battle HUD "설정" button) with three persisted toggles
+  — 배경음악, 효과음, 일반몹 체력바 표시 (default ON, boss bar never
+  affected; old `muted` migrates to the two audio flags). Bench towers
+  are sellable from the same info panel as field towers (flat +10
+  마력석 refund, one per sale). Upgrade Merchant: a new "업그레이드"
+  section inside the Dark Merchant shop — tiers 1–6 × attack/attack-speed
+  tracks (+5%/level to all towers of that tier, base costs 30/50/80/120/
+  180/250 마력석, +20% per level bought, no cap; multiplicative with
+  Enhancement). Lobby map rows are now 3,4,3 (bottom 1–3, middle 4–7,
+  top 8–10). Draw-call audit: the old estimator undercounted busy by
+  ~66; fixed HP-bar shadows, orthogonal sun shadows, bench-preview
+  lights, corpse hiding — S1 live busy 260 → 205, S10 252 → 174
+  (honest estimate S1 185, S10 156). `tests/smoke_test.gd` balance
+  expectations updated to the 1.09 curve (S10W30 final is raw-DPS
+  killable since the rebalance).
 - **Design pass (on M1):** design-guide tokens applied — `scripts/theme.gd`
   holds the guide's color tokens (ch. 5); towers follow the triple-coding
   rules (tier = base-ring count + border color, element = core light,

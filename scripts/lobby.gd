@@ -2,8 +2,13 @@ class_name Lobby
 extends Control
 ## M3 lobby — WORLD-MAP redesign (2026-11-26, ref: world-map lobby
 ## image): the 10 stages are terrain islands along one winding dotted
-## path — bottom row left->right (1-4), middle row right->left (5-7),
-## top row left->right (8-10), final stage top-right. Cleared islands
+## path — bottom row left->right (1-3), middle row right->left (4-7),
+## top row left->right (8-10), final stage top-right. Row change
+## 2026-11-26: was 3,3,4 (bottom 1-4, middle 5-7, top 8-10); now
+## 3,4,3 — the middle row holds 4 islands, the bottom and top rows 3
+## each, centered. The user's message wrote top "7,8,9" and middle
+## "4,5,6,7" (7 twice, 10 missing) — treated as a typo for top
+## 8,9,10 / middle 4,5,6,7, and told to the user in chat.
 ## get a green check + gold 클리어 banner, locked islands a lock +
 ## chains look (dimmed art), the selected island a dreamy cyan-blue
 ## aura with 3 floating glowing orbs (2026-11-26, ref
@@ -98,6 +103,9 @@ const AdService = preload("res://scripts/ad_service.gd")
 # Same reason as AdService above: the bare class name does not
 # reliably resolve in headless/standalone script checks.
 const SoundManager = preload("res://scripts/sound_manager.gd")
+# Shared settings panel (2026-11-26, ch. 33): one implementation for
+# the lobby and the battle — see scripts/settings_panel.gd.
+const SettingsPanel = preload("res://scripts/settings_panel.gd")
 
 ## Tower illustration files (tower id -> art stem). All 39 playable
 ## towers have illustrations now (2026-11-26 gallery redesign:
@@ -127,6 +135,12 @@ const ROLE_KR: Dictionary = {"dealer": "공격", "support": "지원"}
 
 ## World-map layout (design size 1280x720): serpentine path, bottom
 ## row left->right, middle row right->left, top row left->right.
+## ROWS 3,4,3 (2026-11-26, was 3,3,4): bottom 1-3, middle 4-7,
+## top 8-10. The 3-island rows are CENTERED (x 115 / 345 / 575, same
+## 230 pitch, offset by half a pitch), so the snake turns read
+## vertically aligned: stage 3 -> 4 is a short diagonal up-right,
+## stage 7 -> 8 is straight up. The middle row fills all 4 columns
+## (x 0 / 230 / 460 / 690, left->right 7,6,5,4).
 ## Island nodes are 230x166: the art (per-island display size from
 ## island_display_size(), widest 222px, tallest 145px) is centered
 ## in a 148px art zone at the top of the node, and the name banner
@@ -135,9 +149,11 @@ const ROLE_KR: Dictionary = {"dealer": "공격", "support": "지원"}
 ## below it) — so the node is only ~art height + 18px, and no wide
 ## name/state bar sticks out past the island. The map area is
 ## 920x610 at 1280x720 (12px side margins, 320px preview panel,
-## 16px separation): 4 islands across at pitch 230 (8px gaps — the
-## widest art is 222px, so no overlap; 300px-wide art cannot fit
-## 4-across in 920px, 230 is the largest that fits), rows at
+## 16px separation): the column pitch stays 230 (8px gaps — the
+## widest art is 222px, so no overlap; the middle row's 4 islands
+## fit exactly in 920px, and the centered 3-island rows reuse the
+## same pitch, so the equal-area sizing in island_display_size()
+## and ISLAND_ART_MAX are UNCHANGED), rows at
 ## y 22 / 222 / 422 (pitch 200, 34px gaps, block vertically
 ## centered). Rotation overhang (~3.6px) stays inside the gaps.
 ## MAP_SIZE is the dotted-path bake size (see MapPath).
@@ -155,11 +171,11 @@ const ISLAND_ART_ZONE_H := 148.0
 const ISLAND_DISPLAY_AREA := 22361.0
 const ISLAND_ART_MAX := Vector2(222, 146)
 const ISLAND_POS: Dictionary = {
-	"stage-1": Vector2(0, 422), "stage-2": Vector2(230, 422),
-	"stage-3": Vector2(460, 422), "stage-4": Vector2(690, 422),
-	"stage-5": Vector2(690, 222), "stage-6": Vector2(460, 222),
-	"stage-7": Vector2(230, 222), "stage-8": Vector2(230, 22),
-	"stage-9": Vector2(460, 22), "stage-10": Vector2(690, 22),
+	"stage-1": Vector2(115, 422), "stage-2": Vector2(345, 422),
+	"stage-3": Vector2(575, 422), "stage-4": Vector2(690, 222),
+	"stage-5": Vector2(460, 222), "stage-6": Vector2(230, 222),
+	"stage-7": Vector2(0, 222), "stage-8": Vector2(115, 22),
+	"stage-9": Vector2(345, 22), "stage-10": Vector2(575, 22),
 }
 ## Dotted-path centers = island position + art center (art is
 ## centered in the 148px art zone, so the center is the same for
@@ -554,6 +570,11 @@ var _launch_wrap: Control = null
 var _launch_button: Button = null
 var _sound: SoundManager = null
 var _bgm_player: AudioStreamPlayer = null # lobby BGM (2026-11-26), null when muted/missing
+# Settings panel (2026-11-26, ch. 33): the SAME panel battle.gd opens
+# from its HUD gear button. Built last in _ready so it draws above
+# the recipe/gallery/ad overlays; hidden until the gear is pressed.
+var _settings_panel: SettingsPanel = null
+var _settings_button: Button = null
 var _click_plays: int = 0 # times _play_click ran (test-visible)
 var _hover_tweens: Dictionary = {} # Control -> Tween (hover or press)
 var _hover_state: Dictionary = {} # Control -> bool (mouse inside now)
@@ -625,12 +646,14 @@ func _ready() -> void:
 	# not an autoload): the lobby's click SFX comes from here.
 	_sound = SoundManager.new()
 	add_child(_sound)
-	# Mute is persisted in GameState (set from the battle mute button):
-	# apply it to this lobby's SoundManager AND to the BGM below, so a
-	# mute from the last battle carries into the lobby.
+	# Audio settings are persisted in GameState (ch. 33): the SFX flag
+	# drives this lobby's SoundManager, the BGM flag the music below —
+	# so a setting from the last battle carries into the lobby. Old
+	# saves only had `muted`; GameState migrates it (muted=true ->
+	# both flags off) at load, so this read is already migrated.
 	if _gs != null:
-		_sound.set_muted(bool(_gs.muted))
-	_start_bgm()
+		_sound.set_muted(not bool(_gs.sfx_on))
+	_apply_bgm_setting()
 	data = DataLoader.new()
 	if not data.load_all():
 		push_error("Lobby: failed to load game data")
@@ -642,6 +665,7 @@ func _ready() -> void:
 	_build_gallery_overlay()
 	_build_ad_dialog()
 	_build_loading_overlay()
+	_build_settings_panel()
 	_refresh_beads()
 	_refresh_stage_rows()
 
@@ -1085,9 +1109,11 @@ func _play_click() -> void:
 
 ## Lobby BGM (2026-11-26): soft cheerful music-box loop
 ## (audio/bgm_lobby.ogg, 32s, synthesized by tools/gen_bgm.py).
-## Autoplay at -18 dB, looped. Silent when muted (GameState.muted).
-## A plain child of the lobby scene, so it stops automatically when
-## the scene changes to battle — battle stays SFX-only.
+## Autoplay at -18 dB, looped. Silent when GameState.bgm_on is off
+## (ch. 33 — the old single `muted` flag is split into bgm_on /
+## sfx_on; GameState migrates old saves). A plain child of the lobby
+## scene, so it stops automatically when the scene changes to battle
+## — battle stays SFX-only.
 const BGM_PATH := "res://audio/bgm_lobby.ogg"
 const BGM_VOLUME_DB := -18.0
 
@@ -1095,7 +1121,7 @@ const BGM_VOLUME_DB := -18.0
 func _start_bgm() -> void:
 	if _bgm_player != null:
 		return
-	if _sound != null and _sound.muted:
+	if _gs != null and not bool(_gs.bgm_on):
 		return
 	if not ResourceLoader.exists(BGM_PATH):
 		return
@@ -1110,6 +1136,52 @@ func _start_bgm() -> void:
 	_bgm_player.bus = "Master"
 	add_child(_bgm_player)
 	_bgm_player.play()
+
+
+## Stop the lobby BGM now (settings toggle off). The player node is
+## freed so a later _start_bgm builds a fresh looped stream.
+func _stop_bgm() -> void:
+	if _bgm_player == null:
+		return
+	_bgm_player.stop()
+	_bgm_player.queue_free()
+	_bgm_player = null
+
+
+## Apply the persisted BGM flag right now: off stops the music at
+## once, on (re)starts it. Called at _ready and from the settings
+## panel's bgm_changed signal.
+func _apply_bgm_setting() -> void:
+	if _gs != null and not bool(_gs.bgm_on):
+		_stop_bgm()
+	else:
+		_start_bgm()
+
+
+## Settings panel (2026-11-26, ch. 33): the SAME panel battle.gd
+## opens — built once, hidden until the gear button is pressed.
+## BGM/SFX signals apply immediately here; the HP-bar signal is not
+## connected (no mobs in the lobby — the flag is only persisted).
+func _build_settings_panel() -> void:
+	_settings_panel = SettingsPanel.new()
+	add_child(_settings_panel)
+	_settings_panel.bgm_changed.connect(_on_settings_bgm_changed)
+	_settings_panel.sfx_changed.connect(_on_settings_sfx_changed)
+
+
+func _on_settings_pressed() -> void:
+	_play_click()
+	if _settings_panel != null:
+		_settings_panel.show_panel()
+
+
+func _on_settings_bgm_changed(_on: bool) -> void:
+	_apply_bgm_setting()
+
+
+func _on_settings_sfx_changed(on: bool) -> void:
+	if _sound != null:
+		_sound.set_muted(not on)
 
 
 ## Shared press handler for every lobby button: click sound plus a
@@ -1495,6 +1567,14 @@ func _build_ui() -> void:
 	top.add_child(_make_icon_button(str(UI_ART["ad"]), AdService.ad_button_text(), _on_ad_button_pressed))
 	top.add_child(_make_icon_button(str(UI_ART["recipe"]), "조합식", _open_recipe_book))
 	top.add_child(_make_icon_button(str(UI_ART["gallery"]), "타워 도감", _open_gallery))
+	# Settings (2026-11-26, ch. 33): a plain text button, NOT another
+	# medallion icon — there is no gear art, and an emoji gear would
+	# render as a missing-glyph circle in NotoSansKR (same reason the
+	# lock badge is drawn, not emoji). Same panel as the battle HUD.
+	_settings_button = _make_button("설정")
+	_settings_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_settings_button.pressed.connect(_on_settings_pressed)
+	top.add_child(_settings_button)
 
 	# Main area: world map (left) + selected-stage preview (right).
 	var main := HBoxContainer.new()

@@ -11,6 +11,9 @@ var _players: Array[AudioStreamPlayer] = []
 var _streams: Dictionary = {}
 var _next_player: int = 0
 var _last_attack_time: float = -10.0
+# SFX mute only (2026-11-26, ch. 33): `muted` now means "sound effects
+# off" (GameState.sfx_on = not muted). The lobby BGM is a separate
+# player gated by GameState.bgm_on in lobby.gd, not by this flag.
 var muted: bool = false
 var volume: float = 0.8
 

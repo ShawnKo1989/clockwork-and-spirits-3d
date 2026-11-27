@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "summonCost": 30,
   "startManaStone": 105,
   "startLife": 20,
@@ -26,7 +26,7 @@
     ]
   },
   "exchangeRateManaToEther": 20,
-  "enemyHpScalePerWave": 1.32,
+  "enemyHpScalePerWave": 1.09,
   "enemySpeedScalePerWave": 0.045,
   "clearBonusBase": 18,
   "clearBonusPerWave": 2,

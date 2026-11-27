@@ -83,7 +83,12 @@ func _finish() -> void:
 		_gs.selected_stage = str(_snap["selected"])
 		_gs.beads = int(_snap["beads"])
 		_gs.bead_updated_at = int(_snap["bead_at"])
-		_gs.set("muted", bool(_snap.get("muted", false)))
+		# Restore the three settings flags exactly (ch. 33): the old
+		# single `muted` cannot represent a split state (e.g. BGM off
+		# with SFX on), so restoring through it would clobber one flag.
+		_gs.set("bgm_on", bool(_snap.get("bgm_on", true)))
+		_gs.set("sfx_on", bool(_snap.get("sfx_on", true)))
+		_gs.set("show_enemy_hp_bars", bool(_snap.get("show_enemy_hp_bars", true)))
 		_gs.start_with_carryover = false
 		_gs.save_game()
 	if _failures.is_empty():
@@ -109,6 +114,9 @@ func _ready() -> void:
 		"beads": _gs.beads_now(),
 		"bead_at": _gs.bead_updated_at,
 		"muted": bool(_gs.muted),
+		"bgm_on": bool(_gs.bgm_on),
+		"sfx_on": bool(_gs.sfx_on),
+		"show_enemy_hp_bars": bool(_gs.show_enemy_hp_bars),
 	}
 	# Fresh save: nothing cleared, full beads, stage 1 selected.
 	_gs.cleared_stages = []
@@ -752,19 +760,25 @@ func _run_bgm_checks(lobby: Control) -> void:
 			_check(s.loop, "bgm: loop enabled on the player stream")
 		_check(absf(player.volume_db - Lobby.BGM_VOLUME_DB) < 0.01, "bgm: volume %.1f dB (want %.1f)" % [player.volume_db, Lobby.BGM_VOLUME_DB])
 		_check(player.get_parent() == lobby, "bgm: player is a lobby child (stops on scene change)")
-	# Muted path: no player may start while muted, and it must start
-	# again once unmuted.
+	# BGM-off path (ch. 33: BGM and SFX are separate flags now — the
+	# old single `muted` is split into bgm_on / sfx_on): no player may
+	# start while bgm_on is off, and it must start again once back on.
 	var snd: SoundManager = lobby.get("_sound")
-	if snd != null and player != null:
-		snd.set_muted(true)
+	if player != null:
+		_gs.set("bgm_on", false)
 		player.queue_free()
 		lobby.set("_bgm_player", null)
 		await get_tree().process_frame
 		lobby.call("_start_bgm")
-		_check(lobby.get("_bgm_player") == null, "bgm: silent while muted (no player started)")
-		snd.set_muted(false)
+		_check(lobby.get("_bgm_player") == null, "bgm: silent while bgm_on is off (no player started)")
+		_gs.set("bgm_on", true)
 		lobby.call("_start_bgm")
-		_check(lobby.get("_bgm_player") != null, "bgm: restarts after unmute")
+		_check(lobby.get("_bgm_player") != null, "bgm: restarts after bgm_on returns")
+	# SFX mute is separate: muting SFX must NOT stop the BGM.
+	if snd != null and lobby.get("_bgm_player") != null:
+		snd.set_muted(true)
+		_check((lobby.get("_bgm_player") as AudioStreamPlayer).playing, "bgm: keeps playing while SFX muted")
+		snd.set_muted(false)
 	# Mute persists through GameState save/load (battle toggle writes it).
 	var orig_muted: bool = bool(_gs.muted)
 	_gs.set("muted", true)

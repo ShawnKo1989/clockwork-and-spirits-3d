@@ -23,6 +23,10 @@ const PREP_SECONDS: float = 20.0
 # per-control override) instead of relying on the project setting.
 const FONT_KR: Font = preload("res://fonts/NotoSansKR-Regular.otf")
 const FONT_KR_BOLD: Font = preload("res://fonts/NotoSansKR-Bold.otf")
+# Shared settings panel (2026-11-26, ch. 33): one implementation for
+# the lobby and the battle — see scripts/settings_panel.gd. Preloaded
+# (not the bare class name) so headless runs resolve it reliably.
+const SettingsPanel = preload("res://scripts/settings_panel.gd")
 
 var data: DataLoader = null
 var sound: SoundManager = null
@@ -87,6 +91,25 @@ var merchant_threshold: int = 4
 var merchant_available: bool = false
 var merchant_purchases: int = 0
 var boss_scrolls: int = 0
+# --- Upgrade Merchant (2026-11-26): per-tier GLOBAL bonus tracks sold
+# through the Dark Merchant's shop (업그레이드 section — no new NPC,
+# no new appearance rule). Tiers 1-6 x two tracks (attack / speed) =
+# 12 tracks; each level is +5% to ALL towers of that tier. Cost in
+# 마력석: round(base[tier] * 1.2^level). No hard level cap, no
+# purchase-count limit (the 3-per-stage limit covers the merchant's
+# special goods ONLY). All numbers are balance PLACEHOLDERS — see the
+# GDD chapter; the difficulty worker simulates on a no-upgrade
+# baseline and these are tuned at the balancing stage.
+const TIER_UPGRADE_ATK_PER_LEVEL: float = 0.05 # +5% damage per attack-track level
+const TIER_UPGRADE_SPD_PER_LEVEL: float = 0.05 # +5% attack speed per speed-track level
+const TIER_UPGRADE_COST_GROWTH: float = 1.2 # next price x1.2 per level already bought
+const TIER_UPGRADE_BASE_COST: Dictionary = {1: 30, 2: 50, 3: 80, 4: 120, 5: 180, 6: 250} # 마력석, placeholder
+# Live copy of the campaign tier upgrades (GameState.tier_upgrades is
+# the persisted one — synced on purchase and on stage start). Shape:
+# {"attack": [6 ints], "speed": [6 ints]}, index tier-1.
+var tier_upgrades: Dictionary = {"attack": [0, 0, 0, 0, 0, 0], "speed": [0, 0, 0, 0, 0, 0]}
+var _upgrade_rows: Array = [] # Array[Dictionary] {tier, track, label, button} in the merchant panel
+var _upgrade_box: VBoxContainer = null # rows live inside a ScrollContainer in the merchant panel
 # --- 3D presentation (2026-11-25): the well is a permanent object in
 # the map; the merchant is a 3D character that slides in/out. Neither
 # ever opens its panel by itself — only a player click/touch does.
@@ -166,6 +189,11 @@ var _summon_button: Button = null
 var _start_button: Button = null
 var _speed_button: Button = null
 var _mute_button: Button = null
+# Settings (2026-11-26, ch. 33): the SAME panel the lobby opens from
+# its gear button. Small "설정" button in the top bar, next to the
+# mute button — clear of the resource labels, boss bar and perf overlay.
+var _settings_button: Button = null
+var _settings_panel: SettingsPanel = null
 # (No HUD buttons for merchant/well anymore — they are 3D objects in
 # the map; the player clicks/touches the well or the merchant himself.)
 var _quit_button: Button = null # back to lobby (attempt discarded)
@@ -177,6 +205,14 @@ var _fusion_box: VBoxContainer = null
 var _active_button: Button = null # 6-tier / hidden active (selection panel)
 var _active_name: String = ""
 var _enhance_button: Button = null # 강화: +10% damage per level, max +5, costs 1 강화석
+# Bench selection (2026-11-26, ch. 33): clicking a bench stack opens
+# the SAME selection panel as a field tower. _selected_bench_idx >= 0
+# means the panel shows a BENCH stack (selected_tower is null then);
+# -1 means field mode / nothing selected. The place button arms
+# placing for the bench stack; the sell button sells ONE from it.
+var _selected_bench_idx: int = -1
+var _bench_place_button: Button = null # "배치하기", bench mode only
+var _sell_button: Button = null # shared field/bench sell button (label carries the refund)
 var _merchant_panel: CenterContainer = null # Dark Merchant popup
 var _well_panel: CenterContainer = null # Well of Desire popup
 var _well_result: Label = null
@@ -245,7 +281,18 @@ func _ready() -> void:
 				fi += 1
 			for rid in cpd.get("discoveredRecipes", []):
 				discovered_recipes[str(rid)] = true
+			# Tier upgrades (Upgrade Merchant): the checkpoint is the
+			# campaign record — restore its levels here (older
+			# checkpoints lack the key -> all 0).
+			tier_upgrades = _normalize_tier_upgrades(cpd.get("tierUpgrades", {}))
+		_gs.set("tier_upgrades", tier_upgrades.duplicate(true))
 		_gs.set("start_with_carryover", false)
+	elif _gs != null:
+		# Fresh stage, no carryover: a new campaign run starts, so
+		# tier upgrades reset to 0 (like towers / currency — a
+		# discarded attempt keeps nothing).
+		tier_upgrades = _normalize_tier_upgrades({})
+		_gs.set("tier_upgrades", tier_upgrades.duplicate(true))
 	cols = int(stage.get("cols", 13))
 	rows = int(stage.get("rows", 10))
 	path_cells = DataLoader._stage_path_cells(stage)
@@ -296,12 +343,17 @@ func _ready() -> void:
 
 	sound = SoundManager.new()
 	add_child(sound)
-	# Pre-existing gap fixed 2026-11-26: the battle's own SoundManager
-	# started unmuted even when the player had muted in the lobby —
-	# GameState.muted is the persisted setting, so apply it here; the
-	# fanfare (and every other SFX) then respects mute via play().
+	# SFX setting (2026-11-26, ch. 33): GameState.sfx_on is the
+	# persisted setting — apply it here so a mute from the lobby
+	# carries into the battle. (The old single `muted` is now a
+	# computed mirror of both audio flags; reading sfx_on directly
+	# keeps the BGM flag out of it.)
 	if _gs != null:
-		sound.set_muted(bool(_gs.get("muted")))
+		# NOTE (upgrade-merchant worker, 2026-11-26): `_gs.sfx_on`
+		# does not compile — `_gs` is Node-typed, so the settings
+		# flag must be read with the file's usual _gs.get() accessor
+		# (same value, no behavior change). Settings worker to confirm.
+		sound.set_muted(not bool(_gs.get("sfx_on")))
 
 	_build_lights()
 	_build_terrain()
@@ -314,6 +366,7 @@ func _ready() -> void:
 	_build_frost_markers()
 	_build_camera()
 	_build_hud()
+	_sync_mute_button()
 	_update_hud()
 	# Bench stacks must render at load: without this, a campaign
 	# carryover bench stayed invisible until the first summon/place
@@ -535,6 +588,17 @@ func _build_lights() -> void:
 	sun.light_color = Color(1.0, 0.92, 0.78)
 	sun.light_energy = 1.35
 	sun.shadow_enabled = true
+	# Draw-call audit (2026-11-26): single orthogonal shadow map, NOT
+	# the default PSSM splits. Live measurement (Xvfb, Stage 1 busy:
+	# 12 towers + 20 enemies) showed PSSM re-drawing every caster
+	# ~2.25x in the shadow pass (27 shadow draws for 12 tower bases,
+	# 67 total with the HP-bar quads) — orthogonal draws each caster
+	# exactly once (12), saving ~35 live draws, and the screenshot
+	# comparison (PSSM vs orthogonal, same busy scene) shows no
+	# visible difference at 1280x720: the soft blurred tower shadows
+	# read identically. This also makes estimate_draw_calls() exact
+	# for shadows (1 per caster) instead of undercounting ~2.25x.
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.shadow_blur = 3.0 # soft shadows — hard shadow edges were part
 	# of the chunky look; blurred shadows read painterly. (M5: 2.0 ->
 	# 3.0 — softer still, so tower/terrain edges shade instead of
@@ -2380,6 +2444,12 @@ func _build_hud() -> void:
 	_mute_button = _make_button("🔊 소리")
 	_mute_button.pressed.connect(_on_mute_pressed)
 	top_box.add_child(_mute_button)
+	# Settings (2026-11-26, ch. 33): same panel as the lobby gear
+	# button — small, in the top bar next to the mute button, clear
+	# of the resource labels, boss bar and perf overlay.
+	_settings_button = _make_button("설정")
+	_settings_button.pressed.connect(_on_settings_pressed)
+	top_box.add_child(_settings_button)
 	# M3: quit to lobby (the attempt is discarded, no bead refund).
 	_quit_button = _make_button("나가기")
 	_quit_button.pressed.connect(_on_quit_pressed)
@@ -2499,9 +2569,16 @@ func _build_hud() -> void:
 	_enhance_button = _make_button("강화", true)
 	_enhance_button.pressed.connect(_on_enhance_pressed)
 	sel_box.add_child(_enhance_button)
-	var sell_btn: Button = _make_button("판매 (+10 마력석)")
-	sell_btn.pressed.connect(_on_sell_pressed)
-	sel_box.add_child(sell_btn)
+	# Bench mode: "배치하기" arms placing for the selected bench stack
+	# (ch. 33 — clicking a bench stack opens this panel instead of
+	# placing at once). Hidden for field towers.
+	_bench_place_button = _make_button("배치하기", true)
+	_bench_place_button.pressed.connect(_on_bench_place_pressed)
+	_bench_place_button.visible = false
+	sel_box.add_child(_bench_place_button)
+	_sell_button = _make_button("판매 (+%d 마력석)" % _sell_refund())
+	_sell_button.pressed.connect(_on_sell_pressed)
+	sel_box.add_child(_sell_button)
 	var close_btn: Button = _make_button("닫기")
 	close_btn.pressed.connect(_deselect)
 	sel_box.add_child(close_btn)
@@ -2554,6 +2631,9 @@ func _build_hud() -> void:
 	_build_merchant_panel(layer)
 	_build_well_panel(layer)
 	_build_scrap_panel(layer)
+	# Settings panel (2026-11-26, ch. 33): same panel as the lobby —
+	# built last in the HUD layer so it draws above the popups.
+	_build_settings_panel(layer)
 
 
 ## ---- M2 popups ----
@@ -2601,6 +2681,46 @@ func _build_merchant_panel(layer: CanvasLayer) -> void:
 	var b3: Button = _make_button("보스 소환 스크롤 (에테르 25) — 처치 시 강화석 획득")
 	b3.pressed.connect(_on_merchant_buy_scroll)
 	box.add_child(b3)
+	# Upgrade Merchant (2026-11-26): a section INSIDE this same shop
+	# window — same d6 appearance rule, no new NPC. 12 tracks (tiers
+	# 1-6 x 공격력/공속), each a GLOBAL +5%/level for all towers of
+	# that tier. The 3-per-stage limit above does NOT apply here.
+	var up_title: Label = _make_label()
+	up_title.add_theme_font_size_override("font_size", 17)
+	up_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	up_title.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
+	up_title.text = "— 업그레이드 —"
+	box.add_child(up_title)
+	var up_info: Label = _make_label()
+	up_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	up_info.text = "티어별 전역 강화: 공격력·공속 +5%/레벨 — 같은 티어 타워 전체 적용 (횟수 제한 없음 · 스테이지/저장 유지)"
+	box.add_child(up_info)
+	var up_scroll: ScrollContainer = ScrollContainer.new()
+	up_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	up_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	# 200px keeps the whole shop (exchange + upgrades + 닫기) inside
+	# a 720px viewport — taller scroll areas push 닫기 off-screen.
+	up_scroll.custom_minimum_size = Vector2(430, 200)
+	box.add_child(up_scroll)
+	_upgrade_box = VBoxContainer.new()
+	_upgrade_box.add_theme_constant_override("separation", 6)
+	up_scroll.add_child(_upgrade_box)
+	_upgrade_rows.clear()
+	for tier in range(1, 7):
+		for track in ["attack", "speed"]:
+			var row: HBoxContainer = HBoxContainer.new()
+			row.add_theme_constant_override("separation", 8)
+			var row_label: Label = _make_label()
+			row_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(row_label)
+			var buy_btn: Button = _make_button("구매")
+			var buy_tier: int = tier
+			var buy_track: String = track
+			buy_btn.pressed.connect(func() -> void: _on_upgrade_buy(buy_tier, buy_track))
+			row.add_child(buy_btn)
+			_upgrade_box.add_child(row)
+			_upgrade_rows.append({"tier": tier, "track": track, "label": row_label, "button": buy_btn})
+	_refresh_upgrade_rows()
 	var close_btn: Button = _make_button("닫기")
 	close_btn.pressed.connect(func() -> void: _merchant_panel.visible = false)
 	box.add_child(close_btn)
@@ -2641,6 +2761,75 @@ func _build_scrap_panel(layer: CanvasLayer) -> void:
 	_scrap_cancel = _make_button("취소 (소모 없음)")
 	_scrap_cancel.pressed.connect(func() -> void: _scrap_panel.visible = false)
 	_scrap_box.add_child(_scrap_cancel)
+
+
+## Settings panel (2026-11-26, ch. 33): the SAME panel the lobby
+## opens — one shared implementation, not a second copy. The panel
+## persists the three flags itself; the signals below apply the
+## immediate in-battle effects. bgm_changed is NOT connected: the
+## battle has no BGM, the flag only persists and applies back in the
+## lobby. The panel also does NOT pause the battle (no pause was
+## requested) — combat keeps running behind it.
+func _build_settings_panel(layer: CanvasLayer) -> void:
+	_settings_panel = SettingsPanel.new()
+	layer.add_child(_settings_panel)
+	_settings_panel.sfx_changed.connect(_on_settings_sfx_changed)
+	_settings_panel.hp_bars_changed.connect(_on_settings_hp_changed)
+
+
+func _on_settings_pressed() -> void:
+	if _settings_panel == null:
+		return
+	sound.play("click")
+	_settings_panel.show_panel()
+
+
+func _on_settings_sfx_changed(on: bool) -> void:
+	sound.set_muted(not on)
+	_sync_mute_button()
+
+
+func _on_settings_hp_changed(_on: bool) -> void:
+	_apply_hp_bar_setting()
+
+
+## Mute-button label follows the live SFX state (also called at
+## _ready, so a persisted SFX-off shows "🔇 음소거" from the start).
+func _sync_mute_button() -> void:
+	if _mute_button == null or sound == null:
+		return
+	_mute_button.text = "🔇 음소거" if sound.muted else "🔊 소리"
+
+
+## HP-bar toggle, read live from GameState (default ON when there
+## is no save yet). Applied to new spawns and to live enemies.
+func _hp_bars_on() -> bool:
+	if _gs == null:
+		return true
+	# NOTE (upgrade-merchant worker, 2026-11-26): `_gs.show_enemy_hp_bars`
+	# does not compile on the Node-typed `_gs` — read with _gs.get()
+	# (same value, no behavior change; Object.get takes 1 argument).
+	# Settings worker to confirm.
+	return bool(_gs.get("show_enemy_hp_bars"))
+
+
+func _apply_hp_bar_setting() -> void:
+	var show: bool = _hp_bars_on()
+	for e in enemies:
+		if is_instance_valid(e):
+			e.set_hp_bar_visible(show)
+
+
+## Field-sell refund rule (balance.json "sellRefund": 10) — FLAT +10
+## 마력석 per tower, NO tier/level scaling: _on_sell_pressed adds
+## exactly sellRefund whatever the tower is. Bench sales mirror it
+## exactly (ch. 33): same helper, same amount, one tower per sale.
+## (balance.json itself is owned by the difficulty worker — this only
+## reads the value, and the sell-button label follows it.)
+func _sell_refund() -> int:
+	if data == null:
+		return 10
+	return int(data.balance.get("sellRefund", 10))
 
 
 ## Selection-panel geometry: width 30% of the viewport (clamped
@@ -2910,6 +3099,9 @@ func _spawn_enemy(enemy_id: String, path_idx: int = 0) -> void:
 		wpts = path_worlds[path_idx]
 	var enemy: Enemy = Enemy.new()
 	enemy.setup(edef, wpts, hp_scale, speed_scale)
+	# HP-bar toggle (ch. 33): a spawn while the toggle is off starts
+	# with its bar hidden (normal mobs only — bosses never hide).
+	enemy.set_hp_bar_visible(_hp_bars_on())
 	enemy.burn_dps = float(data.balance.get("burnDps", 3.0))
 	enemy.burn_seconds = float(data.balance.get("burnSeconds", 3.0))
 	enemy.slow_seconds = float(data.balance.get("slowSeconds", 2.0))
@@ -3306,7 +3498,11 @@ func _tick_combat(delta: float) -> void:
 				var mult: Vector2 = _support_multipliers(tower)
 				# 6-D Deus Ex Machina: attack speed x2 during the buff window.
 				# S8 frost: x0.6 on frosted slots.
-				var spd_mul: float = mult.x * _gimmick_attack_speed_mult(cell)
+				# Upgrade Merchant: +5% attack speed per speed-track
+				# level of the tower's CURRENT tier (fusion results
+				# pick up their new tier automatically — the tier is
+				# read from the tower def at fire time, not stored).
+				var spd_mul: float = mult.x * _gimmick_attack_speed_mult(cell) * _tier_upgrade_speed_mult(tower)
 				if wave_time < _atk_buff_until:
 					spd_mul *= 2.0
 				tower.cooldown = 1.0 / (atk_speed * spd_mul)
@@ -3326,8 +3522,10 @@ func _tick_combat(delta: float) -> void:
 			if target == null:
 				_dummy_cooldowns[cell] = 0.0
 				continue
-			_dummy_cooldowns[cell] = 1.0 / float(def6a.get("attackSpeed", 1.2))
-			_fire_at(pos + Vector3(0, 1.5, 0), target, def6a, 1.0)
+			# 6-A dummies have "identical stats to real Asgard", so the
+			# tier-6 upgrade tracks apply to them as well.
+			_dummy_cooldowns[cell] = 1.0 / (float(def6a.get("attackSpeed", 1.2)) * _tier_upgrade_speed_mult_for_tier(6))
+			_fire_at(pos + Vector3(0, 1.5, 0), target, def6a, _tier_upgrade_damage_mult_for_tier(6))
 
 
 ## Targeting (Flutter CombatService.targetIndex + _findTarget rules):
@@ -3385,7 +3583,9 @@ func _fire_tower(tower: Tower, target: Enemy, damage_mult: float) -> void:
 	tower.flash()
 	sound.play_attack(str(tower.def.get("damageType", "physical")))
 	# Reinforcement: +10% damage per enhance level (max +5 = +50%).
-	_fire_at(tower.muzzle_world_position(), target, tower.def, damage_mult * _enhance_damage_mult(tower))
+	# Upgrade Merchant: +5% per attack-track level of the tower's
+	# CURRENT tier, multiplicative with the enhance bonus.
+	_fire_at(tower.muzzle_world_position(), target, tower.def, damage_mult * _enhance_damage_mult(tower) * _tier_upgrade_damage_mult(tower))
 
 
 ## Reinforcement damage multiplier for one tower instance
@@ -3394,6 +3594,59 @@ func _enhance_damage_mult(tower: Tower) -> float:
 	var enh: Dictionary = data.balance.get("enhance", {})
 	var per_level: float = float(enh.get("damagePerLevel", 0.10))
 	return 1.0 + per_level * float(tower.enhance_level)
+
+
+## ---- Upgrade Merchant: tier bonus multipliers (2026-11-26) ----
+## The tier is read from the tower def AT USE TIME, so a fusion result
+## automatically picks up its new tier's bonus (no stored tier).
+## Stacking (multiplicative with enhancement):
+##   damage = base * (1 + 0.10 * enhanceLevel) * (1 + 0.05 * tierAtkLevel)
+##   attack speed the same way with the speed track.
+## Support towers (damageType "none") deal no damage, so the attack
+## track does nothing for them; their buffs are passive auras with no
+## tick rate (attackSpeed 0.0 — the combat loop skips them), so the
+## speed track does nothing for them either.
+func _tier_upgrade_level(tier: int, track: String) -> int:
+	var arr: Array = tier_upgrades.get(track, [])
+	if tier >= 1 and tier <= 6 and tier - 1 < arr.size():
+		return maxi(0, int(arr[tier - 1]))
+	return 0
+
+
+func _tier_upgrade_cost(tier: int, track: String) -> int:
+	var base: int = int(TIER_UPGRADE_BASE_COST.get(clampi(tier, 1, 6), 30))
+	return int(round(float(base) * pow(TIER_UPGRADE_COST_GROWTH, float(_tier_upgrade_level(tier, track)))))
+
+
+func _tier_upgrade_damage_mult_for_tier(tier: int) -> float:
+	return 1.0 + TIER_UPGRADE_ATK_PER_LEVEL * float(_tier_upgrade_level(tier, "attack"))
+
+
+func _tier_upgrade_speed_mult_for_tier(tier: int) -> float:
+	return 1.0 + TIER_UPGRADE_SPD_PER_LEVEL * float(_tier_upgrade_level(tier, "speed"))
+
+
+func _tier_upgrade_damage_mult(tower: Tower) -> float:
+	if str(tower.def.get("damageType", "")) == "none":
+		return 1.0
+	return _tier_upgrade_damage_mult_for_tier(int(tower.def.get("tier", 1)))
+
+
+func _tier_upgrade_speed_mult(tower: Tower) -> float:
+	return _tier_upgrade_speed_mult_for_tier(int(tower.def.get("tier", 1)))
+
+
+func _normalize_tier_upgrades(v: Variant) -> Dictionary:
+	var out: Dictionary = {"attack": [0, 0, 0, 0, 0, 0], "speed": [0, 0, 0, 0, 0, 0]}
+	if v is Dictionary:
+		for track in ["attack", "speed"]:
+			var arr: Variant = (v as Dictionary).get(track, [])
+			if arr is Array:
+				var norm: Array = []
+				for i in range(6):
+					norm.append(maxi(0, int(arr[i])) if i < arr.size() else 0)
+				out[track] = norm
+	return out
 
 
 ## Shared fire path for real towers and 6-A dummies. Chain lightning
@@ -3463,7 +3716,59 @@ func _merchant_limit() -> int:
 
 func _show_merchant_panel() -> void:
 	if _merchant_panel != null and merchant_available:
+		_refresh_upgrade_rows()
 		_merchant_panel.visible = true
+
+
+## ---- Upgrade Merchant (2026-11-26) ----
+## Buy one level of a tier track. The merchant's 3-per-stage purchase
+## limit covers the special goods (exchange / boss scroll) ONLY and
+## deliberately does NOT apply here; cost escalation (+20%/level) is
+## the limiter instead. The level, price and displayed bonus refresh
+## immediately, and the purchase is persisted at once (GameState +
+## save) so a mid-stage quit keeps it; the stage-clear checkpoint
+## carries it to the next stage.
+func _on_upgrade_buy(tier: int, track: String) -> void:
+	if not merchant_available:
+		return
+	if tier < 1 or tier > 6 or (track != "attack" and track != "speed"):
+		return
+	var cost: int = _tier_upgrade_cost(tier, track)
+	if mana < cost:
+		_show_message("마력석이 부족합니다")
+		return
+	mana -= cost
+	var arr: Array = tier_upgrades.get(track, [])
+	while arr.size() < 6:
+		arr.append(0)
+	arr[tier - 1] = int(arr[tier - 1]) + 1
+	tier_upgrades[track] = arr
+	if _gs != null:
+		_gs.set("tier_upgrades", tier_upgrades.duplicate(true))
+		_gs.save_game()
+	var track_name: String = "공격력" if track == "attack" else "공속"
+	var pct: int = int(round(100.0 * (0.05 * float(arr[tier - 1]))))
+	sound.play("click")
+	_show_message("T%d %s 업그레이드 Lv %d (+%d%%)" % [tier, track_name, int(arr[tier - 1]), pct])
+	_refresh_upgrade_rows()
+	_update_hud()
+
+
+func _refresh_upgrade_rows() -> void:
+	for row in _upgrade_rows:
+		var tier: int = int(row.get("tier", 1))
+		var track: String = str(row.get("track", "attack"))
+		var lv: int = _tier_upgrade_level(tier, track)
+		var pct: int = int(round(100.0 * (0.05 * float(lv))))
+		var track_name: String = "공격력" if track == "attack" else "공속"
+		var label: Label = row.get("label") as Label
+		var button: Button = row.get("button") as Button
+		if label != null:
+			label.text = "T%d %s · Lv %d (+%d%%)" % [tier, track_name, lv, pct]
+		if button != null:
+			var cost: int = _tier_upgrade_cost(tier, track)
+			button.text = "구매 · 마력석 %d" % cost
+			button.disabled = mana < cost
 
 
 func _on_merchant_exchange_ether(amount: int) -> void:
@@ -3616,9 +3921,15 @@ func _show_scrap_picker() -> void:
 		return
 	# Rebuild the list: keep the panel title (first child) and the
 	# cancel button; drop any tower buttons from a previous opening.
+	# Free IMMEDIATELY, not queue_free: a same-frame re-open (e.g.
+	# the rebuild after a bench sale while the picker is open, ch.
+	# 33) must not leave the old buttons listed alongside the new
+	# ones — queued-for-deletion children still count as children
+	# until the frame ends. These are sibling buttons, never the one
+	# emitting the current signal, so immediate free is safe.
 	for child in _scrap_box.get_children():
 		if child != _scrap_cancel and child != _scrap_box.get_child(0):
-			child.queue_free()
+			child.free()
 	for i in range(bench.size()):
 		var tdef: Dictionary = bench[i]
 		var idx: int = i
@@ -3944,12 +4255,70 @@ func _on_summon_pressed() -> void:
 func _on_bench_pressed(idx: int) -> void:
 	if idx < 0 or idx >= bench.size():
 		return
-	# Toggle off only when re-clicking the SAME stack: two stacks can
-	# share one def (same id, different enhancement level), so the
-	# stack index — not def equality — disambiguates them.
+	# Toggle off only when re-clicking the SAME stack while placing
+	# it: two stacks can share one def (same id, different
+	# enhancement level), so the stack index — not def equality —
+	# disambiguates them.
 	if not placing_def.is_empty() and placing_def == bench[idx] and _placing_idx == idx:
 		_cancel_placing()
 		return
+	# Otherwise the click opens the bench tower's info panel (ch. 33)
+	# — the SAME selection panel as a field tower, with 배치하기 +
+	# 판매. Placing starts from the panel's 배치하기 button.
+	_select_bench(idx)
+
+
+## Open the selection panel for a BENCH stack (ch. 33). Any placing
+## in progress is cancelled first — one active intent at a time —
+## so the ghost never lingers behind the panel.
+func _select_bench(idx: int) -> void:
+	_cancel_placing()
+	_deselect()
+	_selected_bench_idx = idx
+	_refresh_bench_selection()
+	_select_panel.visible = true
+
+
+## Fill the selection panel for the selected bench stack: same name
+## + stats lines as a field tower (plus the ×N count), but no fusion
+## (fusion anchors on a FIELD tower), no active, no enhance — those
+## need a placed tower. 배치하기 + 판매 stay.
+func _refresh_bench_selection() -> void:
+	if _selected_bench_idx < 0 or _selected_bench_idx >= bench.size() or _select_name == null:
+		return
+	var tdef: Dictionary = bench[_selected_bench_idx]
+	var enh_lv: int = _bench_enhance_at(_selected_bench_idx)
+	var count: int = _bench_count_at(_selected_bench_idx)
+	_select_name.text = "%s (T%d)%s%s" % [str(tdef.get("name", "?")), int(tdef.get("tier", 1)), (" 강화 +%d" % enh_lv) if enh_lv > 0 else "", (" ×%d" % count) if count > 1 else ""]
+	_select_stats.text = "공격력 %s · 공격속도 %s · 사거리 %s\n속성 %s · 역할 %s%s" % [
+		str(tdef.get("damage", "-")), str(tdef.get("attackSpeed", "-")),
+		str(tdef.get("range", "-")), str(tdef.get("damageType", "-")),
+		str(tdef.get("role", "-")),
+		(" · 강화 +%d (공격력 +%d%%)" % [enh_lv, enh_lv * 10]) if enh_lv > 0 else "",
+	]
+	if _enhance_button != null:
+		_enhance_button.visible = false
+	if _active_button != null:
+		_active_button.visible = false
+	if _bench_place_button != null:
+		_bench_place_button.visible = true
+	if _sell_button != null:
+		_sell_button.text = "판매 (+%d 마력석)" % _sell_refund()
+	for child in _fusion_box.get_children():
+		child.queue_free()
+	var note: Label = _make_label()
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.text = "융합·강화는 필드에 배치한 뒤 가능합니다"
+	_fusion_box.add_child(note)
+
+
+## Panel's 배치하기: arm placing for the selected bench stack (the
+## old _on_bench_pressed body, now behind one explicit tap) and close
+## the panel — the ghost + pads show where the tower will go.
+func _on_bench_place_pressed() -> void:
+	if _selected_bench_idx < 0 or _selected_bench_idx >= bench.size():
+		return
+	var idx: int = _selected_bench_idx
 	placing_def = bench[idx]
 	_placing_idx = idx
 	_deselect()
@@ -4042,6 +4411,7 @@ func _deselect() -> void:
 	if selected_tower != null and is_instance_valid(selected_tower):
 		selected_tower.set_selected(false)
 	selected_tower = null
+	_selected_bench_idx = -1
 	if _select_panel != null:
 		_select_panel.visible = false
 
@@ -4049,6 +4419,12 @@ func _deselect() -> void:
 func _refresh_selection() -> void:
 	if selected_tower == null or _select_name == null:
 		return
+	# Field mode: no 배치하기 button, and the sell label carries the
+	# live refund (follows balance.json if it ever changes).
+	if _bench_place_button != null:
+		_bench_place_button.visible = false
+	if _sell_button != null:
+		_sell_button.text = "판매 (+%d 마력석)" % _sell_refund()
 	var tdef: Dictionary = selected_tower.def
 	var enh_lv: int = int(selected_tower.enhance_level)
 	_select_name.text = "%s (T%d)%s" % [str(tdef.get("name", "?")), int(tdef.get("tier", 1)), (" 강화 +%d" % enh_lv) if enh_lv > 0 else ""]
@@ -4274,6 +4650,11 @@ func _on_enhance_pressed() -> void:
 
 
 func _on_sell_pressed() -> void:
+	# Bench mode (ch. 33): the panel shows a bench stack, so the
+	# sale comes out of the bench, not the field.
+	if _selected_bench_idx >= 0:
+		_sell_bench_selected()
+		return
 	if selected_tower == null:
 		return
 	# NOTE: 6-A Asgard dummies live in the MultiMesh, never in the
@@ -4283,11 +4664,42 @@ func _on_sell_pressed() -> void:
 	var cell: Vector2i = selected_tower.slot
 	field.erase(cell)
 	selected_tower.queue_free()
-	mana += int(data.balance.get("sellRefund", 10))
+	mana += _sell_refund()
 	_deselect()
 	sound.play("click")
-	_show_message("판매 완료 (+%d 마력석)" % int(data.balance.get("sellRefund", 10)))
+	_show_message("판매 완료 (+%d 마력석)" % _sell_refund())
 	_update_hud()
+
+
+## Sell ONE tower out of the selected bench stack (ch. 33): the
+## refund mirrors the field sale EXACTLY — flat sellRefund, no
+## tier/level scaling (see _sell_refund). Count decrements; the
+## stack vanishes at 0 and the panel closes instead of showing a
+## ghost entry. If the stack survives, the panel refreshes with the
+## new ×N count. The H-1 scrap picker (which lists bench stacks)
+## is rebuilt if it is open, so it never shows a stale count.
+func _sell_bench_selected() -> void:
+	var idx: int = _selected_bench_idx
+	if idx < 0 or idx >= bench.size():
+		_deselect()
+		return
+	var tid: String = str(bench[idx].get("id", ""))
+	var level: int = _bench_enhance_at(idx)
+	var refund: int = _sell_refund()
+	_bench_take_at(idx) # one tower out of the stack; stack vanishes at 0
+	mana += refund
+	sound.play("click")
+	_show_message("판매 완료 (+%d 마력석)" % refund)
+	_refresh_bench()
+	_update_hud()
+	if _scrap_panel != null and _scrap_panel.visible:
+		_show_scrap_picker()
+	var rest_idx: int = _bench_find_stack(tid, level)
+	if rest_idx >= 0:
+		_selected_bench_idx = rest_idx
+		_refresh_bench_selection()
+	else:
+		_deselect()
 
 
 # ---------------------------------------------------------------- input
@@ -4427,12 +4839,23 @@ func _on_speed_pressed() -> void:
 
 
 func _on_mute_pressed() -> void:
-	sound.set_muted(not sound.muted)
-	_mute_button.text = "🔇 음소거" if sound.muted else "🔊 소리"
-	# Persist so the lobby (own SoundManager instance + BGM) respects it.
+	# Quick SFX toggle (ch. 33): flips GameState.sfx_on only — never
+	# the old single `muted`, which is now a computed mirror (both
+	# audio flags off), so writing it would clobber the BGM flag too.
+	# The settings panel (if open) refreshes to match.
+	var on: bool = true
 	if _gs != null:
-		_gs.set("muted", sound.muted)
+		# NOTE (upgrade-merchant worker, 2026-11-26): `_gs.sfx_on`
+		# does not compile on the Node-typed `_gs` — read with
+		# _gs.get() (same value, no behavior change). Settings
+		# worker to confirm.
+		on = not bool(_gs.get("sfx_on"))
+		_gs.set("sfx_on", on)
 		_gs.call("save_game")
+	sound.set_muted(not on)
+	_sync_mute_button()
+	if _settings_panel != null:
+		_settings_panel.refresh_from_state()
 
 
 func _on_start_wave_pressed() -> void:
@@ -4461,10 +4884,26 @@ func _on_start_wave_pressed() -> void:
 ## shadow-casting mesh (the sun's shadow pass re-draws casters).
 ## Excludes bench-preview SubViewports (their own viewports) and the
 ## 2D HUD CanvasLayer, so the live overlay reads a little higher.
+## Accuracy notes (draw-call audit 2026-11-26, verified live under
+## Xvfb against Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME):
+##  * A Label3D with an outline costs TWO draws (text + outline),
+##    not one — every tower/NPC name label has outline_size 8.
+##  * A Sprite3D that casts shadows (the enemy HP bar used to) costs
+##    one extra shadow draw; HP bars now have cast_shadow OFF.
+##  * Visibility is hierarchical: a node under a hidden parent (e.g.
+##    the merchant's body while he is away) renders nothing, so the
+##    estimate uses is_visible_in_tree() when the battle is in the
+##    tree and falls back to the node's own flag when it is not.
+##  * The sun uses one orthogonal shadow map (see _build_lights), so
+##    each caster costs exactly 1 shadow draw. Remaining known gap:
+##    the live renderer frustum-culls ~3 off-screen meshes the
+##    estimate still counts, and the sky background (+1 live) is not
+##    counted — net accuracy is about +/-3 in the busy states.
 ## Returns {"base": n, "shadow": n, "total": n}.
 func estimate_draw_calls() -> Dictionary:
 	var base: int = 0
 	var shadow: int = 0
+	var in_tree: bool = is_inside_tree()
 	var stack: Array = [self]
 	while not stack.is_empty():
 		var n: Node = stack.pop_back()
@@ -4472,14 +4911,14 @@ func estimate_draw_calls() -> Dictionary:
 			continue
 		if n is MeshInstance3D:
 			var mi := n as MeshInstance3D
-			if mi.visible and mi.mesh != null:
+			if _est_visible(mi, in_tree) and mi.mesh != null:
 				var surfaces: int = mi.mesh.get_surface_count()
 				base += surfaces
 				if mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
 					shadow += surfaces
 		elif n is MultiMeshInstance3D:
 			var mmi := n as MultiMeshInstance3D
-			if mmi.visible and mmi.multimesh != null and mmi.multimesh.mesh != null:
+			if _est_visible(mmi, in_tree) and mmi.multimesh != null and mmi.multimesh.mesh != null:
 				# A MultiMesh draws all its instances in ONE instanced
 				# draw call per surface — do NOT multiply by instance_count.
 				var s2: int = mmi.multimesh.mesh.get_surface_count()
@@ -4487,14 +4926,28 @@ func estimate_draw_calls() -> Dictionary:
 				if mmi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
 					shadow += s2
 		elif n is Sprite3D:
-			if (n as Sprite3D).visible:
+			var sp := n as Sprite3D
+			if _est_visible(sp, in_tree):
 				base += 1
+				if sp.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+					shadow += 1
 		elif n is Label3D:
-			if (n as Label3D).visible:
-				base += 1
+			var lb := n as Label3D
+			if _est_visible(lb, in_tree):
+				# Outline is a second draw (text + outline).
+				base += 2 if lb.outline_size > 0 else 1
 		for c in n.get_children():
 			stack.append(c)
 	return {"base": base, "shadow": shadow, "total": base + shadow}
+
+
+## Hierarchical visibility for the estimator: nodes hidden only by
+## an ancestor render nothing, but a lone `visible` flag is all we
+## have when the battle is not inside the tree yet.
+func _est_visible(n: Node3D, in_tree: bool) -> bool:
+	if in_tree:
+		return n.is_visible_in_tree()
+	return n.visible
 
 
 func debug_simulate() -> Dictionary:

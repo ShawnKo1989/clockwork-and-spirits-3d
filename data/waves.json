@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "waves": [
     {
       "stageId": "stage-1",
@@ -7,7 +7,7 @@
       "spawns": [
         {
           "enemyId": "e-s1-basic",
-          "count": 8,
+          "count": 16,
           "interval": 0.9,
           "delay": 0.0
         }
@@ -20,7 +20,7 @@
       "spawns": [
         {
           "enemyId": "e-s1-basic",
-          "count": 6,
+          "count": 18,
           "interval": 0.9,
           "delay": 0.0
         },
@@ -39,7 +39,7 @@
       "spawns": [
         {
           "enemyId": "e-s1-basic",
-          "count": 5,
+          "count": 9,
           "interval": 0.9,
           "delay": 0.0
         },
@@ -47,6 +47,12 @@
           "enemyId": "e-s1-fast",
           "count": 7,
           "interval": 1.1,
+          "delay": 2.0
+        },
+        {
+          "enemyId": "e-s1-tank",
+          "count": 2,
+          "interval": 1.6,
           "delay": 2.0
         }
       ],
@@ -64,7 +70,7 @@
         },
         {
           "enemyId": "e-s1-tank",
-          "count": 6,
+          "count": 4,
           "interval": 1.6,
           "delay": 2.0
         }
@@ -151,9 +157,15 @@
         },
         {
           "enemyId": "e-s1-special",
-          "count": 3,
+          "count": 6,
           "interval": 2.0,
           "delay": 4.0
+        },
+        {
+          "enemyId": "e-s1-tank",
+          "count": 1,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -170,13 +182,13 @@
         },
         {
           "enemyId": "e-s1-tank",
-          "count": 6,
+          "count": 5,
           "interval": 1.6,
           "delay": 2.0
         },
         {
           "enemyId": "e-s1-special",
-          "count": 6,
+          "count": 3,
           "interval": 2.0,
           "delay": 4.0
         }
@@ -201,7 +213,7 @@
         },
         {
           "enemyId": "e-s1-tank",
-          "count": 3,
+          "count": 6,
           "interval": 1.6,
           "delay": 4.0
         },
@@ -232,7 +244,7 @@
         },
         {
           "enemyId": "e-s1-tank",
-          "count": 5,
+          "count": 2,
           "interval": 1.6,
           "delay": 4.0
         },
@@ -257,7 +269,7 @@
       "spawns": [
         {
           "enemyId": "e-s2-basic",
-          "count": 9,
+          "count": 13,
           "interval": 0.9,
           "delay": 0.0
         }
@@ -270,7 +282,7 @@
       "spawns": [
         {
           "enemyId": "e-s2-basic",
-          "count": 6,
+          "count": 14,
           "interval": 0.9,
           "delay": 0.0
         },
@@ -289,7 +301,7 @@
       "spawns": [
         {
           "enemyId": "e-s2-basic",
-          "count": 4,
+          "count": 8,
           "interval": 0.9,
           "delay": 0.0
         },
@@ -297,6 +309,12 @@
           "enemyId": "e-s2-fast",
           "count": 9,
           "interval": 1.1,
+          "delay": 2.0
+        },
+        {
+          "enemyId": "e-s2-tank",
+          "count": 2,
+          "interval": 1.6,
           "delay": 2.0
         }
       ],
@@ -314,7 +332,7 @@
         },
         {
           "enemyId": "e-s2-tank",
-          "count": 6,
+          "count": 4,
           "interval": 1.6,
           "delay": 2.0
         }
@@ -401,9 +419,15 @@
         },
         {
           "enemyId": "e-s2-special",
-          "count": 2,
+          "count": 7,
           "interval": 2.0,
           "delay": 4.0
+        },
+        {
+          "enemyId": "e-s2-tank",
+          "count": 1,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -420,13 +444,13 @@
         },
         {
           "enemyId": "e-s2-tank",
-          "count": 6,
+          "count": 5,
           "interval": 1.6,
           "delay": 2.0
         },
         {
           "enemyId": "e-s2-special",
-          "count": 6,
+          "count": 1,
           "interval": 2.0,
           "delay": 4.0
         }
@@ -451,7 +475,7 @@
         },
         {
           "enemyId": "e-s2-tank",
-          "count": 3,
+          "count": 4,
           "interval": 1.6,
           "delay": 4.0
         },
@@ -482,7 +506,7 @@
         },
         {
           "enemyId": "e-s2-tank",
-          "count": 4,
+          "count": 3,
           "interval": 1.6,
           "delay": 4.0
         },
@@ -529,6 +553,12 @@
           "count": 11,
           "interval": 1.1,
           "delay": 2.0
+        },
+        {
+          "enemyId": "e-s2-tank",
+          "count": 1,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -548,6 +578,12 @@
           "count": 19,
           "interval": 1.1,
           "delay": 2.0
+        },
+        {
+          "enemyId": "e-s2-tank",
+          "count": 4,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -564,7 +600,7 @@
         },
         {
           "enemyId": "e-s2-tank",
-          "count": 11,
+          "count": 6,
           "interval": 1.6,
           "delay": 2.0
         }
@@ -608,7 +644,7 @@
       "spawns": [
         {
           "enemyId": "e-s3-basic",
-          "count": 10,
+          "count": 18,
           "interval": 0.9,
           "delay": 0.0
         }
@@ -621,7 +657,7 @@
       "spawns": [
         {
           "enemyId": "e-s3-basic",
-          "count": 8,
+          "count": 20,
           "interval": 0.9,
           "delay": 0.0
         },
@@ -649,6 +685,12 @@
           "count": 8,
           "interval": 1.1,
           "delay": 2.0
+        },
+        {
+          "enemyId": "e-s3-tank",
+          "count": 3,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -665,9 +707,15 @@
         },
         {
           "enemyId": "e-s3-tank",
-          "count": 8,
+          "count": 5,
           "interval": 1.6,
           "delay": 2.0
+        },
+        {
+          "enemyId": "e-s3-special",
+          "count": 1,
+          "interval": 2.0,
+          "delay": 4.0
         }
       ],
       "isBossWave": false
@@ -690,7 +738,7 @@
         },
         {
           "enemyId": "e-s3-special",
-          "count": 4,
+          "count": 3,
           "interval": 2.0,
           "delay": 4.0
         },
@@ -755,6 +803,12 @@
           "count": 3,
           "interval": 2.0,
           "delay": 4.0
+        },
+        {
+          "enemyId": "e-s3-tank",
+          "count": 3,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -771,7 +825,7 @@
         },
         {
           "enemyId": "e-s3-tank",
-          "count": 8,
+          "count": 5,
           "interval": 1.6,
           "delay": 2.0
         },
@@ -802,7 +856,7 @@
         },
         {
           "enemyId": "e-s3-tank",
-          "count": 5,
+          "count": 6,
           "interval": 1.6,
           "delay": 4.0
         },
@@ -833,7 +887,7 @@
         },
         {
           "enemyId": "e-s3-tank",
-          "count": 7,
+          "count": 6,
           "interval": 1.6,
           "delay": 4.0
         },
@@ -880,6 +934,12 @@
           "count": 8,
           "interval": 1.1,
           "delay": 2.0
+        },
+        {
+          "enemyId": "e-s3-tank",
+          "count": 2,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -899,6 +959,12 @@
           "count": 17,
           "interval": 1.1,
           "delay": 2.0
+        },
+        {
+          "enemyId": "e-s3-tank",
+          "count": 4,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -915,9 +981,15 @@
         },
         {
           "enemyId": "e-s3-tank",
-          "count": 14,
+          "count": 8,
           "interval": 1.6,
           "delay": 2.0
+        },
+        {
+          "enemyId": "e-s3-special",
+          "count": 1,
+          "interval": 2.0,
+          "delay": 4.0
         }
       ],
       "isBossWave": false
@@ -940,7 +1012,7 @@
         },
         {
           "enemyId": "e-s3-special",
-          "count": 8,
+          "count": 7,
           "interval": 2.0,
           "delay": 4.0
         },
@@ -959,7 +1031,7 @@
       "spawns": [
         {
           "enemyId": "e-s4-basic",
-          "count": 11,
+          "count": 19,
           "interval": 0.9,
           "delay": 0.0
         }
@@ -972,7 +1044,7 @@
       "spawns": [
         {
           "enemyId": "e-s4-basic",
-          "count": 8,
+          "count": 20,
           "interval": 0.9,
           "delay": 0.0
         },
@@ -1000,6 +1072,12 @@
           "count": 9,
           "interval": 1.1,
           "delay": 2.0
+        },
+        {
+          "enemyId": "e-s4-tank",
+          "count": 3,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -1016,7 +1094,7 @@
         },
         {
           "enemyId": "e-s4-tank",
-          "count": 7,
+          "count": 4,
           "interval": 1.6,
           "delay": 2.0
         }
@@ -1103,9 +1181,15 @@
         },
         {
           "enemyId": "e-s4-special",
-          "count": 5,
+          "count": 9,
           "interval": 2.0,
           "delay": 4.0
+        },
+        {
+          "enemyId": "e-s4-tank",
+          "count": 1,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -1122,13 +1206,13 @@
         },
         {
           "enemyId": "e-s4-tank",
-          "count": 6,
+          "count": 5,
           "interval": 1.6,
           "delay": 2.0
         },
         {
           "enemyId": "e-s4-special",
-          "count": 9,
+          "count": 5,
           "interval": 2.0,
           "delay": 4.0
         }
@@ -1153,7 +1237,7 @@
         },
         {
           "enemyId": "e-s4-tank",
-          "count": 3,
+          "count": 4,
           "interval": 1.6,
           "delay": 4.0
         },
@@ -1184,7 +1268,7 @@
         },
         {
           "enemyId": "e-s4-tank",
-          "count": 5,
+          "count": 4,
           "interval": 1.6,
           "delay": 4.0
         },
@@ -1231,6 +1315,12 @@
           "count": 9,
           "interval": 1.1,
           "delay": 2.0
+        },
+        {
+          "enemyId": "e-s4-tank",
+          "count": 2,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -1250,6 +1340,12 @@
           "count": 17,
           "interval": 1.1,
           "delay": 2.0
+        },
+        {
+          "enemyId": "e-s4-tank",
+          "count": 4,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -1266,7 +1362,7 @@
         },
         {
           "enemyId": "e-s4-tank",
-          "count": 12,
+          "count": 6,
           "interval": 1.6,
           "delay": 2.0
         }
@@ -1356,6 +1452,12 @@
           "count": 7,
           "interval": 2.0,
           "delay": 4.0
+        },
+        {
+          "enemyId": "e-s4-tank",
+          "count": 4,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -1372,7 +1474,7 @@
         },
         {
           "enemyId": "e-s4-tank",
-          "count": 9,
+          "count": 5,
           "interval": 1.6,
           "delay": 2.0
         },
@@ -1403,7 +1505,7 @@
         },
         {
           "enemyId": "e-s4-tank",
-          "count": 5,
+          "count": 6,
           "interval": 1.6,
           "delay": 4.0
         },
@@ -1434,7 +1536,7 @@
         },
         {
           "enemyId": "e-s4-tank",
-          "count": 7,
+          "count": 6,
           "interval": 1.6,
           "delay": 4.0
         },
@@ -1459,7 +1561,7 @@
       "spawns": [
         {
           "enemyId": "e-s5-basic",
-          "count": 6,
+          "count": 10,
           "interval": 0.9,
           "delay": 0.0,
           "pathIndex": 0
@@ -1480,7 +1582,7 @@
       "spawns": [
         {
           "enemyId": "e-s5-basic",
-          "count": 5,
+          "count": 13,
           "interval": 0.9,
           "delay": 0.0,
           "pathIndex": 0
@@ -1540,6 +1642,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s5-tank",
+          "count": 3,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -1564,7 +1672,7 @@
         },
         {
           "enemyId": "e-s5-tank",
-          "count": 4,
+          "count": 1,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 0
@@ -1743,6 +1851,12 @@
           "interval": 2.0,
           "delay": 4.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s5-tank",
+          "count": 3,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -1767,7 +1881,7 @@
         },
         {
           "enemyId": "e-s5-tank",
-          "count": 4,
+          "count": 1,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 0
@@ -1830,7 +1944,7 @@
         },
         {
           "enemyId": "e-s5-tank",
-          "count": 3,
+          "count": 4,
           "interval": 1.6,
           "delay": 4.0,
           "pathIndex": 0
@@ -1893,7 +2007,7 @@
         },
         {
           "enemyId": "e-s5-tank",
-          "count": 4,
+          "count": 3,
           "interval": 1.6,
           "delay": 4.0,
           "pathIndex": 0
@@ -1981,6 +2095,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s5-tank",
+          "count": 2,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -2016,6 +2136,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s5-tank",
+          "count": 4,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -2040,7 +2166,7 @@
         },
         {
           "enemyId": "e-s5-tank",
-          "count": 7,
+          "count": 1,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 0
@@ -2219,6 +2345,12 @@
           "interval": 2.0,
           "delay": 4.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s5-tank",
+          "count": 5,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -2243,7 +2375,7 @@
         },
         {
           "enemyId": "e-s5-tank",
-          "count": 7,
+          "count": 2,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 0
@@ -2306,7 +2438,7 @@
         },
         {
           "enemyId": "e-s5-tank",
-          "count": 4,
+          "count": 8,
           "interval": 1.6,
           "delay": 4.0,
           "pathIndex": 0
@@ -2369,7 +2501,7 @@
         },
         {
           "enemyId": "e-s5-tank",
-          "count": 5,
+          "count": 1,
           "interval": 1.6,
           "delay": 4.0,
           "pathIndex": 0
@@ -2411,7 +2543,7 @@
       "spawns": [
         {
           "enemyId": "e-s6-basic",
-          "count": 7,
+          "count": 15,
           "interval": 0.9,
           "delay": 0.0,
           "pathIndex": 0
@@ -2432,7 +2564,7 @@
       "spawns": [
         {
           "enemyId": "e-s6-basic",
-          "count": 5,
+          "count": 21,
           "interval": 0.9,
           "delay": 0.0,
           "pathIndex": 0
@@ -2492,6 +2624,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s6-tank",
+          "count": 4,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -2519,14 +2657,13 @@
           "count": 4,
           "interval": 1.6,
           "delay": 2.0,
-          "pathIndex": 0
+          "pathIndex": 1
         },
         {
-          "enemyId": "e-s6-tank",
+          "enemyId": "e-s6-special",
           "count": 4,
-          "interval": 1.6,
-          "delay": 2.0,
-          "pathIndex": 1
+          "interval": 2.0,
+          "delay": 4.0
         }
       ],
       "isBossWave": false
@@ -2562,13 +2699,6 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 1
-        },
-        {
-          "enemyId": "e-s6-special",
-          "count": 4,
-          "interval": 2.0,
-          "delay": 4.0,
-          "pathIndex": 0
         },
         {
           "enemyId": "e-s6-special",
@@ -2684,7 +2814,7 @@
         },
         {
           "enemyId": "e-s6-special",
-          "count": 3,
+          "count": 6,
           "interval": 2.0,
           "delay": 4.0,
           "pathIndex": 0
@@ -2695,6 +2825,12 @@
           "interval": 2.0,
           "delay": 4.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s6-tank",
+          "count": 1,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -2719,7 +2855,7 @@
         },
         {
           "enemyId": "e-s6-tank",
-          "count": 3,
+          "count": 2,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 0
@@ -2733,7 +2869,7 @@
         },
         {
           "enemyId": "e-s6-special",
-          "count": 5,
+          "count": 2,
           "interval": 2.0,
           "delay": 4.0,
           "pathIndex": 0
@@ -2782,7 +2918,7 @@
         },
         {
           "enemyId": "e-s6-tank",
-          "count": 2,
+          "count": 4,
           "interval": 1.6,
           "delay": 4.0,
           "pathIndex": 0
@@ -2845,7 +2981,7 @@
         },
         {
           "enemyId": "e-s6-tank",
-          "count": 3,
+          "count": 1,
           "interval": 1.6,
           "delay": 4.0,
           "pathIndex": 0
@@ -2933,6 +3069,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s6-tank",
+          "count": 1,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -2968,6 +3110,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s6-tank",
+          "count": 4,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -2992,7 +3140,7 @@
         },
         {
           "enemyId": "e-s6-tank",
-          "count": 7,
+          "count": 2,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 0
@@ -3171,6 +3319,12 @@
           "interval": 2.0,
           "delay": 4.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s6-tank",
+          "count": 5,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -3192,13 +3346,6 @@
           "interval": 0.9,
           "delay": 0.0,
           "pathIndex": 1
-        },
-        {
-          "enemyId": "e-s6-tank",
-          "count": 5,
-          "interval": 1.6,
-          "delay": 2.0,
-          "pathIndex": 0
         },
         {
           "enemyId": "e-s6-tank",
@@ -3409,6 +3556,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s6-tank",
+          "count": 2,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -3444,6 +3597,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s6-tank",
+          "count": 6,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -3468,7 +3627,7 @@
         },
         {
           "enemyId": "e-s6-tank",
-          "count": 9,
+          "count": 1,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 0
@@ -3545,7 +3704,7 @@
       "spawns": [
         {
           "enemyId": "e-s7-basic",
-          "count": 7,
+          "count": 11,
           "interval": 0.9,
           "delay": 0.0,
           "pathIndex": 0
@@ -3566,7 +3725,7 @@
       "spawns": [
         {
           "enemyId": "e-s7-basic",
-          "count": 6,
+          "count": 18,
           "interval": 0.9,
           "delay": 0.0,
           "pathIndex": 0
@@ -3626,6 +3785,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s7-tank",
+          "count": 4,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -3650,7 +3815,7 @@
         },
         {
           "enemyId": "e-s7-tank",
-          "count": 5,
+          "count": 1,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 0
@@ -3829,6 +3994,12 @@
           "interval": 2.0,
           "delay": 4.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s7-tank",
+          "count": 4,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -3853,7 +4024,7 @@
         },
         {
           "enemyId": "e-s7-tank",
-          "count": 5,
+          "count": 1,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 0
@@ -4067,6 +4238,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s7-tank",
+          "count": 2,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -4102,6 +4279,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s7-tank",
+          "count": 5,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -4126,7 +4309,7 @@
         },
         {
           "enemyId": "e-s7-tank",
-          "count": 9,
+          "count": 2,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 0
@@ -4305,6 +4488,12 @@
           "interval": 2.0,
           "delay": 4.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s7-tank",
+          "count": 6,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -4329,7 +4518,7 @@
         },
         {
           "enemyId": "e-s7-tank",
-          "count": 8,
+          "count": 2,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 0
@@ -4543,6 +4732,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s7-tank",
+          "count": 3,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -4578,6 +4773,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s7-tank",
+          "count": 7,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -4602,7 +4803,7 @@
         },
         {
           "enemyId": "e-s7-tank",
-          "count": 12,
+          "count": 2,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 0
@@ -4679,7 +4880,7 @@
       "spawns": [
         {
           "enemyId": "e-s8-basic",
-          "count": 8,
+          "count": 12,
           "interval": 0.9,
           "delay": 0.0,
           "pathIndex": 0
@@ -4700,7 +4901,7 @@
       "spawns": [
         {
           "enemyId": "e-s8-basic",
-          "count": 6,
+          "count": 18,
           "interval": 0.9,
           "delay": 0.0,
           "pathIndex": 0
@@ -4760,6 +4961,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s8-tank",
+          "count": 4,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -4784,7 +4991,7 @@
         },
         {
           "enemyId": "e-s8-tank",
-          "count": 5,
+          "count": 1,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 0
@@ -4963,6 +5170,12 @@
           "interval": 2.0,
           "delay": 4.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s8-tank",
+          "count": 4,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -4987,7 +5200,7 @@
         },
         {
           "enemyId": "e-s8-tank",
-          "count": 5,
+          "count": 1,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 0
@@ -5050,7 +5263,7 @@
         },
         {
           "enemyId": "e-s8-tank",
-          "count": 3,
+          "count": 4,
           "interval": 1.6,
           "delay": 4.0,
           "pathIndex": 0
@@ -5113,7 +5326,7 @@
         },
         {
           "enemyId": "e-s8-tank",
-          "count": 4,
+          "count": 3,
           "interval": 1.6,
           "delay": 4.0,
           "pathIndex": 0
@@ -5201,6 +5414,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s8-tank",
+          "count": 2,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -5236,6 +5455,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s8-tank",
+          "count": 5,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -5260,7 +5485,7 @@
         },
         {
           "enemyId": "e-s8-tank",
-          "count": 8,
+          "count": 1,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 0
@@ -5439,6 +5664,12 @@
           "interval": 2.0,
           "delay": 4.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s8-tank",
+          "count": 6,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -5463,7 +5694,7 @@
         },
         {
           "enemyId": "e-s8-tank",
-          "count": 8,
+          "count": 2,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 0
@@ -5677,6 +5908,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s8-tank",
+          "count": 3,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -5712,6 +5949,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s8-tank",
+          "count": 7,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -5736,7 +5979,7 @@
         },
         {
           "enemyId": "e-s8-tank",
-          "count": 12,
+          "count": 2,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 0
@@ -5890,7 +6133,7 @@
         },
         {
           "enemyId": "e-s8-fast",
-          "count": 13,
+          "count": 11,
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 0
@@ -5915,6 +6158,12 @@
           "interval": 2.0,
           "delay": 4.0,
           "pathIndex": 1
+        },
+        {
+          "enemyId": "e-s8-tank",
+          "count": 7,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -5939,7 +6188,7 @@
         },
         {
           "enemyId": "e-s8-tank",
-          "count": 10,
+          "count": 3,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 0
@@ -6107,7 +6356,7 @@
       "spawns": [
         {
           "enemyId": "e-s9-basic",
-          "count": 6,
+          "count": 10,
           "interval": 0.9,
           "delay": 0.0,
           "pathIndex": 0
@@ -6135,7 +6384,7 @@
       "spawns": [
         {
           "enemyId": "e-s9-basic",
-          "count": 4,
+          "count": 16,
           "interval": 0.9,
           "delay": 0.0,
           "pathIndex": 0
@@ -6223,6 +6472,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 2
+        },
+        {
+          "enemyId": "e-s9-tank",
+          "count": 4,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -6254,14 +6509,7 @@
         },
         {
           "enemyId": "e-s9-tank",
-          "count": 3,
-          "interval": 1.6,
-          "delay": 2.0,
-          "pathIndex": 0
-        },
-        {
-          "enemyId": "e-s9-tank",
-          "count": 3,
+          "count": 2,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 1
@@ -6492,7 +6740,7 @@
         },
         {
           "enemyId": "e-s9-special",
-          "count": 2,
+          "count": 3,
           "interval": 2.0,
           "delay": 4.0,
           "pathIndex": 0
@@ -6510,6 +6758,12 @@
           "interval": 2.0,
           "delay": 4.0,
           "pathIndex": 2
+        },
+        {
+          "enemyId": "e-s9-tank",
+          "count": 2,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -6541,7 +6795,7 @@
         },
         {
           "enemyId": "e-s9-tank",
-          "count": 3,
+          "count": 1,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 0
@@ -6562,7 +6816,7 @@
         },
         {
           "enemyId": "e-s9-special",
-          "count": 4,
+          "count": 3,
           "interval": 2.0,
           "delay": 4.0,
           "pathIndex": 0
@@ -6846,6 +7100,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 2
+        },
+        {
+          "enemyId": "e-s9-tank",
+          "count": 2,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -6895,6 +7155,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 2
+        },
+        {
+          "enemyId": "e-s9-tank",
+          "count": 4,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -6926,14 +7192,7 @@
         },
         {
           "enemyId": "e-s9-tank",
-          "count": 5,
-          "interval": 1.6,
-          "delay": 2.0,
-          "pathIndex": 0
-        },
-        {
-          "enemyId": "e-s9-tank",
-          "count": 5,
+          "count": 4,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 1
@@ -7182,6 +7441,12 @@
           "interval": 2.0,
           "delay": 4.0,
           "pathIndex": 2
+        },
+        {
+          "enemyId": "e-s9-tank",
+          "count": 4,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -7210,13 +7475,6 @@
           "interval": 0.9,
           "delay": 0.0,
           "pathIndex": 2
-        },
-        {
-          "enemyId": "e-s9-tank",
-          "count": 4,
-          "interval": 1.6,
-          "delay": 2.0,
-          "pathIndex": 0
         },
         {
           "enemyId": "e-s9-tank",
@@ -7518,6 +7776,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 2
+        },
+        {
+          "enemyId": "e-s9-tank",
+          "count": 2,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -7567,6 +7831,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 2
+        },
+        {
+          "enemyId": "e-s9-tank",
+          "count": 6,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -7598,14 +7868,7 @@
         },
         {
           "enemyId": "e-s9-tank",
-          "count": 7,
-          "interval": 1.6,
-          "delay": 2.0,
-          "pathIndex": 0
-        },
-        {
-          "enemyId": "e-s9-tank",
-          "count": 6,
+          "count": 5,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 1
@@ -7815,7 +8078,7 @@
         },
         {
           "enemyId": "e-s9-fast",
-          "count": 8,
+          "count": 6,
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 0
@@ -7854,6 +8117,12 @@
           "interval": 2.0,
           "delay": 4.0,
           "pathIndex": 2
+        },
+        {
+          "enemyId": "e-s9-tank",
+          "count": 5,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -7882,13 +8151,6 @@
           "interval": 0.9,
           "delay": 0.0,
           "pathIndex": 2
-        },
-        {
-          "enemyId": "e-s9-tank",
-          "count": 5,
-          "interval": 1.6,
-          "delay": 2.0,
-          "pathIndex": 0
         },
         {
           "enemyId": "e-s9-tank",
@@ -8123,7 +8385,7 @@
       "spawns": [
         {
           "enemyId": "e-s10-basic",
-          "count": 6,
+          "count": 10,
           "interval": 0.9,
           "delay": 0.0,
           "pathIndex": 0
@@ -8151,7 +8413,7 @@
       "spawns": [
         {
           "enemyId": "e-s10-basic",
-          "count": 5,
+          "count": 17,
           "interval": 0.9,
           "delay": 0.0,
           "pathIndex": 0
@@ -8239,6 +8501,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 2
+        },
+        {
+          "enemyId": "e-s10-tank",
+          "count": 4,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -8270,14 +8538,7 @@
         },
         {
           "enemyId": "e-s10-tank",
-          "count": 3,
-          "interval": 1.6,
-          "delay": 2.0,
-          "pathIndex": 0
-        },
-        {
-          "enemyId": "e-s10-tank",
-          "count": 3,
+          "count": 2,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 1
@@ -8526,6 +8787,12 @@
           "interval": 2.0,
           "delay": 4.0,
           "pathIndex": 2
+        },
+        {
+          "enemyId": "e-s10-tank",
+          "count": 4,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -8557,14 +8824,7 @@
         },
         {
           "enemyId": "e-s10-tank",
-          "count": 3,
-          "interval": 1.6,
-          "delay": 2.0,
-          "pathIndex": 0
-        },
-        {
-          "enemyId": "e-s10-tank",
-          "count": 3,
+          "count": 2,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 1
@@ -8862,6 +9122,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 2
+        },
+        {
+          "enemyId": "e-s10-tank",
+          "count": 2,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -8911,6 +9177,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 2
+        },
+        {
+          "enemyId": "e-s10-tank",
+          "count": 4,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -8942,14 +9214,7 @@
         },
         {
           "enemyId": "e-s10-tank",
-          "count": 5,
-          "interval": 1.6,
-          "delay": 2.0,
-          "pathIndex": 0
-        },
-        {
-          "enemyId": "e-s10-tank",
-          "count": 5,
+          "count": 4,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 1
@@ -9198,6 +9463,12 @@
           "interval": 2.0,
           "delay": 4.0,
           "pathIndex": 2
+        },
+        {
+          "enemyId": "e-s10-tank",
+          "count": 5,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -9226,13 +9497,6 @@
           "interval": 0.9,
           "delay": 0.0,
           "pathIndex": 2
-        },
-        {
-          "enemyId": "e-s10-tank",
-          "count": 5,
-          "interval": 1.6,
-          "delay": 2.0,
-          "pathIndex": 0
         },
         {
           "enemyId": "e-s10-tank",
@@ -9534,6 +9798,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 2
+        },
+        {
+          "enemyId": "e-s10-tank",
+          "count": 2,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -9583,6 +9853,12 @@
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 2
+        },
+        {
+          "enemyId": "e-s10-tank",
+          "count": 7,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -9614,14 +9890,7 @@
         },
         {
           "enemyId": "e-s10-tank",
-          "count": 7,
-          "interval": 1.6,
-          "delay": 2.0,
-          "pathIndex": 0
-        },
-        {
-          "enemyId": "e-s10-tank",
-          "count": 7,
+          "count": 5,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 1
@@ -9831,7 +10100,7 @@
         },
         {
           "enemyId": "e-s10-fast",
-          "count": 9,
+          "count": 5,
           "interval": 1.1,
           "delay": 2.0,
           "pathIndex": 0
@@ -9870,6 +10139,12 @@
           "interval": 2.0,
           "delay": 4.0,
           "pathIndex": 2
+        },
+        {
+          "enemyId": "e-s10-tank",
+          "count": 7,
+          "interval": 1.6,
+          "delay": 2.0
         }
       ],
       "isBossWave": false
@@ -9901,14 +10176,7 @@
         },
         {
           "enemyId": "e-s10-tank",
-          "count": 6,
-          "interval": 1.6,
-          "delay": 2.0,
-          "pathIndex": 0
-        },
-        {
-          "enemyId": "e-s10-tank",
-          "count": 5,
+          "count": 4,
           "interval": 1.6,
           "delay": 2.0,
           "pathIndex": 1
@@ -9992,7 +10260,7 @@
         },
         {
           "enemyId": "e-s10-tank",
-          "count": 3,
+          "count": 4,
           "interval": 1.6,
           "delay": 4.0,
           "pathIndex": 0
@@ -10083,7 +10351,7 @@
         },
         {
           "enemyId": "e-s10-tank",
-          "count": 4,
+          "count": 3,
           "interval": 1.6,
           "delay": 4.0,
           "pathIndex": 0

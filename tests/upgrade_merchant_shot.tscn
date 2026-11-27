@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://c7upgrademerch2"]
+
+[ext_resource type="Script" path="res://tests/upgrade_merchant_shot.gd" id="1"]
+
+[node name="UpgradeMerchantShot" type="Node"]
+script = ExtResource("1")

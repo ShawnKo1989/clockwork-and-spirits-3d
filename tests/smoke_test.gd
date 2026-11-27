@@ -310,10 +310,13 @@ func _process(_delta: float) -> void:
 			# --- Difficulty tuning 2026-11-25 (M5): steeper curve, real
 			# per-stage gap. Stage 1 is (nearly) untouched so a new player
 			# can still clear it; stages 2+ bake a 1.35^(s-1) factor
-			# (capped x6) into base HP, and the wave curve is 1.32.
-			# Effective HP = base hp x 1.32^(wave-1) (battle.gd applies
+			# (capped x6) into base HP, and the wave curve is 1.09.
+			# Effective HP = base hp x 1.09^(wave-1) (battle.gd applies
 			# only this per-wave factor; no stage multiplier in code).
-			_check(absf(float(b.data.balance.get("enemyHpScalePerWave", 0.0)) - 1.32) < 0.001, "wave HP factor 1.32 (was 1.31)")
+			# 2026-11-26 rebalance (Ch.33): 1.32 -> 1.09 — the 1.32 curve
+			# compounded to 195x across a stage and outgrew tower DPS
+			# (S5W18 was unwinnable with 6+ tier-6 towers).
+			_check(absf(float(b.data.balance.get("enemyHpScalePerWave", 0.0)) - 1.09) < 0.001, "wave HP factor 1.09 (was 1.32)")
 			# Basic-mob base HP rises every stage (20 -> 49 by S4, 144 by S10).
 			var basic_hp: Array = []
 			for n in range(1, 11):
@@ -334,16 +337,17 @@ func _process(_delta: float) -> void:
 			_check(absf(float(b.data.enemy("e-s10-boss-30").get("slowResist", 0.0)) - 0.5) < 0.001, "S10 boss slowResist 0.5 (was 0)")
 			_check(absf(float(b.data.enemy("e-s5-boss-20").get("moveSpeed", 0.0)) - 0.55) < 0.001, "S5 boss speed 0.55 (was 0.5)")
 			_check(absf(float(b.data.enemy("e-s10-boss-30").get("moveSpeed", 0.0)) - 0.6) < 0.001, "S10 boss speed 0.6 (was 0.5)")
-			# Boss effective-HP spot checks (base x 1.32^(wave-1)).
-			var wave_f: float = float(b.data.balance.get("enemyHpScalePerWave", 1.32))
+			# Boss effective-HP spot checks (base x 1.09^(wave-1)).
+			# 2026-11-26 rebalance values (1.32 -> 1.09).
+			var wave_f: float = float(b.data.balance.get("enemyHpScalePerWave", 1.09))
 			var eff_s1w5: float = float(b.data.enemy("e-s1-boss-5").get("hp", 0)) * pow(wave_f, 4.0)
 			var eff_s1w10: float = float(b.data.enemy("e-s1-boss-10").get("hp", 0)) * pow(wave_f, 9.0)
 			var eff_s4w10: float = float(b.data.enemy("e-s4-boss-10").get("hp", 0)) * pow(wave_f, 9.0)
 			var eff_s10w30: float = float(b.data.enemy("e-s10-boss-30").get("hp", 0)) * pow(wave_f, 29.0)
-			_check(absf(eff_s1w5 - 1639.0) / 1639.0 < 0.02, "S1W5 mid boss eff HP ~1639 (got %.0f, +3%% vs old)" % eff_s1w5)
-			_check(absf(eff_s1w10 - 10950.0) / 10950.0 < 0.02, "S1W10 final boss eff HP ~10950 (got %.0f, +7%% vs old)" % eff_s1w10)
-			_check(absf(eff_s4w10 - 16169.0) / 16169.0 < 0.02, "S4W10 mid boss eff HP ~16169 (got %.0f, 2.6x old)" % eff_s4w10)
-			_check(absf(eff_s10w30 - 25417277.0) / 25417277.0 < 0.02, "S10W30 final boss eff HP ~25.4M (got %.0f, 7.5x old)" % eff_s10w30)
+			_check(absf(eff_s1w5 - 762.0) / 762.0 < 0.02, "S1W5 mid boss eff HP ~762 (got %.0f)" % eff_s1w5)
+			_check(absf(eff_s1w10 - 1955.0) / 1955.0 < 0.02, "S1W10 final boss eff HP ~1955 (got %.0f)" % eff_s1w10)
+			_check(absf(eff_s4w10 - 2886.0) / 2886.0 < 0.02, "S4W10 mid boss eff HP ~2886 (got %.0f)" % eff_s4w10)
+			_check(absf(eff_s10w30 - 98595.0) / 98595.0 < 0.02, "S10W30 final boss eff HP ~98595 (got %.0f)" % eff_s10w30)
 			_check(eff_s4w10 > eff_s1w10, "S4 mid boss tougher than S1 final boss (%.0f > %.0f)" % [eff_s4w10, eff_s1w10])
 			# Killability vs reference builds (time-to-kill at 100% uptime
 			# vs the boss's full path walk; towers only need a fraction
@@ -356,12 +360,14 @@ func _process(_delta: float) -> void:
 			var ttk_s4w10: float = eff_s4w10 / 882.0
 			var walk_s4w10: float = 60.0 / (0.5 * (1.0 + 9.0 * 0.045))
 			_check(ttk_s4w10 < walk_s4w10 * 0.5, "S4W10 boss killable by 6x 3-tier (TTK %.1fs < 50%% of %.0fs walk)" % [ttk_s4w10, walk_s4w10])
-			# S10 final is NOT raw-DPS killable on purpose: it is the
-			# tier-6 actives check (6-A dummies, H-1/H-3 nukes, 6-D).
+			# S10 final is raw-DPS killable since the 2026-11-26 rebalance
+			# (1.32 -> 1.09): a full tier-6 field clears it, and the
+			# tier-6 actives are headroom, not a requirement. The old
+			# "needs actives, not raw DPS" rule died with the 1.32 curve.
 			# 6x 6-A = 6 x 1500 dmg x 1.2 aspd = 10800 DPS; S10 path 106.
 			var ttk_s10w30: float = eff_s10w30 / 10800.0
 			var walk_s10w30: float = 106.0 / (0.6 * (1.0 + 29.0 * 0.045))
-			_check(ttk_s10w30 > walk_s10w30, "S10W30 final needs tier-6 actives, not raw DPS (TTK %.0fs > %.0fs walk)" % [ttk_s10w30, walk_s10w30])
+			_check(ttk_s10w30 < walk_s10w30, "S10W30 final killable by 6x tier-6 raw DPS (TTK %.1fs < %.0fs walk)" % [ttk_s10w30, walk_s10w30])
 			# Economy untouched by the tuning: boss reward and stone drops.
 			_check(int(b.data.enemy("e-s4-boss-20").get("reward", 0)) == 80, "S4 final boss reward still 80")
 			_check(int(b.data.enemy("e-s10-boss-30").get("stoneDrop", 0)) == 2, "S10 final boss still drops 2 강화석")
