@@ -450,8 +450,10 @@ func _run_frame_checks(lobby: Control) -> void:
 
 	# 2. Border: whole-panel NinePatchRect (frame fix 2026-11-26,
 	# supersedes the old width-fit TextureRect), mouse-transparent,
-	# warm tint, fitted to the panel's EXACT rect at any window
-	# size, above the panel subtree but below the info chip.
+	# warm tint, expanded outward from the panel's rect by the
+	# thin gold line's insets so the line sits on the panel edge
+	# at any window size (thin-line refinement 2026-11-26),
+	# above the panel subtree but below the info chip.
 	var border: NinePatchRect = lobby.get("_preview_border")
 	_check(border != null, "frame: border node exists (_preview_border)")
 	if border != null:
@@ -468,7 +470,8 @@ func _run_frame_checks(lobby: Control) -> void:
 			_check(border.texture.get_width() < 353 and border.texture.get_height() < 707, "frame: border texture is cropped to its opaque bbox (got %dx%d, raw is 353x707)" % [border.texture.get_width(), border.texture.get_height()])
 		if panel != null:
 			var pr: Rect2 = panel.get_global_rect()
-			_check(border.get_global_rect() == pr, "frame: border fits the panel EXACTLY (border %s vs panel %s)" % [str(border.get_global_rect()), str(pr)])
+			var want: Rect2 = Rect2(pr.position - Lobby.FRAME_LINE_INSET_TOP_LEFT, pr.size + Lobby.FRAME_LINE_INSET_TOP_LEFT + Lobby.FRAME_LINE_INSET_BOTTOM_RIGHT)
+			_check(border.get_global_rect() == want, "frame: border expanded so the thin gold line sits ON the panel edge (border %s vs want %s)" % [str(border.get_global_rect()), str(want)])
 			_check(panel.clip_contents, "frame: panel clips so the oversized gears are cut at its edges")
 	var chip: PanelContainer = lobby.get("_preview_overlay")
 	if chip != null and border != null:

@@ -280,7 +280,21 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   lobby applies it to its SoundManager and the BGM. (5) Deliberately
   NOT done: the recipe/gallery ~5s first-open freeze — the user cancelled
   it ("일단은 냅둬"), they will fully redo those two screens after the
-  lobby design is finished. Re-verified: `tests/lobby_probe.gd`
+  lobby design is finished. (6) Thin-line refinement (same day, GDD
+  ch. 29 §29.8): the user said the frame still sat inside the panel and
+  the outermost thin gold line must sit exactly on the panel edge.
+  Cause: the line itself is inset inside the cropped texture (measured
+  off the 262×647 crop: line at x 14.5 / 245, y 25 / 638.5 — i.e. 14.5px
+  left, 25px top, 17px right, 8.5px bottom), and NinePatch border bands
+  are drawn unscaled, so fitting the texture to the panel rect left the
+  line floating inside (verified in the old render: 14px / 17px / 8px
+  inside on left / right / bottom). Fix: `_layout_preview_frame()` now
+  expands the NinePatchRect outward by exactly those insets
+  (`FRAME_LINE_INSET_TOP_LEFT (14.5, 25)`, `FRAME_LINE_INSET_BOTTOM_RIGHT
+  (17, 8.5)`); the probe's frame check expects the expanded rect.
+  Re-verified by pixel measurement in fresh renders: the line straddles
+  the panel edge within ±2px on all four sides at both 1280×720 and
+  1600×900. Re-verified: `tests/lobby_probe.gd`
   LOBBY_PROBE_OK (459, incl. new frame + BGM checks),
   `tests/lobby_worldmap_test.tscn` LOBBY_PROBE_OK (136),
   `tests/lobby_click_test.tscn` LOBBY_CLICK_OK (23),

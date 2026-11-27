@@ -271,15 +271,32 @@ const GEARS_TINT := Color(0.62, 0.57, 0.50)
 ## only the inner 262x647 (transparent margins ~46px sides,
 ## ~21px top, ~40px bottom — measured off the PNG), so it is
 ## cropped to its alpha bbox first (see _cropped_frame_texture)
-## and drawn as a NinePatchRect stretched to the panel's EXACT
-## rect — no gaps, no floating, at any window size. Patch
-## margins keep the corner gear clusters (~40px wide) and the
-## top/bottom bands (~55px deep, sunburst + horizontal lines)
-## undistorted; only the straight double-line middle bands
-## stretch. The border's outer edge then coincides with the
-## panel's outer edge by construction.
+## and drawn as a NinePatchRect. Patch margins keep the corner
+## gear clusters (~40px wide) and the top/bottom bands (~55px
+## deep, sunburst + horizontal lines) undistorted; only the
+## straight double-line middle bands stretch.
+## Thin-line refinement (2026-11-26): the border's outermost
+## THIN golden line does NOT sit on the texture's edge — measured
+## off the cropped 262x647 texture, the line runs at x 14.5 / 245
+## and y 25 / 638.5, i.e. 14.5px left, 25px top, 17px right,
+## 8.5px bottom inside the bbox. NinePatch border bands are drawn
+## unscaled, so those insets are constant screen pixels at any
+## window size (confirmed in the 1280x720 render: the line sat
+## 14px / 17px / 8px inside the panel's left / right / bottom
+## edges). Fitting the texture to the panel rect therefore leaves
+## the line floating inside — so _layout_preview_frame expands
+## the NinePatchRect outward by exactly these insets, and the
+## thin line lands ON the panel edge. The thicker inner frame
+## stays ~9px further in. The expansion overhangs the window by
+## a few px on the right (the panel nearly touches the window
+## edge), but only transparent texture margin is clipped there.
 const FRAME_PATCH_MARGIN_SIDE := 48
 const FRAME_PATCH_MARGIN_TOP_BOTTOM := 60
+## Outward expansion of the border NinePatchRect so the thin gold
+## line sits on the panel edge (see above): top-left and
+## bottom-right insets of the line inside the cropped texture.
+const FRAME_LINE_INSET_TOP_LEFT := Vector2(14.5, 25.0)
+const FRAME_LINE_INSET_BOTTOM_RIGHT := Vector2(17.0, 8.5)
 const NAME_BANNER_SIZE := Vector2(296, 98)
 const LAUNCH_GEARS_SIZE := Vector2(470, 156)
 const LAUNCH_PLAQUE_FRAMED_SIZE := Vector2(260, 86)
@@ -789,10 +806,12 @@ func _load_texture(path: String) -> Texture2D:
 ##    child of the lobby root (above the panel subtree, below the
 ##    info chip — see the layering note at the end of _build_ui).
 ##    The texture is cropped to its opaque bbox first (see
-##    _cropped_frame_texture) and the NinePatch stretches to the
-##    panel's EXACT rect in _layout_preview_frame — no gaps, no
-##    floating, at any window size (frame fix 2026-11-26,
-##    supersedes the old width-fit TextureRect); mouse IGNORE so
+##    _cropped_frame_texture) and the NinePatch is expanded
+##    outward from the panel's rect by the thin gold line's
+##    insets in _layout_preview_frame, so the thin line sits
+##    exactly on the panel edge at any window size (thin-line
+##    refinement 2026-11-26, supersedes the exact-rect fit);
+##    mouse IGNORE so
 ##    it never blocks clicks; BORDER_TINT warms its gold to the
 ##    launch plaque.
 ##  * name banner: the plain name label moves into a 296x98 wrap
@@ -916,9 +935,11 @@ func _apply_preview_frames(border_tex: Texture2D, banner_tex: Texture2D, gears_t
 ## chip glued to the art's top-left (panel-global + (11,11)). Called
 ## once the panel is laid out and whenever its rect changes (see
 ## _process) — a window resize moves the panel. The frame is a
-## NinePatchRect fitted to the panel's EXACT rect (frame fix
-## 2026-11-26): its outer edge coincides with the panel's outer
-## edge at any window size — no gaps, no floating, no overhang.
+## NinePatchRect expanded outward from the panel's rect by the thin
+## gold line's insets (FRAME_LINE_INSET_*, thin-line refinement
+## 2026-11-26): the LINE lands exactly on the panel edge at any
+## window size — the texture's own outer edge overhangs the panel
+## by those few pixels instead.
 func _layout_preview_frame() -> void:
 	if _preview_panel == null:
 		return
@@ -927,8 +948,8 @@ func _layout_preview_frame() -> void:
 		return
 	_preview_frame_rect = r
 	if _preview_border != null and is_instance_valid(_preview_border):
-		_preview_border.position = r.position
-		_preview_border.size = r.size
+		_preview_border.position = r.position - FRAME_LINE_INSET_TOP_LEFT
+		_preview_border.size = r.size + FRAME_LINE_INSET_TOP_LEFT + FRAME_LINE_INSET_BOTTOM_RIGHT
 	if _preview_overlay != null and _preview_overlay.get_parent() == self:
 		_preview_overlay.position = r.position + Vector2(11, 11)
 
