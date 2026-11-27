@@ -302,6 +302,10 @@ func _run_checks() -> void:
 	# --- Lobby BGM (2026-11-26, see _run_bgm_checks).
 	await _run_bgm_checks(lobby)
 
+	# --- Tower gallery redesign (2026-11-26, see
+	# _run_gallery_checks): 39 illustrated cards, no BenchPreview.
+	await _run_gallery_checks(lobby)
+
 	# --- Draw calls (M1 bar: < 200, same as battle).
 	await get_tree().process_frame
 	var draws: int = RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
@@ -744,6 +748,195 @@ func _run_bgm_checks(lobby: Control) -> void:
 	_check(_gs.muted == true, "bgm: muted persists through save/load")
 	_gs.set("muted", orig_muted)
 	_gs.save_game()
+
+
+## Tower gallery redesign (2026-11-26, reference
+## Gemini_Generated_Image_mx4hq6mx4hq6mx4h.jpg): all 39 towers
+## have illustrations, so the gallery shows art cards only — no
+## BenchPreview anywhere in the gallery subtree. Unlocked cards
+## show the illustration + gold name + "N티어 · 원소 · 역할";
+## locked cards show the black silhouette + chains across the top
+## + padlock at the bottom and NO text. Panel: dark warm
+## near-black brown, double gold border, 4 gear corners, cyan
+## title + "해금 X / 39" count, gold 닫기 button.
+func _run_gallery_checks(lobby: Control) -> void:
+	# A known mix: 13 unlocked spanning tiers 1/2/3/4/5/6 + H-1,
+	# so both illustrated and locked cards are exercised.
+	_gs.obtained_towers = {
+		"1-A": true, "1-B": true, "1-C": true, "1-D": true,
+		"1-E": true, "1-F": true, "2-B": true, "2-C": true,
+		"3-A": true, "4-A": true, "5-A": true, "6-A": true,
+		"H-1": true,
+	}
+	var ids: Array = lobby.call("_gallery_tower_ids")
+	_check(ids.size() == 39, "gallery: 39 playable towers (got %d)" % ids.size())
+	_check(not lobby.get("_gallery_built"), "gallery: not built before first open (lazy build)")
+	if lobby.has_method("_open_gallery"):
+		lobby.call("_open_gallery")
+		await get_tree().process_frame
+		await get_tree().process_frame
+	else:
+		_failures.append("lobby has no _open_gallery method")
+		print("[FAIL] lobby has no _open_gallery method")
+		return
+	var overlay: Control = lobby.get("_gallery_overlay")
+	_check(overlay != null and overlay.visible, "gallery: overlay visible after _open_gallery")
+	_check(lobby.get("_gallery_built"), "gallery: built flag set after first open")
+	# Draw-call bar: the lobby content (top bar + map + preview)
+	# hides while the gallery is open, so only the dimmed key-art
+	# backdrop stays behind the panel — the preview border is a
+	# root-level child, so it hides separately.
+	var content: Control = lobby.get("_lobby_content")
+	_check(content != null and not content.visible, "gallery: lobby content hidden while open (draw-call bar)")
+	var border: NinePatchRect = lobby.get("_preview_border")
+	_check(border != null and not border.visible, "gallery: preview border hidden while open (root-level child)")
+	var grid: GridContainer = lobby.get("_gallery_grid")
+	_check(grid != null, "gallery: grid registered (_gallery_grid)")
+	if grid == null:
+		return
+	_check(grid.columns == 5, "gallery: 5-column grid (got %d)" % grid.columns)
+	var cards: Array = grid.get_children()
+	_check(cards.size() == 39, "gallery: 39 cards in the grid (got %d)" % cards.size())
+
+	# ZERO BenchPreview nodes anywhere in the gallery subtree
+	# (script-path check — the bare class name does not reliably
+	# resolve in headless runs, see lobby.gd).
+	var bench_count: int = 0
+	var all: Array = []
+	_collect(overlay, all)
+	for n in all:
+		var sc: Script = n.get_script() as Script
+		if sc != null and str(sc.resource_path).ends_with("bench_preview.gd"):
+			bench_count += 1
+	_check(bench_count == 0, "gallery: ZERO BenchPreview nodes in the gallery subtree (got %d)" % bench_count)
+
+	# Panel: dark warm near-black brown, double gold border,
+	# 4 gear corners, cyan title, gold close button.
+	var title_l: Label = null
+	for n in all:
+		if n is Label and (n as Label).text == "타워 도감":
+			title_l = n
+	_check(title_l != null, "gallery: title '타워 도감' present")
+	if title_l != null:
+		_check(title_l.get_theme_color("font_color") == DesignTokens.ETHER, "gallery: title is ETHER cyan")
+		_check(title_l.get_theme_font_size("font_size") == 24, "gallery: title is 24px (got %d)" % title_l.get_theme_font_size("font_size"))
+	var gears: Array = lobby.get("_gallery_gears")
+	_check(gears.size() == 4, "gallery: 4 gear corner ornaments (got %d)" % gears.size())
+	for g in gears:
+		var gr: TextureRect = g as TextureRect
+		_check(gr != null and gr.texture != null, "gallery: gear corner texture loads")
+		if gr != null and gr.texture != null:
+			_check(gr.texture.resource_path.ends_with("gear-corner.png"), "gallery: gear corner is gear-corner.png (got %s)" % gr.texture.resource_path)
+		# Clamp bug (first render 2026-11-26): setting the texture
+		# before EXPAND_IGNORE_SIZE forced a 120px minimum and the
+		# 90px size assignment was clamped up — the top-right gear
+		# then covered the 닫기 button. Size must be exactly 64.
+		if gr != null:
+			_check(gr.size == Vector2(Lobby.GALLERY_GEAR_SIZE, Lobby.GALLERY_GEAR_SIZE), "gallery: gear corner draws at %dpx (got %s)" % [int(Lobby.GALLERY_GEAR_SIZE), str(gr.size)])
+	_check(lobby.get("_gallery_close_button") != null, "gallery: close button registered (_gallery_close_button)")
+	var close_btn: Button = _find_button(overlay, "닫기")
+	_check(close_btn != null, "gallery: gold '닫기' button present")
+	if close_btn != null:
+		_check(close_btn == lobby.get("_gallery_close_button"), "gallery: 닫기 button is the registered close button")
+		# The button must not intersect any gear corner (same bug).
+		for g in gears:
+			var gr2: TextureRect = g as TextureRect
+			if gr2 != null:
+				_check(not close_btn.get_global_rect().intersects(gr2.get_global_rect()), "gallery: 닫기 button does not intersect a gear corner (button %s vs gear %s)" % [str(close_btn.get_global_rect()), str(gr2.get_global_rect())])
+
+	# Count label matches the obtained count (13 / 39).
+	var count_l: Label = lobby.get("_gallery_count_label")
+	_check(count_l != null and str(count_l.text) == "해금 13 / 39", "gallery: count label '해금 13 / 39' (got '%s')" % str(count_l.text if count_l != null else "none"))
+
+	# Per-card checks.
+	var unlocked_seen: int = 0
+	var locked_seen: int = 0
+	for card in cards:
+		var p: PanelContainer = card as PanelContainer
+		_check(p != null, "gallery: card is a PanelContainer")
+		if p == null:
+			continue
+		var tid: String = str(p.get_meta("tower_id", ""))
+		_check(tid != "", "gallery: card has a tower_id meta")
+		var is_unlocked: bool = bool(p.get_meta("unlocked", false))
+		var want_unlocked: bool = _gs.obtained_towers.has(tid)
+		_check(is_unlocked == want_unlocked, "gallery: card %s unlocked=%s (want %s)" % [tid, str(is_unlocked), str(want_unlocked)])
+		# Gold frame: 2px BRASS border, dark interior.
+		var sb: StyleBox = p.get_theme_stylebox("panel")
+		_check(sb is StyleBoxFlat, "gallery: card %s has a StyleBoxFlat frame" % tid)
+		if sb is StyleBoxFlat:
+			var f: StyleBoxFlat = sb as StyleBoxFlat
+			_check(f.border_width_left == 2 and f.border_width_top == 2, "gallery: card %s frame is 2px (got %d/%d)" % [tid, f.border_width_left, f.border_width_top])
+			_check(f.border_color == DesignTokens.BRASS, "gallery: card %s frame is BRASS" % tid)
+		var art: TextureRect = p.find_child("Art", true, false) as TextureRect
+		_check(art != null, "gallery: card %s has an Art TextureRect" % tid)
+		if art == null:
+			continue
+		_check(art.texture != null, "gallery: card %s art texture loads" % tid)
+		# Image-area bg: near-black for unlocked (black-bg art
+		# blends), lighter slate for locked (black silhouette
+		# must read against it — first render showed it invisible
+		# on near-black).
+		var img_bg: PanelContainer = p.find_child("ImageBg", true, false) as PanelContainer
+		_check(img_bg != null, "gallery: card %s has an ImageBg panel" % tid)
+		if img_bg != null:
+			var bg_sb: StyleBox = img_bg.get_theme_stylebox("panel")
+			if bg_sb is StyleBoxFlat:
+				var want_bg: Color = Lobby.GALLERY_IMAGE_BG_LOCKED if not is_unlocked else Lobby.GALLERY_IMAGE_BG
+				_check((bg_sb as StyleBoxFlat).bg_color == want_bg, "gallery: card %s image bg is %s (got %s)" % [tid, "slate (locked)" if not is_unlocked else "near-black (unlocked)", str((bg_sb as StyleBoxFlat).bg_color)])
+		var art_path: String = str(art.texture.resource_path) if art.texture != null else "none"
+		var name_l: Label = p.get_meta("name_label") as Label
+		var sub_l: Label = p.get_meta("sub_label") as Label
+		if is_unlocked:
+			unlocked_seen += 1
+			_check(art_path.ends_with(".webp") and not art_path.contains("sil_"), "gallery: unlocked card %s shows its illustration (got %s)" % [tid, art_path])
+			_check(name_l != null and str(name_l.text) != "" and str(name_l.text) != "???", "gallery: unlocked card %s shows its gold name (got '%s')" % [tid, str(name_l.text if name_l != null else "none")])
+			if name_l != null:
+				_check(name_l.get_theme_color("font_color") == DesignTokens.BRASS_LIGHT, "gallery: unlocked card %s name is BRASS_LIGHT gold" % tid)
+			_check(sub_l != null and str(sub_l.text).contains("티어"), "gallery: unlocked card %s shows 'N티어 · 원소 · 역할' (got '%s')" % [tid, str(sub_l.text if sub_l != null else "none")])
+			_check(p.find_child("Chain", true, false) == null, "gallery: unlocked card %s has NO chain overlay" % tid)
+			_check(p.find_child("Padlock", true, false) == null, "gallery: unlocked card %s has NO padlock overlay" % tid)
+		else:
+			locked_seen += 1
+			_check(art_path.contains("sil_"), "gallery: locked card %s shows its silhouette (got %s)" % [tid, art_path])
+			var chain: TextureRect = p.find_child("Chain", true, false) as TextureRect
+			var padlock: TextureRect = p.find_child("Padlock", true, false) as TextureRect
+			_check(chain != null and chain.texture != null, "gallery: locked card %s has a chain overlay" % tid)
+			if chain != null and chain.texture != null:
+				_check(str(chain.texture.resource_path).ends_with("chain-drape.png"), "gallery: locked card %s chain is chain-drape.png" % tid)
+				_check(chain.get_global_rect().position.y <= art.get_global_rect().position.y + 2.0, "gallery: locked card %s chain sits at the TOP of the image area" % tid)
+			_check(padlock != null and padlock.texture != null, "gallery: locked card %s has a padlock overlay" % tid)
+			if padlock != null and padlock.texture != null:
+				_check(str(padlock.texture.resource_path).ends_with("padlock.png"), "gallery: locked card %s padlock is padlock.png" % tid)
+				_check(padlock.get_global_rect().get_center().y > art.get_global_rect().get_center().y, "gallery: locked card %s padlock sits at the BOTTOM of the image area" % tid)
+			_check(name_l != null and str(name_l.text) == "", "gallery: locked card %s has NO name text (got '%s')" % [tid, str(name_l.text if name_l != null else "none")])
+			_check(sub_l != null and str(sub_l.text) == "", "gallery: locked card %s has NO sub text (got '%s')" % [tid, str(sub_l.text if sub_l != null else "none")])
+	_check(unlocked_seen == 13, "gallery: 13 unlocked cards in the mix (got %d)" % unlocked_seen)
+	_check(locked_seen == 26, "gallery: 26 locked cards in the mix (got %d)" % locked_seen)
+
+	# Close button hides the overlay.
+	if close_btn != null:
+		close_btn.pressed.emit()
+		await get_tree().process_frame
+		_check(overlay.visible == false, "gallery: 닫기 hides the overlay")
+		_check(content != null and content.visible, "gallery: 닫기 brings the lobby content back")
+		_check(border != null and border.visible, "gallery: 닫기 brings the preview border back")
+	# Direct-visibility close (the click test closes overlays by
+	# setting .visible = false): the content must come back too —
+	# the first version only restored it in _close_gallery, so the
+	# next click could not reach the gallery button at all.
+	if lobby.has_method("_open_gallery"):
+		lobby.call("_open_gallery")
+		await get_tree().process_frame
+		_check(content != null and not content.visible, "gallery: re-open hides the lobby content again")
+		overlay.visible = false
+		await get_tree().process_frame
+		_check(content != null and content.visible, "gallery: direct .visible=false also brings the lobby content back")
+		_check(border != null and border.visible, "gallery: direct .visible=false also brings the preview border back")
+		# Re-open for the draw-calls check below (it re-opens
+		# via _open_gallery anyway); leave it closed here so the
+		# lobby draw-call count is not polluted by 39 cards.
+	_check(overlay.visible == false, "gallery: overlay left closed after checks")
 
 
 func _has_signal_handler(node: Object, signal_name: String, method: String) -> bool:

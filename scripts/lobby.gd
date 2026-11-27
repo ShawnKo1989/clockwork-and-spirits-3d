@@ -99,14 +99,25 @@ const AdService = preload("res://scripts/ad_service.gd")
 # reliably resolve in headless/standalone script checks.
 const SoundManager = preload("res://scripts/sound_manager.gd")
 
-## Tower illustration files from the mockup (tower id -> art stem).
-## Only 13 towers have illustrations; the rest use the 3D model preview.
+## Tower illustration files (tower id -> art stem). All 39 playable
+## towers have illustrations now (2026-11-26 gallery redesign:
+## the 26 new ones were generated + converted by
+## tools/prep_gallery_art.py); every tower also has a black
+## silhouette (sil_<stem>.png) for its locked card.
 const TOWER_ART: Dictionary = {
 	"1-A": "t-rust", "1-B": "t-wood", "1-C": "t-crystal",
 	"1-D": "t-fire", "1-E": "t-frost", "1-F": "t-spark",
-	"2-A": "t-cannon",
+	"2-A": "t-cannon", "2-B": "t-flamespray", "2-C": "t-coolspray",
+	"2-D": "t-guardian", "2-E": "t-mace", "2-F": "t-magma",
+	"2-G": "t-amplifier", "2-H": "t-freezecrystal", "2-I": "t-rod",
+	"3-A": "t-ballista", "3-B": "t-furnace", "3-C": "t-snowtower",
+	"3-D": "t-golem", "3-E": "t-obelisk", "3-F": "t-stele",
+	"4-A": "t-crusher", "4-B": "t-ifrit", "4-C": "t-zeroguardian",
+	"4-D": "t-executor", "4-E": "t-judge", "4-F": "t-valkyrie",
+	"5-A": "t-omega", "5-B": "t-ra", "5-C": "t-skadi",
+	"5-D": "t-akashic",
 	"6-A": "t-asgard", "6-B": "t-surtr", "6-C": "t-jormun", "6-D": "t-deus",
-	"H-2": "t-doll", "H-4": "t-rift",
+	"H-1": "t-scrap", "H-2": "t-doll", "H-3": "t-chimera", "H-4": "t-rift",
 }
 const DAMAGE_TYPE_KR: Dictionary = {
 	"physical": "물리", "fire": "화염", "frost": "서리",
@@ -577,7 +588,16 @@ var _recipe_built: bool = false
 var _gallery_overlay: Control = null
 var _gallery_grid: GridContainer = null
 var _gallery_count_label: Label = null
+var _gallery_close_button: Button = null
+var _gallery_gears: Array = []
 var _gallery_built: bool = false
+## The lobby's main content (top bar + map + preview, the MarginContainer
+## built in _build_ui) — hidden while the gallery is open so the
+## dimmed key-art backdrop is the only thing behind the panel. That
+## keeps the gallery-open frame under the 200 draw-call bar (the
+## lobby alone is ~140; the gallery adds ~86) and matches the
+## reference, which shows dark gears — not the map — behind the panel.
+var _lobby_content: Control = null
 var _ad_dialog: Control = null
 # Loading screen + async battle load (bug 2 fix, 2026-11-26): the
 # old _on_launch_pressed called change_scene_to_file synchronously,
@@ -1411,6 +1431,7 @@ func _build_ui() -> void:
 	margin.add_theme_constant_override("margin_top", 12)
 	margin.add_theme_constant_override("margin_bottom", 12)
 	add_child(margin)
+	_lobby_content = margin
 
 	var root := VBoxContainer.new()
 	root.add_theme_constant_override("separation", 8)
@@ -2405,11 +2426,51 @@ func _build_recipe_rows() -> void:
 
 # ---------------------------------------------------------------- tower gallery overlay
 
+## Tower gallery overlay (redesign 2026-11-26, reference
+## Gemini_Generated_Image_mx4hq6mx4hq6mx4h.jpg): a dark warm
+## near-black brown panel with an ornate DOUBLE gold border
+## (outer 2px BRASS + inner 1px BRASS via a nested margin) and a
+## cropped gear ornament on each corner (assets/art/gallery/
+## gear-corner.png, ~120px, cut from launch-gears.png — the four
+## corners rotate 0/90/180/270 so the gear teeth point outward).
+## Header: "타워 도감" in ETHER cyan + "해금 X / 39" count +
+## subtitle, gold "닫기" button top-right (primary _make_button).
+## 5-column scrollable grid, same as before.
+const GALLERY_PANEL_SIZE := Vector2(1080, 640)
+const GALLERY_PANEL_BG := Color(0.08, 0.07, 0.06)
+const GALLERY_IMAGE_BG := Color(0.02, 0.02, 0.03)
+## Locked cards use a lighter slate image area: a black silhouette
+## on the near-black bg is invisible (first render 2026-11-26 —
+## only the chain + padlock read). The reference shows the
+## silhouette black against dark gray, so locked cards get slate.
+const GALLERY_IMAGE_BG_LOCKED := Color(0.16, 0.16, 0.18)
+const GALLERY_GEAR_SIZE := 64.0
+const GALLERY_GEAR_OVERHANG := 22.0
+## Header indent: the corner gears cover the panel's top corners,
+## so the title + subtitle + close button sit 60px in from each
+## side (first render 2026-11-26: the 120px gears covered the
+## "타" of the title and hid the 닫기 button entirely).
+const GALLERY_HEADER_INDENT := 60.0
+const GALLERY_GEAR_PATH := "res://assets/art/gallery/gear-corner.png"
+const GALLERY_CHAIN_PATH := "res://assets/art/gallery/chain-drape.png"
+const GALLERY_PADLOCK_PATH := "res://assets/art/gallery/padlock.png"
+
+
 func _build_gallery_overlay() -> void:
 	_gallery_overlay = Control.new()
 	_gallery_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_gallery_overlay.visible = false
 	add_child(_gallery_overlay)
+	# Visibility-driven content hide (draw-call bar — see
+	# _lobby_content): the lobby content follows the overlay's
+	# visibility, so ANY path that hides the overlay (the 닫기
+	# button, or a test setting .visible directly) brings the lobby
+	# back. The first version hid the content only in
+	# _open_gallery / _close_gallery, which broke the click test:
+	# it closes the overlay by setting .visible = false directly,
+	# so the content stayed hidden and the next click could not
+	# reach the gallery button at all.
+	_gallery_overlay.visibility_changed.connect(_on_gallery_visibility_changed)
 	var dim := ColorRect.new()
 	dim.color = Color(0, 0, 0, 0.6)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -2417,36 +2478,73 @@ func _build_gallery_overlay() -> void:
 	var center := CenterContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_gallery_overlay.add_child(center)
+	# Fixed-size wrap: the panel fills it, the four gear ornaments
+	# straddle its corners (30px overhang each side, drawn outside
+	# the wrap rect — clip_contents is off by default).
+	var wrap := Control.new()
+	wrap.custom_minimum_size = GALLERY_PANEL_SIZE
+	center.add_child(wrap)
+	# Outer border: 2px BRASS.
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(1080, 640)
-	panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE_RAISED, DesignTokens.BRASS, 1, 12))
-	center.add_child(panel)
+	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(GALLERY_PANEL_BG, DesignTokens.BRASS, 2, 12))
+	wrap.add_child(panel)
+	# Inner border: 1px BRASS, 8px inside the outer one.
+	var inner_margin := MarginContainer.new()
+	inner_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	inner_margin.add_theme_constant_override("margin_left", 8)
+	inner_margin.add_theme_constant_override("margin_right", 8)
+	inner_margin.add_theme_constant_override("margin_top", 8)
+	inner_margin.add_theme_constant_override("margin_bottom", 8)
+	panel.add_child(inner_margin)
+	var inner := PanelContainer.new()
+	inner.add_theme_stylebox_override("panel", DesignTokens.stylebox(GALLERY_PANEL_BG, DesignTokens.BRASS, 1, 8))
+	inner_margin.add_child(inner)
+	var content_margin := MarginContainer.new()
+	content_margin.add_theme_constant_override("margin_left", 14)
+	content_margin.add_theme_constant_override("margin_right", 14)
+	content_margin.add_theme_constant_override("margin_top", 10)
+	content_margin.add_theme_constant_override("margin_bottom", 12)
+	inner.add_child(content_margin)
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 12)
-	panel.add_child(vbox)
+	vbox.add_theme_constant_override("separation", 10)
+	content_margin.add_child(vbox)
+	# Header + subtitle sit 60px in from each side so the corner
+	# gears (which cover the panel's top corners) never cover the
+	# title's first glyph or the 닫기 button — see
+	# GALLERY_HEADER_INDENT. The grid below keeps the full width.
+	var head_margin := MarginContainer.new()
+	head_margin.add_theme_constant_override("margin_left", int(GALLERY_HEADER_INDENT))
+	head_margin.add_theme_constant_override("margin_right", int(GALLERY_HEADER_INDENT))
+	vbox.add_child(head_margin)
+	var head_box := VBoxContainer.new()
+	head_box.add_theme_constant_override("separation", 10)
+	head_margin.add_child(head_box)
 	var header := HBoxContainer.new()
-	vbox.add_child(header)
+	head_box.add_child(header)
 	var title_l: Label = _make_label()
 	title_l.add_theme_font_override("font", FONT_KR_BOLD)
 	title_l.add_theme_font_size_override("font_size", 24)
+	title_l.add_theme_color_override("font_color", DesignTokens.ETHER)
 	title_l.text = "타워 도감"
 	header.add_child(title_l)
 	_gallery_count_label = _make_label()
 	_gallery_count_label.add_theme_font_size_override("font_size", 17)
-	_gallery_count_label.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
+	_gallery_count_label.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
 	_gallery_count_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	header.add_child(_gallery_count_label)
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(spacer)
-	var close_btn: Button = _make_button("닫기")
-	close_btn.pressed.connect(func() -> void: _gallery_overlay.visible = false)
+	var close_btn: Button = _make_button("닫기", true)
+	close_btn.pressed.connect(_close_gallery)
 	header.add_child(close_btn)
+	_gallery_close_button = close_btn
 	var hint: Label = _make_label()
 	hint.add_theme_font_size_override("font_size", 15)
 	hint.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
 	hint.text = "타워를 한 번이라도 얻으면(소환·융합) 도감에 해금됩니다"
-	vbox.add_child(hint)
+	head_box.add_child(hint)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -2457,17 +2555,69 @@ func _build_gallery_overlay() -> void:
 	_gallery_grid.add_theme_constant_override("v_separation", 10)
 	_gallery_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(_gallery_grid)
+	# Gear corner ornaments (mouse-transparent, above the panel).
+	_gallery_gears = []
+	var gear_tex: Texture2D = _load_texture(GALLERY_GEAR_PATH)
+	if gear_tex != null:
+		var corners: Array = [
+			[Vector2(-GALLERY_GEAR_OVERHANG, -GALLERY_GEAR_OVERHANG), 0.0],
+			[Vector2(GALLERY_PANEL_SIZE.x - GALLERY_GEAR_SIZE + GALLERY_GEAR_OVERHANG, -GALLERY_GEAR_OVERHANG), PI * 0.5],
+			[Vector2(-GALLERY_GEAR_OVERHANG, GALLERY_PANEL_SIZE.y - GALLERY_GEAR_SIZE + GALLERY_GEAR_OVERHANG), PI * 1.5],
+			[Vector2(GALLERY_PANEL_SIZE.x - GALLERY_GEAR_SIZE + GALLERY_GEAR_OVERHANG, GALLERY_PANEL_SIZE.y - GALLERY_GEAR_SIZE + GALLERY_GEAR_OVERHANG), PI],
+		]
+		for c in corners:
+			var g := TextureRect.new()
+			# expand_mode FIRST: with the default EXPAND_KEEP_SIZE
+			# the 120px texture forces a 120px minimum size, and
+			# the size assignment below gets clamped up to it —
+			# the first render's 90px gears actually drew at
+			# 120px and the top-right one covered the 닫기 button.
+			# EXPAND_IGNORE_SIZE drops the texture minimum, so
+			# the 64px size sticks.
+			g.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			g.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			g.texture = gear_tex
+			g.custom_minimum_size = Vector2(GALLERY_GEAR_SIZE, GALLERY_GEAR_SIZE)
+			g.size = Vector2(GALLERY_GEAR_SIZE, GALLERY_GEAR_SIZE)
+			g.position = c[0]
+			g.pivot_offset = Vector2(GALLERY_GEAR_SIZE * 0.5, GALLERY_GEAR_SIZE * 0.5)
+			g.rotation = float(c[1])
+			g.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			wrap.add_child(g)
+			_gallery_gears.append(g)
 
 
 func _open_gallery() -> void:
 	# Same visibility-first rule as the recipe book: static previews
-	# render their one frame only once visible.
+	# render their one frame only once visible. Hiding the lobby
+	# content behind the panel is done by
+	# _on_gallery_visibility_changed (fired by the visible=true
+	# below), not here — see the note in _build_gallery_overlay.
 	_gallery_overlay.visible = true
 	if not _gallery_built:
 		_build_gallery_rows()
 		_gallery_built = true
 	else:
 		_refresh_gallery_states()
+
+
+## Close the gallery (the visibility handler brings the lobby
+## content back — see _on_gallery_visibility_changed).
+func _close_gallery() -> void:
+	_gallery_overlay.visible = false
+
+
+## Sync the lobby content with the gallery overlay's visibility:
+## open -> hide the lobby behind the panel (draw-call bar — the
+## lobby alone is ~140 draw calls, the gallery adds ~86); closed
+## -> show it again. The preview border is a root-level child, so
+## it needs hiding separately from _lobby_content.
+func _on_gallery_visibility_changed() -> void:
+	var open: bool = _gallery_overlay != null and _gallery_overlay.visible
+	if _lobby_content != null:
+		_lobby_content.visible = not open
+	if _preview_border != null:
+		_preview_border.visible = not open
 
 
 func _gallery_tower_ids() -> Array:
@@ -2498,43 +2648,84 @@ func _build_gallery_rows() -> void:
 	_refresh_gallery_states()
 
 
-## One gallery card. Locked cards show a black silhouette + "???" and
-## no name or stats; unlocked cards show the illustration (or the 3D
-## model when no illustration exists) plus name, tier and element.
+## One gallery card (redesign 2026-11-26, reference
+## Gemini_Generated_Image_mx4hq6mx4hq6mx4h.jpg): gold-framed card
+## (dark interior, 2px BRASS border, 6px radius) over a near-black
+## image area so the pure-black-bg art blends in. Unlocked cards
+## show the illustration + gold name + "N티어 · 원소 · 역할".
+## Locked cards show the black silhouette with metal chains
+## draped across the TOP of the image area and a padlock centered
+## at the BOTTOM — and NO text at all, like the reference. All 39
+## towers have illustrations now, so there is no BenchPreview
+## branch here anymore (the recipe book still uses BenchPreview).
 func _build_gallery_card(tid: String) -> PanelContainer:
 	var tdef: Dictionary = data.tower(tid)
 	var unlocked: bool = _gs.obtained_towers.has(tid)
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size = Vector2(196, 0)
-	panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 8))
+	panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(Color(0.10, 0.09, 0.08), DesignTokens.BRASS, 2, 6))
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 4)
 	panel.add_child(vbox)
-	# Image area: slate background so a black silhouette reads clearly.
-	var img_box := PanelContainer.new()
+	# Image area: plain Control so the overlays can be positioned
+	# freely — a PanelContainer would force every child full-rect.
+	# Near-black bg so the black-bg art / silhouette blends in.
+	var img_box := Control.new()
 	img_box.custom_minimum_size = Vector2(180, 150)
-	img_box.add_theme_stylebox_override("panel", DesignTokens.stylebox(Color(0.23, 0.26, 0.33), DesignTokens.OUTLINE, 1, 6))
 	vbox.add_child(img_box)
+	var img_bg := PanelContainer.new()
+	img_bg.name = "ImageBg"
+	img_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	# Locked cards get the lighter slate bg so the black
+	# silhouette reads (see GALLERY_IMAGE_BG_LOCKED); unlocked
+	# cards keep near-black so the black-bg art blends in.
+	var img_bg_color: Color = GALLERY_IMAGE_BG_LOCKED if not unlocked else GALLERY_IMAGE_BG
+	img_bg.add_theme_stylebox_override("panel", DesignTokens.stylebox(img_bg_color, DesignTokens.BRASS_DARK, 1, 4))
+	img_box.add_child(img_bg)
 	var art_stem: String = str(TOWER_ART.get(tid, ""))
+	var tex_path: String = ""
 	if art_stem != "":
-		var tex_path: String = "res://assets/art/towers/%s.webp" % art_stem
+		tex_path = "res://assets/art/towers/%s.webp" % art_stem
 		if not unlocked:
 			tex_path = "res://assets/art/towers/sil_%s.png" % art_stem
-		var tex: Texture2D = _load_texture(tex_path)
-		var tr := TextureRect.new()
-		tr.texture = tex
-		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		tr.custom_minimum_size = Vector2(180, 150)
-		img_box.add_child(tr)
-	else:
-		var pv := BenchPreview.new()
-		img_box.add_child(pv)
-		if unlocked:
-			pv.setup_static(tdef)
-		else:
-			pv.setup_silhouette(tdef)
-		pv.custom_minimum_size = Vector2(180, 150)
+	var art := TextureRect.new()
+	art.name = "Art"
+	art.set_anchors_preset(Control.PRESET_FULL_RECT)
+	art.texture = _load_texture(tex_path)
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	img_box.add_child(art)
+	if not unlocked:
+		# Chains draped across the TOP of the image area
+		# (chain-drape.png is 900x300 = 3:1, so 180x60 fits).
+		var chain := TextureRect.new()
+		chain.name = "Chain"
+		chain.texture = _load_texture(GALLERY_CHAIN_PATH)
+		chain.anchor_left = 0.0
+		chain.anchor_right = 1.0
+		chain.anchor_top = 0.0
+		chain.anchor_bottom = 0.0
+		chain.offset_bottom = 60.0
+		chain.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		chain.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		chain.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		img_box.add_child(chain)
+		# Padlock centered at the BOTTOM (padlock.png 261x400).
+		var padlock := TextureRect.new()
+		padlock.name = "Padlock"
+		padlock.texture = _load_texture(GALLERY_PADLOCK_PATH)
+		padlock.anchor_left = 0.5
+		padlock.anchor_right = 0.5
+		padlock.anchor_top = 1.0
+		padlock.anchor_bottom = 1.0
+		padlock.offset_left = -28.0
+		padlock.offset_right = 28.0
+		padlock.offset_top = -90.0
+		padlock.offset_bottom = -4.0
+		padlock.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		padlock.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		padlock.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		img_box.add_child(padlock)
 	var name_l: Label = _make_label()
 	name_l.add_theme_font_override("font", FONT_KR_BOLD)
 	name_l.add_theme_font_size_override("font_size", 16)
@@ -2548,14 +2739,18 @@ func _build_gallery_card(tid: String) -> PanelContainer:
 	vbox.add_child(sub_l)
 	if unlocked:
 		name_l.text = str(tdef.get("name", tid))
+		name_l.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
 		var dt: String = str(DAMAGE_TYPE_KR.get(str(tdef.get("damageType", "none")), "보조"))
 		var role: String = str(ROLE_KR.get(str(tdef.get("role", "dealer")), "공격"))
 		sub_l.text = "%d티어 · %s · %s" % [int(tdef.get("tier", 1)), dt, role]
 	else:
-		name_l.text = "???"
-		sub_l.text = "미해금"
-		name_l.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
+		# Reference shows NO text on locked cards — leave both
+		# labels empty (they keep their height so unlocked and
+		# locked cards stay the same size in the grid).
+		name_l.text = ""
+		sub_l.text = ""
 	panel.set_meta("tower_id", tid)
+	panel.set_meta("unlocked", unlocked)
 	panel.set_meta("name_label", name_l)
 	panel.set_meta("sub_label", sub_l)
 	return panel

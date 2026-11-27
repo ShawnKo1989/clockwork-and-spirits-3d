@@ -7,11 +7,26 @@ These images come from the 2D design mockup
 - `stages/preview-stage1-4.webp` — 2D lobby previews for stages 1–4
 - `stages/bg-stage1-10.webp` — isometric battlefield art (used for stage
   cards 5–10, which have no dedicated 2D preview)
-- `towers/t-*.webp` — tower illustrations (13 towers: all of tier 1,
-  2-A, all of tier 6, H-2, H-4)
-- `towers/sil_*.png` — black silhouettes of the same 13 illustrations,
-  generated with PIL (background-distance threshold) for locked gallery
-  entries
+- `towers/t-*.webp` — tower illustrations (all 39 playable towers:
+  all of tier 1, all of tier 2 (2-A..2-I), all of tier 3, all of
+  tier 4, all of tier 5, all of tier 6, H-1/H-2/H-3/H-4 — the 26
+  non-original ones were added 2026-11-26 for the gallery overhaul,
+  600×600 pure-black bg, via `tools/prep_gallery_art.py`). The old
+  13 had their dark-navy backgrounds normalized to pure black so all
+  39 read uniformly (originals backed up to
+  `~/workspace/gallery-art/orig-13/`).
+- `towers/sil_*.png` — black silhouettes of all 39 illustrations,
+  generated with PIL (background-distance threshold for the old 13,
+  max-channel threshold + 3×3 open/close for the new 26) for locked
+  gallery entries
+- `gallery/chain-drape.png` (900×300 RGBA) + `padlock.png` (261×400
+  RGBA) — the metal chains draped across the top and the padlock at
+  the bottom of locked gallery cards (2026-11-26, from black-bg
+  sources via luminance-smoothstep alpha in
+  `tools/prep_gallery_art.py`), and `gear-corner.png` (120×120
+  RGBA) — one gear cropped from `lobby-ui/launch-gears.png` for the
+  gallery panel's four corner ornaments (shown at 64px, rotated
+  0/90/180/270).
 - `lobby-islands/lobby_stage1-10-removebg.png` — transparent
   bg-removed stage island miniatures (user-supplied 2026-11-26):
   stages 1,2,5,6,7,8,9 are 726×343 wide, stages 3,4,10 are 500×500
@@ -55,4 +70,6 @@ whole `assets/art/` folder from the web-export zip
 (`clockwork-and-spirits-3d-web-export.zip`, which always carries the
 art inside its .pck) or from the mockup folder above, then re-import
 in the Godot editor. Without them the lobby falls back to a plain dark
-background and the gallery falls back to 3D model previews.
+background and gallery cards show an empty image area (the old 3D
+model-preview fallback was removed in the 2026-11-26 gallery overhaul
+— all 39 towers now need their illustration).

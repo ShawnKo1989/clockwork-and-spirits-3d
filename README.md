@@ -283,9 +283,13 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   SFX-only. Mute: `GameState.muted` is now persisted in
   `user://save.json`; the battle mute button writes it through, and the
   lobby applies it to its SoundManager and the BGM. (5) Deliberately
-  NOT done: the recipe/gallery ~5s first-open freeze — the user cancelled
+  NOT done at the time: the recipe/gallery ~5s first-open freeze — the user cancelled
   it ("일단은 냅둬"), they will fully redo those two screens after the
-  lobby design is finished. (6) Thin-line refinement (same day, GDD
+  lobby design is finished. UPDATE 2026-11-26 (GDD ch. 30): the user
+  asked for the GALLERY overhaul after the lobby was declared final, so
+  the gallery is now redone (all 39 towers illustrated, freeze gone:
+  first open ~400ms, see the gallery bullet below). The RECIPE book
+  freeze is still untouched (it still uses BenchPreview). (6) Thin-line refinement (same day, GDD
   ch. 29 §29.8): the user said the frame still sat inside the panel and
   the outermost thin gold line must sit exactly on the panel edge.
   Cause: the line itself is inset inside the cropped texture (measured
@@ -337,6 +341,59 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   Nothing else touched: name banner, waves line, launch button, frame,
   gradient, gears, BGM, blue aura, islands, dotted path, logo,
   hover/press effects, launch loading screen, recipe/gallery.
+- **Tower gallery overhaul (2026-11-26, GDD ch. 30):** after the lobby
+  was declared final, the user asked for the gallery (타워 도감) to be
+  redone to match their reference image
+  (`Gemini_Generated_Image_mx4hq6mx4hq6mx4h.jpg`). `TOWER_ART` in
+  `scripts/lobby.gd` now covers all 39 towers (the new 26 stems:
+  flamespray, coolspray, guardian, mace, magma, amplifier,
+  freezecrystal, rod, ballista, furnace, snowtower, golem, obelisk,
+  stele, crusher, ifrit, zeroguardian, executor, judge, valkyrie,
+  omega, ra, skadi, akashic, scrap, chimera — `assets/art/towers/
+  t-<stem>.webp`, 600×600 pure-black bg, via `tools/prep_gallery_art.py`;
+  the old 13 had their dark-navy bg normalized to pure black, backups
+  in `~/workspace/gallery-art/orig-13/`). Panel 1080×640, dark warm
+  near-black brown, double gold border (outer 2px BRASS + inner 1px
+  BRASS), 4 gear corner ornaments (64px, cropped from
+  `launch-gears.png` → `assets/art/gallery/gear-corner.png`,
+  rotated 0/90/180/270), cyan "타워 도감" title + "해금 X / 39" +
+  subtitle + gold "닫기" (primary button), 5-column scroll grid.
+  Unlocked cards: illustration + gold name + "N티어 · 원소 · 역할" on
+  near-black; locked cards: black silhouette (`sil_<stem>.png`) on a
+  lighter slate bg + `chain-drape.png` across the top +
+  `padlock.png` centered at the bottom, NO text. The BenchPreview
+  branch is gone from the gallery entirely (the recipe book still
+  uses BenchPreview). First-open freeze fixed: 3114ms → ~400ms
+  headless (`tests/gallery_timing.gd`, kept in the tree for
+  before/after numbers; second open 0ms). Gallery-open draw calls
+  (real render, Xvfb + Mesa): **87** (13-unlocked mix) / **79** (all
+  39) / **138** (all 39 scrolled to tiers 4–5) — under 200 because
+  the lobby content hides while the gallery is open
+  (`_lobby_content` + `_preview_border`, driven by the overlay's
+  `visibility_changed` via `_on_gallery_visibility_changed`, so any
+  close path restores the lobby). Two render-round fixes: (1) locked
+  silhouettes were invisible on near-black → slate locked bg;
+  (2) the gear TextureRects drew at 120px instead of 90px (texture
+  set before `EXPAND_IGNORE_SIZE` clamps the size up to the texture
+  minimum) and the top-right gear covered the 닫기 button → 64px
+  gears with `expand_mode` set before the texture, header indented
+  60px each side. Re-verified: `tests/lobby_probe.gd`
+  LOBBY_PROBE_OK (1228, incl. new `_run_gallery_checks`: 39 cards,
+  ZERO BenchPreview nodes, silhouette + chain + padlock + no text on
+  locked cards, count label, close-button + direct-visibility close,
+  gear size / no button overlap),
+  `tests/lobby_worldmap_test.tscn` LOBBY_PROBE_OK,
+  `tests/lobby_click_test.tscn` LOBBY_CLICK_OK,
+  `tests/lobby_launch_test.tscn` LAUNCH_TEST_OK,
+  `tests/smoke_test.gd` SMOKE_TEST_OK; renders at
+  `~/workspace/gallery-verification/gallery_shot.png` (13-unlocked
+  mix), `gallery_shot_all.png` (all 39),
+  `gallery_shot_all_scrolled.png` (tiers 3–5). Shot script:
+  `tests/gallery_shot.gd` + `.tscn`, `tools/gallery_shot.sh`.
+  Still differs from the reference (honest): 닫기 is a solid gold
+  button, not the reference's dark plaque; the count number is not
+  cyan; a scrollbar shows; corner gears are 64px, smaller than the
+  reference's. Lobby map, preview panel, BGM, recipe book untouched.
 - **Balance pass (2026-11-25, Stage-1 playtest feedback):** economy
   loosened — start mana 90 → 105, wave-clear bonus base 14 → 18, kill
   rewards basic/fast 1 → 2, tank/special 2 → 3 (first fusion ~waves
