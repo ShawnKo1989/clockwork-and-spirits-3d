@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://cl34r0v3rlaysh1"]
+
+[ext_resource type="Script" path="res://tests/clear_overlay_shot.gd" id="1"]
+
+[node name="ClearOverlayShot" type="Node"]
+script = ExtResource("1")

@@ -66,6 +66,20 @@ def _tone(freqs, dur, decay=None, gain=0.5, sweep_to=None):
     return gain * sig * _env(n, decay=decay)
 
 
+def _brass(freqs, dur, decay=None, gain=0.4):
+    """Brass-like tone: sine fundamental + 2nd/3rd harmonics, with a
+    slightly slower attack than _tone so it reads as a horn, not a beep."""
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    sig = np.zeros(n)
+    for f in freqs:
+        sig += (np.sin(2 * np.pi * f * t)
+                + 0.35 * np.sin(2 * np.pi * 2 * f * t)
+                + 0.15 * np.sin(2 * np.pi * 3 * f * t))
+    sig /= max(len(freqs), 1)
+    return gain * sig * _env(n, attack=0.02, decay=decay)
+
+
 def _noise(dur, decay=None, gain=0.5, lowpass=0):
     """White noise, optionally smoothed (crude lowpass) for whoosh/boom."""
     n = int(SR * dur)
@@ -180,6 +194,22 @@ def build():
     _save("life_lost",
           _tone([220, 233], 0.5, decay=0.25, gain=0.5, sweep_to=110))
     _save("stage_clear", _arp([523, 659, 784, 1046, 1318], note_dur=0.11, decay=0.3, gain=0.4))
+    # Stage-clear fanfare (2026-11-26): triumphant brass-like ascending
+    # C-major arpeggio (C4..C6) + a final C-major chord, ~2.6s. Played
+    # INSTEAD of stage_clear on stage clear (stage_clear stays the
+    # Well of Desire jackpot sound); both go through SoundManager.play
+    # so the mute setting applies.
+    _fanfare = np.zeros(int(SR * 2.7))
+    for i, f in enumerate([523, 659, 784, 1046, 1318, 1568, 2093]):
+        note = _brass([f], 0.55, decay=0.35, gain=0.4)
+        s = int(i * 0.16 * SR)
+        n = min(len(note), len(_fanfare) - s)
+        _fanfare[s:s + n] += note[:n]
+    chord = _brass([523, 659, 784, 1046], 1.5, decay=0.9, gain=0.38)
+    s = int(1.12 * SR)
+    n = min(len(chord), len(_fanfare) - s)
+    _fanfare[s:s + n] += chord[:n]
+    _save("clear_fanfare", _fanfare)
     _save("stage_fail", _arp([392, 370, 330, 262], note_dur=0.16, decay=0.3, gain=0.4))
 
 

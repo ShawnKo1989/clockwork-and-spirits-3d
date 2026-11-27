@@ -186,7 +186,7 @@ func launch_stage(id: String) -> bool:
 	return true
 
 
-func set_checkpoint(cleared_stage_id: String, field_ids: Array, bench_ids: Array, mana: int, ether: int, recipes: Dictionary, field_enhance: Array = [], enhance_stones: int = 0) -> void:
+func set_checkpoint(cleared_stage_id: String, field_ids: Array, bench_ids: Array, mana: int, ether: int, recipes: Dictionary, field_enhance: Array = [], enhance_stones: int = 0, bench_enhance: Array = []) -> void:
 	var next_cleared: Array = cleared_stages.duplicate()
 	if not next_cleared.has(cleared_stage_id):
 		next_cleared.append(cleared_stage_id)
@@ -196,6 +196,10 @@ func set_checkpoint(cleared_stage_id: String, field_ids: Array, bench_ids: Array
 		"fieldTowerIds": field_ids.duplicate(),
 		"fieldTowerEnhance": field_enhance.duplicate(),
 		"benchTowerIds": bench_ids.duplicate(),
+		# Bench stacks are saved EXPANDED (id repeated N times) with
+		# a parallel level array, so restore re-stacks them exactly.
+		# Older saves lack this key -> bench restores at +0.
+		"benchTowerEnhance": bench_enhance.duplicate(),
 		"manaStone": mana,
 		"ether": ether,
 		"enhanceStone": enhance_stones,

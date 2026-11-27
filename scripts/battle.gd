@@ -57,8 +57,10 @@ var wave_index: int = 0
 var phase: String = "prep" # prep | fighting | won | lost
 var prep_time_left: float = PREP_SECONDS
 
-var bench: Array = [] # Array[Dictionary] tower defs
-var bench_enhance: Array = [] # parallel to bench: carried reinforcement level per bench tower (0 unless it came from campaign carryover); defensive reads only — direct bench.append callers (tests) may leave it shorter
+var bench: Array = [] # Array[Dictionary] tower defs — ONE entry per STACK, not per tower (2026-11-26 bench stacking)
+var bench_enhance: Array = [] # parallel to bench: carried reinforcement level per bench STACK (0 unless it came from campaign carryover); defensive reads only — direct bench.append callers (tests) may leave it shorter
+var bench_count: Array = [] # parallel to bench: how many identical towers sit in each stack (1 unless stacked). STACK KEY = tower id + enhancement level: same id at different levels are different stacks.
+var _bench_scroll: ScrollContainer = null # horizontal scroll around _bench_box so 30+ stacks stay reachable
 var field: Dictionary = {} # Vector2i -> Tower
 var enemies: Array = [] # Array[Enemy]
 var spawn_events: Array = [] # {time, enemy_id}
@@ -184,6 +186,8 @@ var _scrap_cancel: Button = null # kept at the bottom of the picker list
 var _overlay: CenterContainer = null
 var _overlay_title: Label = null
 var _overlay_text: Label = null
+var _overlay_celebration: Label = null # stage-clear "축하합니다!" / stage-10 "모든 스테이지 클리어!" banner (hidden on fail)
+var _celebration_tween: Tween = null # gentle gold pulse on the celebration label; killed when the overlay hides
 
 
 func _ready() -> void:
@@ -227,14 +231,17 @@ func _ready() -> void:
 			mana = int(cpd.get("manaStone", mana))
 			ether = int(cpd.get("ether", ether))
 			enhance_stones = int(cpd.get("enhanceStone", 0))
-			for tid in cpd.get("benchTowerIds", []):
-				bench.append(data.tower(str(tid)))
-				bench_enhance.append(0)
+			# Bench towers restore stacked (repeat ids in the save
+			# expand back into counts); bench enhance levels ride
+			# in benchTowerEnhance (older saves lack it -> +0).
+			var bench_enh: Array = cpd.get("benchTowerEnhance", [])
+			var bench_ids: Array = cpd.get("benchTowerIds", [])
+			for bi in range(bench_ids.size()):
+				_bench_add(data.tower(str(bench_ids[bi])), int(bench_enh[bi]) if bi < bench_enh.size() else 0)
 			var field_enh: Array = cpd.get("fieldTowerEnhance", [])
 			var fi: int = 0
 			for tid in cpd.get("fieldTowerIds", []):
-				bench.append(data.tower(str(tid)))
-				bench_enhance.append(int(field_enh[fi]) if fi < field_enh.size() else 0)
+				_bench_add(data.tower(str(tid)), int(field_enh[fi]) if fi < field_enh.size() else 0)
 				fi += 1
 			for rid in cpd.get("discoveredRecipes", []):
 				discovered_recipes[str(rid)] = true
@@ -289,6 +296,12 @@ func _ready() -> void:
 
 	sound = SoundManager.new()
 	add_child(sound)
+	# Pre-existing gap fixed 2026-11-26: the battle's own SoundManager
+	# started unmuted even when the player had muted in the lobby —
+	# GameState.muted is the persisted setting, so apply it here; the
+	# fanfare (and every other SFX) then respects mute via play().
+	if _gs != null:
+		sound.set_muted(bool(_gs.get("muted")))
 
 	_build_lights()
 	_build_terrain()
@@ -302,6 +315,10 @@ func _ready() -> void:
 	_build_camera()
 	_build_hud()
 	_update_hud()
+	# Bench stacks must render at load: without this, a campaign
+	# carryover bench stayed invisible until the first summon/place
+	# (and an empty bench never showed its hint label).
+	_refresh_bench()
 	_show_message("%s — 소환해서 타워를 배치하세요!" % str(stage.get("name", "스테이지 1")))
 	_show_gimmick_intro()
 
@@ -2427,9 +2444,21 @@ func _build_hud() -> void:
 	bottom_box.add_child(_start_button)
 	_prep_label = _make_label()
 	bottom_box.add_child(_prep_label)
+	# Bench stacks live in a horizontal ScrollContainer (2026-11-26):
+	# stacking shrinks the bench, but 30+ towers can still mean many
+	# stacks — the scroll keeps every stack reachable and clickable
+	# instead of overflowing off the bottom bar. Wheel / drag / the
+	# scrollbar all scroll it; the bar only shows when it overflows.
+	_bench_scroll = ScrollContainer.new()
+	_bench_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_bench_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_bench_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bench_scroll.size_flags_vertical = Control.SIZE_FILL
+	_bench_scroll.custom_minimum_size = Vector2(120, 108)
+	bottom_box.add_child(_bench_scroll)
 	_bench_box = HBoxContainer.new()
 	_bench_box.add_theme_constant_override("separation", 6)
-	bottom_box.add_child(_bench_box)
+	_bench_scroll.add_child(_bench_box)
 
 	# Selection panel (right side, hidden until a tower is selected).
 	# Responsive: width follows the viewport (30%, clamped 320-460)
@@ -2488,6 +2517,20 @@ func _build_hud() -> void:
 	var over_box: VBoxContainer = VBoxContainer.new()
 	over_box.add_theme_constant_override("separation", 12)
 	over_panel.add_child(over_box)
+	# Stage-clear celebration banner (2026-11-26): a prominent gold
+	# "축하합니다!" above the title on wins (stage 10: the grander
+	# "모든 스테이지 클리어!"); hidden on failure. The gentle pulse
+	# tween in _show_overlay is the whole flourish — no confetti
+	# nodes, so the overlay costs no extra draw calls.
+	_overlay_celebration = _make_label()
+	_overlay_celebration.add_theme_font_override("font", FONT_KR_BOLD)
+	_overlay_celebration.add_theme_font_size_override("font_size", 40)
+	_overlay_celebration.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_overlay_celebration.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
+	_overlay_celebration.add_theme_color_override("font_outline_color", Color(0.45, 0.28, 0.05, 1.0))
+	_overlay_celebration.add_theme_constant_override("outline_size", 8)
+	_overlay_celebration.visible = false
+	over_box.add_child(_overlay_celebration)
 	_overlay_title = _make_label()
 	_overlay_title.add_theme_font_override("font", FONT_KR_BOLD)
 	_overlay_title.add_theme_font_size_override("font_size", 28)
@@ -2662,6 +2705,7 @@ func _update_hud() -> void:
 func _refresh_bench() -> void:
 	if _bench_box == null:
 		return
+	_bench_normalize()
 	for child in _bench_box.get_children():
 		child.queue_free()
 	for i in range(bench.size()):
@@ -2669,6 +2713,8 @@ func _refresh_bench() -> void:
 		var idx: int = i
 		# Bench item: live 3D model preview on top, name button below.
 		# The model is the identity — same builder as the field tower.
+		# One item per STACK: a stack of N shows "×N" on its button
+		# (only when N > 1); clicking / placing takes ONE tower out.
 		var item := VBoxContainer.new()
 		item.add_theme_constant_override("separation", 2)
 		var preview := BenchPreview.new()
@@ -2677,7 +2723,12 @@ func _refresh_bench() -> void:
 			if ev is InputEventMouseButton and ev.pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 				_on_bench_pressed(idx))
 		item.add_child(preview)
-		var b: Button = _make_button(str(tdef.get("name", "?")) + ((" 강화 +%d" % _bench_enhance_at(i)) if _bench_enhance_at(i) > 0 else ""))
+		var label_text: String = str(tdef.get("name", "?"))
+		if _bench_enhance_at(i) > 0:
+			label_text += " 강화 +%d" % _bench_enhance_at(i)
+		if _bench_count_at(i) > 1:
+			label_text += " ×%d" % _bench_count_at(i)
+		var b: Button = _make_button(label_text)
 		# Bench button border reads the tower's tier color (ch. 11).
 		DesignTokens.style_button(b, DesignTokens.SURFACE,
 			DesignTokens.tier_color(int(tdef.get("tier", 1)), str(tdef.get("id", ""))),
@@ -2689,6 +2740,89 @@ func _refresh_bench() -> void:
 		var hint: Label = _make_label()
 		hint.text = "대기석 비어 있음 — 소환하세요"
 		_bench_box.add_child(hint)
+
+
+## ---- Bench stacking helpers (2026-11-26) ----
+## Every bench mutation goes through these; no raw bench.append /
+## bench.remove_at call sites remain in battle.gd. STACK KEY = tower
+## id + enhancement level. Tests (and old code paths) may still
+## bench.append directly — _bench_normalize() backfills the parallel
+## arrays with level 0 / count 1 so a raw append never desyncs them.
+
+func _bench_normalize() -> void:
+	while bench_enhance.size() < bench.size():
+		bench_enhance.append(0)
+	while bench_count.size() < bench.size():
+		bench_count.append(1)
+	while bench_enhance.size() > bench.size():
+		bench_enhance.remove_at(bench_enhance.size() - 1)
+	while bench_count.size() > bench.size():
+		bench_count.remove_at(bench_count.size() - 1)
+
+
+func _bench_count_at(i: int) -> int:
+	if i >= 0 and i < bench_count.size():
+		return maxi(1, int(bench_count[i]))
+	return 1
+
+
+func _bench_find_stack(tower_id: String, level: int) -> int:
+	_bench_normalize()
+	for i in range(bench.size()):
+		if str(bench[i].get("id", "")) == tower_id and _bench_enhance_at(i) == level:
+			return i
+	return -1
+
+
+## Add one tower to the bench, stacking onto the matching stack.
+func _bench_add(tdef: Dictionary, level: int = 0) -> void:
+	if tdef.is_empty():
+		return
+	var idx: int = _bench_find_stack(str(tdef.get("id", "")), level)
+	if idx >= 0:
+		bench_count[idx] = _bench_count_at(idx) + 1
+	else:
+		bench.append(tdef)
+		bench_enhance.append(level)
+		bench_count.append(1)
+
+
+## Take ONE tower out of the stack at `idx` (count decrements; the
+## stack vanishes at 0). Returns the tower def, or {} if invalid.
+func _bench_take_at(idx: int) -> Dictionary:
+	if idx < 0 or idx >= bench.size():
+		return {}
+	_bench_normalize()
+	var tdef: Dictionary = bench[idx]
+	if _bench_count_at(idx) > 1:
+		bench_count[idx] = _bench_count_at(idx) - 1
+	else:
+		bench.remove_at(idx)
+		bench_enhance.remove_at(idx)
+		bench_count.remove_at(idx)
+	return tdef
+
+
+## Take ONE tower with `tower_id` (any stack; `level` >= 0 pins the
+## level). Returns {"def": ..., "enhance": ...} or {} if none.
+func _bench_take_id(tower_id: String, level: int = -1) -> Dictionary:
+	_bench_normalize()
+	for i in range(bench.size()):
+		if str(bench[i].get("id", "")) == tower_id and (level < 0 or _bench_enhance_at(i) == level):
+			var enh: int = _bench_enhance_at(i)
+			var tdef: Dictionary = _bench_take_at(i)
+			if tdef.is_empty():
+				return {}
+			return {"def": tdef, "enhance": enh}
+	return {}
+
+
+## Total towers on the bench (sum of stack counts), for HUD/debug.
+func _bench_total_count() -> int:
+	var total: int = 0
+	for i in range(bench.size()):
+		total += _bench_count_at(i)
+	return total
 
 
 func _show_message(text: String) -> void:
@@ -2895,12 +3029,20 @@ func _wave_cleared() -> void:
 	sound.play("wave_clear")
 	if wave_index >= int(stage.get("totalWaves", 10)):
 		phase = "won"
-		sound.play("stage_clear")
+		# Stage-clear fanfare (2026-11-26) REPLACES stage_clear here:
+		# one triumphant sound, not two at once. stage_clear stays
+		# the Well of Desire jackpot sound (line ~3409).
+		sound.play("clear_fanfare")
 		_show_overlay(true, "스테이지 클리어!", "%d웨이브를 모두 막아냈습니다. 보너스 +%d 마력석" % [int(stage.get("totalWaves", 10)), bonus])
 		# M3: save the campaign checkpoint (field + bench towers,
 		# currency, recipe unlocks) — the next stage carries over.
 		# Reinforcement levels ride along in a parallel array so a
 		# +N tower stays +N after carryover (bench keeps the level).
+		# Bench stacks are EXPANDED when saved (the id repeats N
+		# times, once per tower in the stack) alongside a parallel
+		# benchTowerEnhance array, so restore re-stacks them exactly
+		# — including levels, which used to be lost for bench towers
+		# that had carried over from a previous stage.
 		if _gs != null and _gs.has_method("set_checkpoint"):
 			var field_ids: Array = []
 			var field_enh: Array = []
@@ -2908,9 +3050,12 @@ func _wave_cleared() -> void:
 				field_ids.append(str(field[cell].def.get("id", "")))
 				field_enh.append(int(field[cell].enhance_level))
 			var bench_ids: Array = []
-			for tdef in bench:
-				bench_ids.append(str(tdef.get("id", "")))
-			_gs.call("set_checkpoint", str(stage.get("id", "stage-1")), field_ids, bench_ids, mana, ether, discovered_recipes, field_enh, enhance_stones)
+			var bench_enh: Array = []
+			for i in range(bench.size()):
+				for _k in range(_bench_count_at(i)):
+					bench_ids.append(str(bench[i].get("id", "")))
+					bench_enh.append(_bench_enhance_at(i))
+			_gs.call("set_checkpoint", str(stage.get("id", "stage-1")), field_ids, bench_ids, mana, ether, discovered_recipes, field_enh, enhance_stones, bench_enh)
 	else:
 		phase = "prep"
 		prep_time_left = PREP_SECONDS
@@ -2922,6 +3067,25 @@ func _wave_cleared() -> void:
 func _show_overlay(won: bool, title: String, text: String) -> void:
 	_overlay_title.text = title
 	_overlay_text.text = text
+	# Stage-clear celebration (2026-11-26): a glowing gold banner
+	# above the title on wins. Final stage gets the grander message
+	# ("모든 스테이지 클리어!") since it ends the whole campaign;
+	# every other stage gets "축하합니다!". Hidden on failure.
+	if _celebration_tween != null and _celebration_tween.is_valid():
+		_celebration_tween.kill()
+		_celebration_tween = null
+	if _overlay_celebration != null:
+		if won:
+			_overlay_celebration.text = "모든 스테이지 클리어!" if str(stage.get("id", "")) == "stage-10" else "축하합니다!"
+			_overlay_celebration.visible = true
+			_overlay_celebration.modulate = Color(1, 1, 1, 1)
+			# Cheap flourish: a gentle gold pulse (alpha 1.0 <-> 0.8,
+			# looping). No extra nodes, no extra draw calls.
+			_celebration_tween = create_tween().set_loops()
+			_celebration_tween.tween_property(_overlay_celebration, "modulate:a", 0.8, 0.7).set_trans(Tween.TRANS_SINE)
+			_celebration_tween.tween_property(_overlay_celebration, "modulate:a", 1.0, 0.7).set_trans(Tween.TRANS_SINE)
+		else:
+			_overlay_celebration.visible = false
 	_overlay.visible = true
 
 
@@ -3458,7 +3622,14 @@ func _show_scrap_picker() -> void:
 	for i in range(bench.size()):
 		var tdef: Dictionary = bench[i]
 		var idx: int = i
-		var b: Button = _make_button("%s (T%d)" % [str(tdef.get("name", "?")), int(tdef.get("tier", 1))])
+		# Picker lists STACKS, not duplicate entries: a stack of N
+		# shows "×N" and consuming it decrements the stack by one.
+		var picker_text: String = "%s (T%d)" % [str(tdef.get("name", "?")), int(tdef.get("tier", 1))]
+		if _bench_enhance_at(i) > 0:
+			picker_text += " 강화 +%d" % _bench_enhance_at(i)
+		if _bench_count_at(i) > 1:
+			picker_text += " ×%d" % _bench_count_at(i)
+		var b: Button = _make_button(picker_text)
 		b.pressed.connect(func() -> void:
 			_scrap_panel.visible = false
 			_activate_selected_active(idx))
@@ -3541,15 +3712,11 @@ func _activate_selected_active(bench_idx: int) -> void:
 				return
 			var consumed: Dictionary = {}
 			if bench_idx >= 0 and bench_idx < bench.size():
-				consumed = bench[bench_idx]
-				bench.remove_at(bench_idx)
-				if bench_idx < bench_enhance.size():
-					bench_enhance.remove_at(bench_idx)
+				# Stack-aware: takes ONE tower out of the stack.
+				consumed = _bench_take_at(bench_idx)
 			elif bench.size() == 1:
-				consumed = bench[0]
-				bench.remove_at(0)
-				if not bench_enhance.is_empty():
-					bench_enhance.remove_at(0)
+				# One stack left (any count): no choice to make, take one.
+				consumed = _bench_take_at(0)
 			else:
 				_show_message("소모할 대기석 타워를 선택하세요")
 				return
@@ -3764,8 +3931,7 @@ func _on_summon_pressed() -> void:
 	mana -= cost
 	var ids: Array = data.tier1_ids()
 	var picked: String = ids[_rng.randi_range(0, ids.size() - 1)]
-	bench.append(data.tower(picked))
-	bench_enhance.append(0) # fresh summons are never reinforced
+	_bench_add(data.tower(picked), 0) # fresh summons are never reinforced; identical summons stack
 	# Gallery unlock: a summoned tower counts as obtained.
 	if _gs != null and _gs.has_method("mark_tower_obtained"):
 		_gs.call("mark_tower_obtained", picked)
@@ -3778,7 +3944,10 @@ func _on_summon_pressed() -> void:
 func _on_bench_pressed(idx: int) -> void:
 	if idx < 0 or idx >= bench.size():
 		return
-	if not placing_def.is_empty() and placing_def == bench[idx]:
+	# Toggle off only when re-clicking the SAME stack: two stacks can
+	# share one def (same id, different enhancement level), so the
+	# stack index — not def equality — disambiguates them.
+	if not placing_def.is_empty() and placing_def == bench[idx] and _placing_idx == idx:
 		_cancel_placing()
 		return
 	placing_def = bench[idx]
@@ -3839,17 +4008,17 @@ func _place_tower_at(cell: Vector2i) -> bool:
 	var tower: Tower = Tower.new()
 	tower.setup(placing_def, cell)
 	# The placed tower inherits the bench entry's carried reinforcement
-	# level (campaign carryover). Index-based removal: bench.erase()
-	# uses value equality and could drop a different identical def.
+	# level (campaign carryover). Removal is stack-aware: _bench_take_at
+	# takes ONE tower out of the stack at place_idx.
 	var place_idx: int = _placing_idx if (_placing_idx >= 0 and _placing_idx < bench.size() and bench[_placing_idx] == placing_def) else bench.find(placing_def)
 	tower.enhance_level = _bench_enhance_at(place_idx)
 	add_child(tower)
 	tower.position = cell_to_world(cell)
 	field[cell] = tower
 	if place_idx >= 0:
-		bench.remove_at(place_idx)
-		if place_idx < bench_enhance.size():
-			bench_enhance.remove_at(place_idx)
+		# Stack-aware: takes ONE tower out of the stack (the stack
+		# stays, count -1, until the last one is placed).
+		_bench_take_at(place_idx)
 	else:
 		bench.erase(placing_def)
 	_cancel_placing()
@@ -3981,9 +4150,9 @@ func _bench_enhance_at(i: int) -> int:
 
 func _count_available(tower_id: String) -> int:
 	var count: int = 0
-	for tdef in bench:
-		if str(tdef.get("id", "")) == tower_id:
-			count += 1
+	for i in range(bench.size()):
+		if str(bench[i].get("id", "")) == tower_id:
+			count += _bench_count_at(i) # stacks count N, not 1
 	for cell in field.keys():
 		var t: Tower = field[cell]
 		if t != selected_tower and is_instance_valid(t) and str(t.def.get("id", "")) == tower_id:
@@ -4019,15 +4188,14 @@ func _fuse_selected(recipe: Dictionary) -> void:
 	var kept_enh: int = int(selected_tower.enhance_level)
 	for n in needs:
 		var remaining: int = int(n["count"])
-		for i in range(bench.size() - 1, -1, -1):
-			if remaining <= 0:
+		# Bench first (stack-aware: each take removes ONE tower
+		# from a matching stack, keeping the highest level seen).
+		while remaining > 0:
+			var taken: Dictionary = _bench_take_id(str(n["id"]))
+			if taken.is_empty():
 				break
-			if str(bench[i].get("id", "")) == str(n["id"]):
-				kept_enh = maxi(kept_enh, _bench_enhance_at(i))
-				bench.remove_at(i)
-				if i < bench_enhance.size():
-					bench_enhance.remove_at(i)
-				remaining -= 1
+			kept_enh = maxi(kept_enh, int(taken.get("enhance", 0)))
+			remaining -= 1
 		if remaining > 0:
 			for cell in field.keys():
 				if remaining <= 0:
@@ -4349,4 +4517,4 @@ func debug_simulate() -> Dictionary:
 			if placed:
 				break
 		_cancel_placing()
-	return {"mana": mana, "bench": bench.size(), "field": field.size(), "wave": wave_index, "phase": phase}
+	return {"mana": mana, "bench": _bench_total_count(), "field": field.size(), "wave": wave_index, "phase": phase}

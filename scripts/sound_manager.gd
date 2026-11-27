@@ -27,7 +27,7 @@ func _ready() -> void:
 func _load_streams() -> void:
 	var names: Array[String] = [
 		"attack_fire", "attack_frost", "attack_lightning", "attack_magic",
-		"attack_physical", "boss_spawn", "click", "death_boss", "death_flying",
+		"attack_physical", "boss_spawn", "clear_fanfare", "click", "death_boss", "death_flying",
 		"death_golem", "death_slime", "fusion", "life_lost", "merchant",
 		"merchant_laugh",
 		"skill_asgardLegion", "skill_charm", "skill_chimera", "skill_fireBurst",

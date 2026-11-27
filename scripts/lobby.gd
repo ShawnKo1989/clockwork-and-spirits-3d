@@ -2371,8 +2371,8 @@ func _on_ad_confirm() -> void:
 ## panel as the gallery (1080x640, double gold border, 64px gear
 ## corner ornaments), header "조합식" in ETHER cyan with the
 ## recipe-flask emblem at left and a DARK plaque "닫기" with gold
-## trim at top-right (the gallery's 닫기 is solid gold — this one
-## is the dark plaque from the reference). Rows are full-width
+## trim at top-right — the same dark plaque as the gallery's 닫기
+## (restyled from solid gold 2026-11-26, scrollbar fix round). Rows are full-width
 ## ornate bars (one generated texture each, 1 draw call per row):
 ## [illustration] name + [illustration] name = [illustration]
 ## name, with gold + and = signs. Illustrations are the
@@ -2413,9 +2413,10 @@ static func _recipe_row_bar() -> Texture2D:
 	return _recipe_row_bar_texture
 
 
-## Dark-plaque button (recipe reference): a dark warm plaque with
-## a 1px BRASS border and BRASS_LIGHT text — NOT the gallery's
-## solid gold primary button. Built on _make_button (keeps the
+## Dark-plaque button (recipe reference, also the gallery's 닫기
+## since the 2026-11-26 scrollbar fix round — both overlays match
+## their references now): a dark warm plaque with a 1px BRASS
+## border and BRASS_LIGHT text. Built on _make_button (keeps the
 ## click sound + press effects) with all styleboxes overridden.
 func _make_dark_plaque_button(text: String) -> Button:
 	var b: Button = _make_button(text)
@@ -2511,6 +2512,10 @@ func _build_recipe_overlay() -> void:
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	# Scrollbar fix 2026-11-26: the vertical bar never renders
+	# (SHOW_NEVER hides the bar only — wheel / drag / touch
+	# scrolling still works, see tests/lobby_probe.gd).
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
 	vbox.add_child(scroll)
 	_recipe_vbox = VBoxContainer.new()
 	_recipe_vbox.add_theme_constant_override("separation", 8)
@@ -2856,7 +2861,7 @@ func _build_gallery_overlay() -> void:
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(spacer)
-	var close_btn: Button = _make_button("닫기", true)
+	var close_btn: Button = _make_dark_plaque_button("닫기")
 	close_btn.pressed.connect(_close_gallery)
 	header.add_child(close_btn)
 	_gallery_close_button = close_btn
@@ -2868,6 +2873,10 @@ func _build_gallery_overlay() -> void:
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	# Scrollbar fix 2026-11-26: the vertical bar never renders
+	# (SHOW_NEVER hides the bar only — wheel / drag / touch
+	# scrolling still works, see tests/lobby_probe.gd).
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
 	vbox.add_child(scroll)
 	_gallery_grid = GridContainer.new()
 	_gallery_grid.columns = 5

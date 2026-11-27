@@ -325,6 +325,12 @@ func _run_checks() -> void:
 	# _run_gallery_checks): 39 illustrated cards, no BenchPreview.
 	await _run_gallery_checks(lobby)
 
+	# --- Scrollbar fix + dark-plaque gallery 닫기 (2026-11-26,
+	# see _run_scrollbar_checks): no scrollbar renders on either
+	# overlay, wheel/drag scrolling still moves the content, and
+	# the gallery 닫기 is the same dark plaque as the recipe's.
+	await _run_scrollbar_checks(lobby)
+
 	# --- Draw calls (M1 bar: < 200, same as battle).
 	await get_tree().process_frame
 	var draws: int = RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
@@ -854,7 +860,7 @@ func _run_gallery_checks(lobby: Control) -> void:
 			_check(gr.size == Vector2(Lobby.GALLERY_GEAR_SIZE, Lobby.GALLERY_GEAR_SIZE), "gallery: gear corner draws at %dpx (got %s)" % [int(Lobby.GALLERY_GEAR_SIZE), str(gr.size)])
 	_check(lobby.get("_gallery_close_button") != null, "gallery: close button registered (_gallery_close_button)")
 	var close_btn: Button = _find_button(overlay, "닫기")
-	_check(close_btn != null, "gallery: gold '닫기' button present")
+	_check(close_btn != null, "gallery: dark-plaque '닫기' button present")
 	if close_btn != null:
 		_check(close_btn == lobby.get("_gallery_close_button"), "gallery: 닫기 button is the registered close button")
 		# The button must not intersect any gear corner (same bug).
@@ -956,6 +962,164 @@ func _run_gallery_checks(lobby: Control) -> void:
 		# via _open_gallery anyway); leave it closed here so the
 		# lobby draw-call count is not polluted by 39 cards.
 	_check(overlay.visible == false, "gallery: overlay left closed after checks")
+
+
+## Scrollbar fix + dark-plaque gallery 닫기 (2026-11-26).
+## Both overlays: vertical_scroll_mode SHOW_NEVER (the bar never
+## renders) AND the vertical scrollbar node is hidden; scrolling
+## still works via real mouse-wheel events (content position
+## actually moves, both directions); the gallery 닫기 is the same
+## dark plaque as the recipe's (same builder, same size, same
+## stylebox), and the recipe 닫기 is unchanged.
+func _run_scrollbar_checks(lobby: Control) -> void:
+	# --- Gallery.
+	_gs.obtained_towers = {
+		"1-A": true, "1-B": true, "1-C": true, "1-D": true,
+		"1-E": true, "1-F": true, "2-B": true, "2-C": true,
+		"3-A": true, "4-A": true, "5-A": true, "6-A": true,
+		"H-1": true,
+	}
+	if lobby.has_method("_open_gallery"):
+		lobby.call("_open_gallery")
+		await get_tree().process_frame
+		await get_tree().process_frame
+	else:
+		_failures.append("scrollbar: lobby has no _open_gallery method")
+		print("[FAIL] scrollbar: lobby has no _open_gallery method")
+		return
+	var g_overlay: Control = lobby.get("_gallery_overlay")
+	_check(g_overlay != null and g_overlay.visible, "scrollbar: gallery overlay open")
+	var g_scroll: ScrollContainer = (lobby.get("_gallery_grid") as GridContainer).get_parent() as ScrollContainer
+	_check(g_scroll != null, "scrollbar: gallery ScrollContainer found (grid parent)")
+	if g_scroll == null:
+		return
+	_check(g_scroll.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_SHOW_NEVER, "scrollbar: gallery vertical_scroll_mode is SHOW_NEVER (got %d)" % g_scroll.vertical_scroll_mode)
+	_check(g_scroll.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED, "scrollbar: gallery horizontal_scroll_mode stays DISABLED")
+	_check(not g_scroll.get_v_scroll_bar().visible, "scrollbar: gallery VScrollBar node is hidden (bar never renders)")
+	_check(not g_scroll.get_h_scroll_bar().visible, "scrollbar: gallery HScrollBar node is hidden")
+	# The grid must actually overflow, or the scroll test is vacuous.
+	var g_bar: VScrollBar = g_scroll.get_v_scroll_bar()
+	_check(g_bar.max_value > g_bar.page, "scrollbar: gallery content overflows (max %.0f > page %.0f) — scroll test is real" % [g_bar.max_value, g_bar.page])
+	# Wheel down moves the content; wheel up brings it back.
+	var g_before: float = g_scroll.scroll_vertical
+	_check(g_before == 0.0, "scrollbar: gallery starts at scroll_vertical 0 (got %.1f)" % g_before)
+	await _wheel(g_scroll, true, 5)
+	var g_down: float = g_scroll.scroll_vertical
+	print("[scrollbar] gallery wheel-down: %.1f -> %.1f" % [g_before, g_down])
+	_check(g_down > g_before, "scrollbar: gallery wheel-down moves content (%.1f -> %.1f)" % [g_before, g_down])
+	await _wheel(g_scroll, false, 5)
+	var g_up: float = g_scroll.scroll_vertical
+	print("[scrollbar] gallery wheel-up: %.1f -> %.1f" % [g_down, g_up])
+	_check(g_up < g_down, "scrollbar: gallery wheel-up moves content back (%.1f -> %.1f)" % [g_down, g_up])
+	_check(g_up <= 0.5, "scrollbar: gallery wheel-up returns to the top (got %.1f)" % g_up)
+	# NOTE: mouse-DRAG scrolling is deliberately NOT asserted here.
+	# Godot 4.4 ScrollContainer::gui_input returns early on a
+	# mouse press unless DisplayServer::is_touchscreen_available()
+	# (scene/gui/scroll_container.cpp) — on desktop/headless, mouse
+	# drag is not a scroll gesture by engine design; only the wheel
+	# (verified above) and touch-drag on touch devices scroll. The
+	# gate is touchscreen availability, NOT the scroll mode, so
+	# SHOW_NEVER changes nothing about drag on the real target
+	# (iPad Safari, where touch is available and the drag path is
+	# enabled exactly as before this fix).
+	# Gallery 닫기 is the dark plaque (same builder as the recipe).
+	var g_close: Button = lobby.get("_gallery_close_button")
+	_check_dark_plaque(g_close, "gallery")
+	if g_close != null:
+		_check(g_close.get_theme_font_size("font_size") == 17, "scrollbar: gallery 닫기 font is 17px (got %d)" % g_close.get_theme_font_size("font_size"))
+		_check(g_close.get_theme_color("font_color") == DesignTokens.BRASS_LIGHT, "scrollbar: gallery 닫기 text is BRASS_LIGHT (dark plaque, not gold)")
+		# No clipping/overlap in the header: the button stays
+		# inside the viewport and clear of the gear corners.
+		var g_rect: Rect2 = g_close.get_global_rect()
+		var vp: Rect2 = get_viewport().get_visible_rect()
+		_check(vp.encloses(g_rect), "scrollbar: gallery 닫기 fully inside the viewport (button %s, viewport %s)" % [str(g_rect), str(vp)])
+		var gears: Array = lobby.get("_gallery_gears")
+		for g in gears:
+			var gr: TextureRect = g as TextureRect
+			if gr != null:
+				_check(not g_rect.intersects(gr.get_global_rect()), "scrollbar: gallery 닫기 (dark plaque) does not intersect a gear corner")
+	if lobby.has_method("_close_gallery"):
+		lobby.call("_close_gallery")
+		await get_tree().process_frame
+	_check(g_overlay != null and not g_overlay.visible, "scrollbar: gallery 닫기 path still closes the overlay")
+
+	# --- Recipe book (unchanged 닫기, same scrollbar fix).
+	if lobby.has_method("_open_recipe_book"):
+		lobby.call("_open_recipe_book")
+		await get_tree().process_frame
+		await get_tree().process_frame
+	else:
+		_failures.append("scrollbar: lobby has no _open_recipe_book method")
+		print("[FAIL] scrollbar: lobby has no _open_recipe_book method")
+		return
+	var r_overlay: Control = lobby.get("_recipe_overlay")
+	_check(r_overlay != null and r_overlay.visible, "scrollbar: recipe overlay open")
+	var r_scroll: ScrollContainer = (lobby.get("_recipe_vbox") as VBoxContainer).get_parent() as ScrollContainer
+	_check(r_scroll != null, "scrollbar: recipe ScrollContainer found (vbox parent)")
+	if r_scroll == null:
+		return
+	_check(r_scroll.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_SHOW_NEVER, "scrollbar: recipe vertical_scroll_mode is SHOW_NEVER (got %d)" % r_scroll.vertical_scroll_mode)
+	_check(r_scroll.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED, "scrollbar: recipe horizontal_scroll_mode stays DISABLED")
+	_check(not r_scroll.get_v_scroll_bar().visible, "scrollbar: recipe VScrollBar node is hidden (bar never renders)")
+	_check(not r_scroll.get_h_scroll_bar().visible, "scrollbar: recipe HScrollBar node is hidden")
+	var r_bar: VScrollBar = r_scroll.get_v_scroll_bar()
+	_check(r_bar.max_value > r_bar.page, "scrollbar: recipe content overflows (max %.0f > page %.0f) — scroll test is real" % [r_bar.max_value, r_bar.page])
+	var r_before: float = r_scroll.scroll_vertical
+	_check(r_before == 0.0, "scrollbar: recipe starts at scroll_vertical 0 (got %.1f)" % r_before)
+	await _wheel(r_scroll, true, 5)
+	var r_down: float = r_scroll.scroll_vertical
+	print("[scrollbar] recipe wheel-down: %.1f -> %.1f" % [r_before, r_down])
+	_check(r_down > r_before, "scrollbar: recipe wheel-down moves content (%.1f -> %.1f)" % [r_before, r_down])
+	await _wheel(r_scroll, false, 5)
+	var r_up: float = r_scroll.scroll_vertical
+	print("[scrollbar] recipe wheel-up: %.1f -> %.1f" % [r_down, r_up])
+	_check(r_up < r_down, "scrollbar: recipe wheel-up moves content back (%.1f -> %.1f)" % [r_down, r_up])
+	_check(r_up <= 0.5, "scrollbar: recipe wheel-up returns to the top (got %.1f)" % r_up)
+	# Mouse-drag: same engine rule as the gallery (see the note
+	# above) — not asserted; wheel is the desktop scroll gesture.
+	# Recipe 닫기 unchanged: still the dark plaque, same size as
+	# the gallery's (same builder, same text, same font).
+	var r_close: Button = _find_button(r_overlay, "닫기")
+	_check_dark_plaque(r_close, "recipe")
+	if r_close != null and g_close != null:
+		_check(r_close.size == g_close.size, "scrollbar: recipe 닫기 and gallery 닫기 are the same size (%s vs %s)" % [str(r_close.size), str(g_close.size)])
+	if lobby.has_method("_close_recipe_book"):
+		lobby.call("_close_recipe_book")
+		await get_tree().process_frame
+	_check(r_overlay != null and not r_overlay.visible, "scrollbar: recipe overlay left closed after checks")
+
+
+## Dark-plaque style assertions for a 닫기 button: dark warm bg,
+## 1px BRASS border, BRASS_LIGHT text — NOT the solid-gold
+## primary button (BRASS bg, TEXT_ON_BRASS text).
+func _check_dark_plaque(btn: Button, tag: String) -> void:
+	_check(btn != null, "scrollbar: %s 닫기 button exists" % tag)
+	if btn == null:
+		return
+	var sb: StyleBox = btn.get_theme_stylebox("normal")
+	_check(sb is StyleBoxFlat, "scrollbar: %s 닫기 normal stylebox is StyleBoxFlat" % tag)
+	if sb is StyleBoxFlat:
+		var f: StyleBoxFlat = sb as StyleBoxFlat
+		_check(f.bg_color == Color(0.13, 0.11, 0.09), "scrollbar: %s 닫기 bg is the dark plaque (0.13,0.11,0.09), not solid gold (got %s)" % [tag, str(f.bg_color)])
+		_check(f.border_color == DesignTokens.BRASS, "scrollbar: %s 닫기 border is BRASS" % tag)
+		_check(f.border_width_left == 1 and f.border_width_top == 1, "scrollbar: %s 닫기 border is 1px (got %d/%d)" % [tag, f.border_width_left, f.border_width_top])
+	_check(btn.get_theme_color("font_color") == DesignTokens.BRASS_LIGHT, "scrollbar: %s 닫기 font color is BRASS_LIGHT" % tag)
+
+
+## Push real mouse-wheel events at the scroll area's center.
+## local_coords=true: `pos` is in canvas coordinates (the same
+## space the controls' get_global_rect() is measured in); the
+## default global-coordinate path does not reach the gui at all
+## in headless (see tests/lobby_click_test.gd).
+func _wheel(scroll: ScrollContainer, down: bool, count: int) -> void:
+	var center: Vector2 = scroll.get_global_rect().get_center()
+	for i in range(count):
+		var ev := InputEventMouseButton.new()
+		ev.button_index = MOUSE_BUTTON_WHEEL_DOWN if down else MOUSE_BUTTON_WHEEL_UP
+		ev.pressed = true
+		ev.position = center
+		get_viewport().push_input(ev, true)
+		await get_tree().process_frame
 
 
 func _has_signal_handler(node: Object, signal_name: String, method: String) -> bool:
