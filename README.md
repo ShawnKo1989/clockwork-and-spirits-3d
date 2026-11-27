@@ -341,6 +341,21 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   Nothing else touched: name banner, waves line, launch button, frame,
   gradient, gears, BGM, blue aura, islands, dotted path, logo,
   hover/press effects, launch loading screen, recipe/gallery.
+- **Locked-stage launch overlap fix (2026-11-26, GDD ch. 29 §29.10):**
+  bug fix, not a design change — the "lobby final" declaration stands.
+  Clicking a locked island used to show the locked message right below
+  the launch button, where it collided with the gears' bottom overhang
+  and the frame's lower border. Now a locked click hides the whole
+  launch control (plaque + gears + 출전) and shows the locked message
+  ("이전 스테이지를 클리어해야 합니다", 18px bold gold) centered in the
+  same 296×98 slot; an unlocked select restores the button. Selection
+  refusal is unchanged (a locked click still does not change
+  `_selected_stage`). Verified: `tests/lobby_probe.gd` LOBBY_PROBE_OK
+  (1236, incl. 8 new locked-launch checks), `tests/smoke_test.gd`
+  SMOKE_TEST_OK, `tests/lobby_locked_shot.gd` LOBBY_LOCKED_SHOT_OK
+  (locked-state frame 138 draw calls); renders at
+  `~/workspace/lobby-verification/lobby_shot_locked.png` (message in
+  place of the button) and `lobby_shot_unlocked.png` (button normal).
 - **Tower gallery overhaul (2026-11-26, GDD ch. 30):** after the lobby
   was declared final, the user asked for the gallery (타워 도감) to be
   redone to match their reference image

@@ -213,8 +213,27 @@ func _run_checks() -> void:
 	if lobby.has_method("_select_stage"):
 		lobby.call("_select_stage", "stage-2")
 		_check(str(lobby.get("_selected_stage")) == "stage-1", "locked stage-2 select refused (still stage-1)")
+		# Locked launch swap (bug fix 2026-11-26): a locked click
+		# hides the whole launch control and shows the locked
+		# message centered in its 296x98 slot; an unlocked select
+		# restores the button. The old message label below the wrap
+		# is cleared so the text never appears twice.
+		var lw: Control = lobby.get("_launch_wrap")
+		var lm: Label = lobby.get("_locked_message_label")
+		var ml: Label = lobby.get("_message_label")
+		_check(lw != null and not lw.visible, "locked select hides launch wrap")
+		_check(lm != null and lm.visible, "locked select shows locked message")
+		_check(lm != null and str(lm.text) == "이전 스테이지를 클리어해야 합니다", "locked message text (got '%s')" % str(lm.text if lm != null else "?"))
+		_check(lm != null and lm.custom_minimum_size == Vector2(296, 98), "locked message slot is 296x98 like the launch wrap")
+		# Container re-layout runs on the next frame: wait for it
+		# before comparing rects.
+		await get_tree().process_frame
+		_check(lw != null and lm != null and lm.position == lw.position, "locked message sits exactly in the launch slot")
+		_check(ml != null and str(ml.text) == "", "locked select clears the message label below")
 		lobby.call("_select_stage", "stage-1")
 		_check(str(lobby.get("_selected_stage")) == "stage-1", "stage-1 select works")
+		_check(lw != null and lw.visible, "unlocked select restores launch wrap")
+		_check(lm != null and not lm.visible, "unlocked select hides locked message")
 	else:
 		_failures.append("lobby has no _select_stage method")
 		print("[FAIL] lobby has no _select_stage method")

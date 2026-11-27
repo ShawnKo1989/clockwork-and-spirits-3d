@@ -527,6 +527,7 @@ var _gs: Node = null
 var _beads_label: Label = null
 var _timer_label: Label = null
 var _message_label: Label = null
+var _locked_message_label: Label = null # locked-stage msg IN PLACE of the launch button (bug fix 2026-11-26)
 var _map_path: MapPath = null
 var _card_panels: Dictionary = {} # stage id -> PanelContainer (island)
 var _card_art: Dictionary = {} # stage id -> TextureRect
@@ -1696,6 +1697,24 @@ func _build_ui() -> void:
 	launch_button.button_up.connect(_release_feedback.bind(launch_wrap))
 	_launch_button = launch_button
 	launch_wrap.add_child(launch_button)
+	# Locked-stage message IN PLACE of the launch button (bug fix
+	# 2026-11-26): when a locked island is clicked, the whole launch
+	# control (plaque + gears + 출전) hides and this label shows
+	# centered in the same 296x98 slot — the old message label below
+	# the wrap collided with the gears' bottom overhang and the
+	# frame's lower border. Same slot size, so the panel never
+	# shifts; hidden by default (stage 1 is unlocked).
+	_locked_message_label = _make_label()
+	_locked_message_label.add_theme_font_override("font", FONT_KR_BOLD)
+	_locked_message_label.add_theme_font_size_override("font_size", 18)
+	_locked_message_label.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
+	_locked_message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_locked_message_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_locked_message_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_locked_message_label.custom_minimum_size = Vector2(296, 98)
+	_locked_message_label.text = "이전 스테이지를 클리어해야 합니다"
+	_locked_message_label.visible = false
+	lower_vbox.add_child(_locked_message_label)
 	_message_label = _make_label()
 	_message_label.add_theme_font_size_override("font_size", 16)
 	_message_label.add_theme_color_override("font_color", DesignTokens.WARNING)
@@ -2068,11 +2087,30 @@ func _on_row_gui_input(event: InputEvent, sid: String) -> void:
 				_press_feedback(panel)
 
 
+## Locked launch state (bug fix 2026-11-26): a locked click refuses
+## the selection but swaps the LAUNCH area — the whole launch control
+## (plaque + gears + 출전 button) hides and the locked message shows
+## centered in its 296x98 slot; an unlocked select restores the
+## button. Safe to call before the nodes exist (build order).
+func _set_locked_launch(locked: bool) -> void:
+	if _launch_wrap != null:
+		_launch_wrap.visible = not locked
+	if _locked_message_label != null:
+		_locked_message_label.visible = locked
+
+
 func _select_stage(sid: String) -> void:
 	var n: int = _gs.stage_number(sid)
 	if not _gs.is_stage_unlocked(n):
-		_show_message("이전 스테이지를 클리어해야 합니다")
+		# Locked selection is REFUSED (probe asserts _selected_stage
+		# stays) — but the LAUNCH area swaps: the whole launch
+		# control hides and the locked message shows centered in
+		# its slot (bug fix 2026-11-26). The old message below the
+		# wrap is cleared so the text never appears twice.
+		_set_locked_launch(true)
+		_show_message("")
 		return
+	_set_locked_launch(false)
 	_selected_stage = sid
 	# Island glow/badges update immediately (selection feedback);
 	# the preview panel crossfades to the new stage ("스르륵") —
