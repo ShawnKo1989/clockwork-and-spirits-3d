@@ -5,8 +5,13 @@ extends Control
 ## path — bottom row left->right (1-4), middle row right->left (5-7),
 ## top row left->right (8-10), final stage top-right. Cleared islands
 ## get a green check + gold 클리어 banner, locked islands a lock +
-## chains look (dimmed art), the selected island a soft elliptical
-## glow behind the art (no rectangular frame). Stage names/waves come from data/stages.json — never from
+## chains look (dimmed art), the selected island a dreamy cyan-blue
+## aura with 3 floating glowing orbs (2026-11-26, ref
+## image-5b56a009.png — replaces the old gold elliptical glow) and
+## a gentle pulse. Each island floats directly on the gear
+## background with no backing panel at all — only a soft elliptical
+## ground shadow (the old rectangular StyleBoxFlat shadow read as a
+## black square and is gone). Stage names/waves come from data/stages.json — never from
 ## the AI reference image (its stage labels are garbled). Right panel
 ## previews the selected stage; the big golden 출전 button sits at
 ## its bottom. Bright 2D UI — the lobby stays 2D art, only the
@@ -56,11 +61,25 @@ extends Control
 ## stays fully opaque. The island miniature is gone from the panel
 ## (it stays on the map itself). Below the art: stage name, waves +
 ## clear status, golden launch frame — unchanged.
-## SMOOTH FEEL (polish round 2026-11-26): every lobby button and
-## island lifts on hover (scale ~1.05, ~0.12s tween), every press
-## plays the UI click sound (audio/click.wav) plus a quick
-## scale-down press effect, and changing stages crossfades the
-## preview (fade out ~0.13s, swap, fade in ~0.18s — "스르륵");
+## FRAME ASSEMBLY (2026-11-26): the panel wears the user-supplied
+## portrait border frame over the whole panel (a root-level
+## TextureRect, above the art but below the info chip, mouse
+## IGNORE), the stage name renders on the steel name-banner image
+## (20px gold), and the gear row sits behind the launch plaque with
+## the big end gears peeking out — see _apply_preview_frames. A
+## missing frame image falls back to the unframed panel. The three
+## new images are color-harmony matched to the launch plaque with
+## slight modulate tints (BORDER_TINT / BANNER_TINT / GEARS_TINT).
+## SMOOTH FEEL (polish round 2026-11-26, press strengthened
+## 2026-11-26): every lobby button and island lifts on hover (scale
+## ~1.05, ~0.12s tween); every press SINKS on button_down (launch
+## 0.88 + 3px down in ~0.07s with a brightness dip, other buttons
+## 0.92 + 2px) and SPRINGS back on release with a small overshoot
+## (~1.04, ~0.2s, back/ease-out) plus the UI click sound
+## (audio/click.wav) — the old `pressed`-only 0.96 bounce never
+## showed anything until release, so the press felt unchanged; and
+## changing stages crossfades the preview (fade out ~0.13s, swap,
+## fade in ~0.18s — "스르륵");
 ## rapid re-clicks kill/restart the in-flight tween so the panel
 ## can never be left invisible (see _crossfade_preview).
 
@@ -205,7 +224,58 @@ const UI_ART: Dictionary = {
 	"gallery": "res://assets/art/lobby-ui/gallery-book.png",
 	"launch": "res://assets/art/lobby-ui/launch-frame.png",
 	"logo": "res://assets/art/lobby-ui/game-logo.png",
+	# Preview-panel frame assembly (2026-11-26, user-supplied
+	# bg-removed art): the portrait border frame, the steel name
+	# banner, and the gear row behind the launch plaque. All three
+	# are optional at runtime — a missing file falls back to the
+	# unframed panel (see _apply_preview_frames), never a broken one.
+	"panel_border": "res://assets/art/lobby-ui/panel-border-frame.png",
+	"name_banner": "res://assets/art/lobby-ui/name-banner-frame.png",
+	"launch_gears": "res://assets/art/lobby-ui/launch-gears.png",
 }
+## COLOR HARMONY (assembly 2026-11-26): measured gold tones of the
+## opaque pixels (gold-only means, R/G and B/G ratios) — launch
+## plaque 204,170,104 (R/G 1.20, B/G 0.61) is the reference the
+## three new images must sit with:
+##  * border gold 185,161,124 (R/G 1.15, B/G 0.77) reads cooler and
+##    paler than the plaque — BORDER_TINT warms it (cuts blue).
+##  * gears gold 195,157,96 (R/G 1.25, B/G 0.61) matches the plaque's
+##    hue but the gears are darker overall (mean 125,89,48 vs plaque
+##    151,122,72) — GEARS_TINT lifts brightness ~15%.
+##  * banner steel 53,54,52 is neutral dark, a good match for the
+##    dark panel (SURFACE #22334A); its gold trim is only slightly
+##    cooler (R/G 1.08) — BANNER_TINT is a whisper-warm so the trim
+##    joins the brass family without yellowing the steel.
+## All three are slight modulates in code, not regenerated art.
+const BORDER_TINT := Color(1.06, 1.0, 0.84)
+const BANNER_TINT := Color(1.03, 1.0, 0.94)
+const GEARS_TINT := Color(1.16, 1.14, 1.10)
+## Preview-frame display sizes (design 1280x720, panel 320 wide):
+## the border is 353x707 portrait, width-fit (320 wide -> 641
+## tall), centered vertically on the panel; the name banner is
+## 866x288 shown at 296 wide -> 98 tall with the name in 20px gold
+## on the steel plaque; the gears are 866x288 shown at 320x107
+## centered on the launch wrap so the big end gears peek out past
+## the 260x86 plaque (30px each side), the small middle gears
+## hidden behind it.
+const PANEL_BORDER_SRC := Vector2(353, 707)
+const NAME_BANNER_SIZE := Vector2(296, 98)
+const LAUNCH_GEARS_SIZE := Vector2(320, 107)
+const LAUNCH_PLAQUE_FRAMED_SIZE := Vector2(260, 86)
+## Selected-island blue aura (2026-11-26, ref image-5b56a009.png):
+## a soft cyan-blue radial aura, slightly larger than the island
+## node (270x200 over the 230x166 node), with 3 small glowing orbs
+## floating above the island (gold / cyan / gold, like the
+## reference) and a gentle ~2.4s pulse. Replaces the old gold
+## elliptical glow entirely.
+const AURA_SIZE := Vector2(270, 200)
+const AURA_PULSE_PERIOD := 2.4
+const AURA_DOT_DEFS: Array = [
+	# [center in node coords, diameter px, color]
+	[Vector2(115, 8), 16.0, Color(1.0, 0.85, 0.45)],
+	[Vector2(173, 20), 11.0, Color(0.6, 0.92, 1.0)],
+	[Vector2(52, 26), 9.0, Color(1.0, 0.85, 0.45)],
+]
 ## Small deterministic rotation per island (degrees, index = stage
 ## number): +/-2 deg max. Rows are nudged apart in ISLAND_POS so the
 ## rotated corners (max ~2.7px overhang) never touch a neighbour row.
@@ -412,7 +482,7 @@ var _refresh_timer: float = 0.0
 # crossfade tween bookkeeping.
 var _logo: TextureRect = null
 var _beads_panel: PanelContainer = null
-var _icon_buttons: Array = [] # VBoxContainer per top-right icon button
+var _icon_buttons: Array = [] # Control (whole-column click target) per top-right icon button
 var _launch_wrap: Control = null
 var _launch_button: Button = null
 var _sound: SoundManager = null
@@ -421,6 +491,29 @@ var _hover_tweens: Dictionary = {} # Control -> Tween (hover or press)
 var _hover_state: Dictionary = {} # Control -> bool (mouse inside now)
 var _hover_lift: Dictionary = {} # Control -> float (hover scale)
 var _preview_fade_tween: Tween = null
+# Preview-panel frame assembly (2026-11-26): the border frame,
+# name-banner wrap, and launch gears — all optional (null when
+# their texture failed to load, see _apply_preview_frames).
+var _preview_panel: PanelContainer = null
+var _preview_lower_vbox: VBoxContainer = null
+var _preview_border: TextureRect = null
+var _preview_frame_rect: Rect2 = Rect2()
+var _name_banner_wrap: Control = null
+var _name_banner: TextureRect = null
+var _launch_gears: TextureRect = null
+var _launch_frame: TextureRect = null
+# Per-island soft elliptical ground shadow (2026-11-26 — the old
+# rectangular StyleBoxFlat shadow is gone, see _island_stylebox)
+# and the blue-aura floating orbs (see AURA_DOT_DEFS).
+var _card_shadow: Dictionary = {} # stage id -> TextureRect
+var _card_dots: Dictionary = {} # stage id -> Array[TextureRect]
+# Stronger press feel (2026-11-26): sink on button_down, spring
+# back on release. _press_profile maps a control to
+# [sink scale, down px, brightness dip]; the launch wrap gets the
+# deepest profile (0.88 / 3px / 0.82), other buttons 0.92 / 2px /
+# 0.88, islands 0.94 / 2px / 0.90.
+var _press_profile: Dictionary = {}
+var _press_base_pos: Dictionary = {} # Control -> Vector2 (pre-sink)
 
 var _recipe_overlay: Control = null
 var _recipe_vbox: VBoxContainer = null
@@ -430,6 +523,21 @@ var _gallery_grid: GridContainer = null
 var _gallery_count_label: Label = null
 var _gallery_built: bool = false
 var _ad_dialog: Control = null
+# Loading screen + async battle load (bug 2 fix, 2026-11-26): the
+# old _on_launch_pressed called change_scene_to_file synchronously,
+# and battle _ready() then built the whole 3D field (terrain,
+# scenery, path, HUD, 73 .obj models) before the first frame — a
+# 10+ second freeze on the single-threaded web build. Now the press
+# shows this overlay immediately and the battle scene loads on a
+# background thread (ResourceLoader.load_threaded_request, polled
+# in _process); the scene switches when the load finishes.
+var _loading_overlay: Control = null
+var _loading_spinner: TextureRect = null
+var _loading_title: Label = null
+var _loading_bar: ProgressBar = null
+var _loading_pct_label: Label = null
+var _load_state: int = 0 # 0 idle, 1 battle scene loading
+const BATTLE_SCENE_PATH := "res://scenes/main.tscn"
 
 
 func _ready() -> void:
@@ -450,6 +558,7 @@ func _ready() -> void:
 	_build_recipe_overlay()
 	_build_gallery_overlay()
 	_build_ad_dialog()
+	_build_loading_overlay()
 	_refresh_beads()
 	_refresh_stage_rows()
 
@@ -460,6 +569,21 @@ func _process(delta: float) -> void:
 	if _refresh_timer >= 1.0:
 		_refresh_timer = 0.0
 		_refresh_beads()
+	# Preview frame + info chip track the panel rect (a window
+	# resize moves the panel — the border frame and the chip are
+	# root-level children, see _layout_preview_frame).
+	if _preview_panel != null:
+		var r: Rect2 = _preview_panel.get_global_rect()
+		if r != _preview_frame_rect:
+			_layout_preview_frame()
+	# Dreamy blue aura pulse on the selected island (see
+	# _pulse_selection_glow).
+	_pulse_selection_glow()
+	# Async battle load (bug 2 fix): while loading, spin the
+	# indicator and poll the threaded load; the scene switches
+	# when the load finishes (see _poll_battle_load).
+	if _load_state == 1:
+		_poll_battle_load(delta)
 
 
 # ---------------------------------------------------------------- helpers
@@ -474,7 +598,11 @@ func _make_button(text: String, primary: bool = false) -> Button:
 	b.text = text
 	b.focus_mode = Control.FOCUS_NONE
 	# Every lobby button gets the click sound + press effect
-	# (polish round 2026-11-26).
+	# (polish round 2026-11-26, strengthened 2026-11-26): sink on
+	# button_down, spring back + click on release (`pressed`).
+	_wire_press(b)
+	b.button_down.connect(_sink_feedback.bind(b))
+	b.button_up.connect(_release_feedback.bind(b))
 	b.pressed.connect(_on_lobby_button_pressed.bind(b))
 	return b
 
@@ -503,23 +631,52 @@ func _make_symbol_label(text: String) -> Label:
 ## NOTE: this is NOT a TextureButton — a TextureButton's minimum
 ## size is its 500px texture, and anchors do not shrink a control
 ## below its minimum size, so it blew the top bar up to 500px tall.
-## The wrap is SHRINK_CENTER so the 56px icon stays square instead
-## of stretching to the label's width.
-func _make_icon_button(tex_path: String, label_text: String, on_pressed: Callable) -> VBoxContainer:
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 2)
-	vbox.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var wrap := Control.new()
-	wrap.custom_minimum_size = Vector2(56, 56)
-	wrap.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	vbox.add_child(wrap)
+## WHOLE-COLUMN CLICK TARGET (bug 1 fix, 2026-11-26): the root is a
+## plain Control sized to the content (56px icon + 2px + label), and
+## ONE invisible Button covers its entire rect — icon AND label —
+## added last so it draws (and picks) on top of both. The icon and
+## the label are visual only (mouse_filter IGNORE) and sit below it.
+## The previous layout (VBoxContainer > 56x56 wrap > Button) only
+## made the 56px icon itself clickable: the label below it was a
+## dead zone, and in the shipped web build icon taps did not reach
+## the button at all while label taps did (measured headless, local
+## tree AND the shipped 1570f08 pack: icon taps opened the overlay,
+## label taps did nothing — the exact inverse of the live symptom,
+## so the live failure is a web-runtime hit-testing difference on
+## that nested wrap; one full-column Button removes the fragile
+## geometry entirely). A Button must NOT be a direct child of the
+## VBoxContainer here — the container would resize it to a 0-height
+## strip on its next sort — hence the plain-Control root with
+## manual child layout. Hover lift + sink/spring press effects
+## still run on the root, so icon + label scale together.
+func _make_icon_button(tex_path: String, label_text: String, on_pressed: Callable) -> Control:
+	# Label first: its minimum size drives the root's width/height.
+	var lab: Label = _make_label()
+	lab.add_theme_font_size_override("font_size", 13)
+	lab.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
+	lab.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lab.text = label_text
+	lab.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var lab_size: Vector2 = lab.get_combined_minimum_size()
+	if lab_size.x <= 0.0 or lab_size.y <= 0.0:
+		# Fallback if the font metrics are unavailable off-tree.
+		lab_size = Vector2(FONT_KR.get_string_size(label_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 13).x, FONT_KR.get_height(13))
+	var w: float = maxf(56.0, lab_size.x)
+	var h: float = 56.0 + 2.0 + lab_size.y
+	var root := Control.new()
+	root.custom_minimum_size = Vector2(w, h)
+	root.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var icon := TextureRect.new()
 	icon.texture = _load_texture(tex_path)
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	icon.set_anchors_preset(Control.PRESET_FULL_RECT)
+	icon.position = Vector2((w - 56.0) * 0.5, 0.0)
+	icon.size = Vector2(56, 56)
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	wrap.add_child(icon)
+	root.add_child(icon)
+	lab.position = Vector2(0.0, 58.0)
+	lab.size = Vector2(w, lab_size.y)
+	root.add_child(lab)
 	var btn := Button.new()
 	var empty_sb := StyleBoxEmpty.new()
 	btn.add_theme_stylebox_override("normal", empty_sb)
@@ -529,44 +686,36 @@ func _make_icon_button(tex_path: String, label_text: String, on_pressed: Callabl
 	btn.add_theme_stylebox_override("disabled", empty_sb)
 	btn.tooltip_text = label_text
 	btn.focus_mode = Control.FOCUS_NONE
+	root.add_child(btn)
 	btn.set_anchors_preset(Control.PRESET_FULL_RECT)
 	btn.pressed.connect(on_pressed)
-	wrap.add_child(btn)
-	# Click sound + press effect on the whole vbox (icon + label
-	# scale together), hover lift on the vbox too (polish round
-	# 2026-11-26). The vbox's own mouse_filter is STOP, so it emits
-	# mouse_entered/exited; the Button child still gets the click.
-	btn.pressed.connect(_on_lobby_button_pressed.bind(vbox))
-	_wire_hover(vbox)
-	_icon_buttons.append(vbox)
-	var lab: Label = _make_label()
-	lab.add_theme_font_size_override("font_size", 13)
-	lab.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
-	lab.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lab.text = label_text
-	vbox.add_child(lab)
-	return vbox
+	# Click sound + press effect on the whole root (icon + label
+	# scale together), hover lift on the root too (polish round
+	# 2026-11-26). The root's own mouse_filter is STOP by default,
+	# so it emits mouse_entered/exited; the Button child still gets
+	# the click. Sink on button_down, spring back on release
+	# (strengthened 2026-11-26 — same strong press as the other
+	# lobby buttons).
+	_wire_press(root)
+	btn.button_down.connect(_sink_feedback.bind(root))
+	btn.button_up.connect(_release_feedback.bind(root))
+	btn.pressed.connect(_on_lobby_button_pressed.bind(root))
+	_wire_hover(root)
+	_icon_buttons.append(root)
+	return root
 
 
-## Tight-margin styleboxes for island nodes. The island panel
-## background is fully transparent — the island texture is the
-## island — the panel only carries the soft drop shadow. Selection
-## is the elliptical glow TextureRect behind the art (see
-## _selection_glow_texture), NOT a border on this stylebox: the
-## old 3px rectangular brass frame read as a card again. Content
-## margins are all 0 — the art, banner and badge are positioned
-## absolutely inside the panel by _build_stage_card. Soft drop
-## shadow (fix 1d).
-func _island_stylebox(bg: Color, border: Color, border_width: int) -> StyleBoxFlat:
-	var sb: StyleBoxFlat = DesignTokens.stylebox(bg, border, border_width, 10)
-	sb.content_margin_left = 0.0
-	sb.content_margin_right = 0.0
-	sb.content_margin_top = 0.0
-	sb.content_margin_bottom = 0.0
-	sb.shadow_color = Color(0, 0, 0, 0.45)
-	sb.shadow_size = 8
-	sb.shadow_offset = Vector2(0, 3)
-	return sb
+## Island nodes have NO backing panel at all (black-square fix
+## 2026-11-26): the old version returned a transparent StyleBoxFlat
+## that still drew its drop shadow — a blurred RECTANGLE the size
+## of the whole 230x166 node, which read as a messy black square
+## behind every island. Now the panel draws nothing (StyleBoxEmpty)
+## and the island floats directly on the gear background; its only
+## shadow is the soft elliptical texture added in _build_stage_card
+## (see _island_shadow_texture). Content margins are 0 either way —
+## the art, banner and badge are positioned absolutely inside.
+func _island_stylebox(_bg: Color, _border: Color, _border_width: int) -> StyleBoxEmpty:
+	return StyleBoxEmpty.new()
 
 
 func _badge_stylebox(bg: Color, border: Color) -> StyleBoxFlat:
@@ -586,6 +735,153 @@ func _load_texture(path: String) -> Texture2D:
 	if not ResourceLoader.exists(path):
 		return null
 	return load(path) as Texture2D
+
+
+## Preview-panel frame assembly (2026-11-26). Idempotent: frees
+## any previous frame nodes, then rebuilds from the given textures
+## — each texture may be null, and a null texture simply skips that
+## element, so a missing file falls back to the current unframed
+## panel instead of a broken one. The probe exercises this directly
+## with (null, null, null) and then restores the real textures.
+##  * border: a TextureRect over the WHOLE preview panel, a direct
+##    child of the lobby root (above the panel subtree, below the
+##    info chip — see the layering note at the end of _build_ui).
+##    Width-fit (353x707 portrait at panel width -> 641 tall),
+##    centered vertically by _layout_preview_frame; mouse IGNORE so
+##    it never blocks clicks; BORDER_TINT warms its gold to the
+##    launch plaque. STRETCH_SCALE fills the rect exactly — the
+##    7% anisotropic stretch is invisible on thin frame lines.
+##  * name banner: the plain name label moves into a 296x98 wrap
+##    with the steel banner image behind it (label on top, 20px gold
+##    — the banner's flat center fits ~200px of text, so 24px would
+##    spill onto the folded ribbon ends); BANNER_TINT is a
+##    whisper-warm. The waves/status line below is untouched.
+##  * gears: 320x107 centered on the launch wrap, BEHIND the plaque
+##    (added before the frame node); the plaque shrinks to 260x86 so
+##    the big end gears peek out 30px each side and the small middle
+##    gears hide behind it. GEARS_TINT lifts the gears' brightness
+##    to the plaque. Without the gears texture the plaque stays
+##    full-rect as before.
+func _apply_preview_frames(border_tex: Texture2D, banner_tex: Texture2D, gears_tex: Texture2D) -> void:
+	# --- Border frame (whole panel).
+	if _preview_border != null and is_instance_valid(_preview_border):
+		_preview_border.queue_free()
+		_preview_border = null
+	if border_tex != null and _preview_panel != null:
+		var border := TextureRect.new()
+		border.name = "PreviewBorder"
+		border.texture = border_tex
+		border.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		border.stretch_mode = TextureRect.STRETCH_SCALE
+		border.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		border.modulate = BORDER_TINT
+		add_child(border)
+		_preview_border = border
+		# Keep the info chip on top of the frame (see the layering
+		# note at the end of _build_ui).
+		if _preview_overlay != null and _preview_overlay.get_parent() == self:
+			move_child(_preview_overlay, get_child_count() - 1)
+		_layout_preview_frame()
+	# --- Name banner (replaces the plain name label area).
+	if _preview_name != null and _preview_name.get_parent() != null:
+		_preview_name.get_parent().remove_child(_preview_name)
+	if _name_banner_wrap != null and is_instance_valid(_name_banner_wrap):
+		_name_banner_wrap.queue_free()
+		_name_banner_wrap = null
+		_name_banner = null
+	if banner_tex != null and _preview_lower_vbox != null and _preview_name != null:
+		var wrap := Control.new()
+		wrap.name = "NameBannerWrap"
+		wrap.custom_minimum_size = NAME_BANNER_SIZE
+		wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_preview_lower_vbox.add_child(wrap)
+		_preview_lower_vbox.move_child(wrap, 0)
+		var banner := TextureRect.new()
+		banner.name = "NameBanner"
+		banner.texture = banner_tex
+		banner.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		banner.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		banner.set_anchors_preset(Control.PRESET_FULL_RECT)
+		banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		banner.modulate = BANNER_TINT
+		wrap.add_child(banner)
+		_name_banner = banner
+		_name_banner_wrap = wrap
+		# The name text renders ON TOP of the banner, centered, in
+		# the existing gold name style at 20px (see above). The
+		# label must center VERTICALLY in the 98px wrap: the steel
+		# plaque itself is only ~55px tall in the middle of the
+		# banner image, so top-aligned text would sit on the
+		# banner's top trim instead of on the plaque.
+		_preview_name.add_theme_font_size_override("font_size", 20)
+		_preview_name.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_preview_name.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_preview_name.set_anchors_preset(Control.PRESET_FULL_RECT)
+		wrap.add_child(_preview_name)
+	else:
+		# Fallback: the plain label, as before the assembly.
+		if _preview_lower_vbox != null and _preview_name != null:
+			_preview_name.add_theme_font_size_override("font_size", 24)
+			_preview_name.set_anchors_preset(Control.PRESET_TOP_LEFT)
+			_preview_lower_vbox.add_child(_preview_name)
+			_preview_lower_vbox.move_child(_preview_name, 0)
+	# --- Launch gears (behind the plaque).
+	if _launch_gears != null and is_instance_valid(_launch_gears):
+		_launch_gears.queue_free()
+		_launch_gears = null
+	if gears_tex != null and _launch_wrap != null and _launch_frame != null:
+		var gears := TextureRect.new()
+		gears.name = "LaunchGears"
+		gears.texture = gears_tex
+		gears.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		gears.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		gears.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		gears.modulate = GEARS_TINT
+		gears.anchor_left = 0.5
+		gears.anchor_right = 0.5
+		gears.anchor_top = 0.5
+		gears.anchor_bottom = 0.5
+		gears.offset_left = -LAUNCH_GEARS_SIZE.x * 0.5
+		gears.offset_right = LAUNCH_GEARS_SIZE.x * 0.5
+		gears.offset_top = -LAUNCH_GEARS_SIZE.y * 0.5
+		gears.offset_bottom = LAUNCH_GEARS_SIZE.y * 0.5
+		_launch_wrap.add_child(gears)
+		# Gears go BEHIND the plaque (lowest index in the wrap
+		# after nothing else is below the frame): move to index 0.
+		_launch_wrap.move_child(gears, 0)
+		_launch_gears = gears
+		# The plaque shrinks so the end gears peek out.
+		_launch_frame.anchor_left = 0.5
+		_launch_frame.anchor_right = 0.5
+		_launch_frame.anchor_top = 0.5
+		_launch_frame.anchor_bottom = 0.5
+		_launch_frame.offset_left = -LAUNCH_PLAQUE_FRAMED_SIZE.x * 0.5
+		_launch_frame.offset_right = LAUNCH_PLAQUE_FRAMED_SIZE.x * 0.5
+		_launch_frame.offset_top = -LAUNCH_PLAQUE_FRAMED_SIZE.y * 0.5
+		_launch_frame.offset_bottom = LAUNCH_PLAQUE_FRAMED_SIZE.y * 0.5
+	elif _launch_frame != null:
+		# Fallback: the plaque stays full-rect as before.
+		_launch_frame.set_anchors_preset(Control.PRESET_FULL_RECT)
+
+
+## Keep the border frame wrapped on the preview panel and the info
+## chip glued to the art's top-left (panel-global + (11,11)). Called
+## once the panel is laid out and whenever its rect changes (see
+## _process) — a window resize moves the panel.
+func _layout_preview_frame() -> void:
+	if _preview_panel == null:
+		return
+	var r: Rect2 = _preview_panel.get_global_rect()
+	if r.size.x <= 0.0 or r.size.y <= 0.0:
+		return
+	_preview_frame_rect = r
+	if _preview_border != null and is_instance_valid(_preview_border):
+		var bw: float = r.size.x
+		var bh: float = bw * PANEL_BORDER_SRC.y / PANEL_BORDER_SRC.x
+		_preview_border.position = r.position + Vector2(0, (r.size.y - bh) * 0.5)
+		_preview_border.size = Vector2(bw, bh)
+	if _preview_overlay != null and _preview_overlay.get_parent() == self:
+		_preview_overlay.position = r.position + Vector2(11, 11)
 
 
 ## Preview-art source (polish round 2026-11-26): concept art first,
@@ -623,32 +919,79 @@ func _play_click() -> void:
 
 
 ## Shared press handler for every lobby button: click sound plus a
-## quick scale-down press effect. `root` is the visual root to
-## scale — the button itself for plain Buttons, the vbox/wrap for
-## icon/launch buttons (so frame + label scale together with the
-## text). Connected in _make_button / _make_icon_button / launch.
+## spring-back release (see _release_feedback). `root` is the visual
+## root to scale — the button itself for plain Buttons, the vbox/wrap
+## for icon/launch buttons (so frame + label scale together with the
+## text). Connected to `pressed` (fires on release), while
+## `button_down`/`button_up` drive the sink/spring (see
+## _sink_feedback) — the old version only ran on `pressed`, so
+## nothing visibly happened until release and the press felt stiff.
 func _on_lobby_button_pressed(root: Control) -> void:
 	_press_feedback(root)
 
 
-func _press_feedback(c: Control) -> void:
-	_play_click()
+## Press profile for a control: [sink scale, down px, brightness
+## dip]. The launch wrap gets the deepest profile at its build site;
+## everything else defaults to the standard strong press.
+func _wire_press(c: Control, sink_scale: float = 0.92, down_px: float = 2.0, dip: float = 0.88) -> void:
+	_press_profile[c] = [sink_scale, down_px, dip]
+
+
+## Sink (button_down): the button travels DOWN like a physical
+## button — scale to its sink depth AND 2-3px down in ~0.07s, with
+## a slight brightness dip. The pre-sink position is recorded so the
+## release can spring back to exactly where the button lives (the
+## button may be a container child — its layout position).
+func _sink_feedback(c: Control) -> void:
+	if c == null:
+		return
+	var old: Tween = _hover_tweens.get(c, null)
+	if old is Tween and old.is_valid():
+		old.kill()
+	_press_base_pos[c] = c.position
+	var prof: Array = _press_profile.get(c, [0.92, 2.0, 0.88])
+	var sink_scale: float = float(prof[0])
+	var down: float = float(prof[1])
+	var dip: float = float(prof[2])
+	c.pivot_offset = c.size * 0.5
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(c, "scale", Vector2(sink_scale, sink_scale), 0.07).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_property(c, "position", _press_base_pos[c] + Vector2(0, down), 0.07).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_property(c, "modulate", Color(dip, dip, dip), 0.07).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	_hover_tweens[c] = tw
+
+
+## Spring back (button_up / release): scale overshoots to target +
+## 0.04 (~1.04 unhovered) in ~0.10s with a back/ease-out, then
+## settles to the hover lift (1.05) or 1.0 in ~0.10s; position and
+## brightness return over the same ~0.20s. Visual only — no sound.
+func _release_feedback(c: Control) -> void:
 	if c == null:
 		return
 	var old: Tween = _hover_tweens.get(c, null)
 	if old is Tween and old.is_valid():
 		old.kill()
 	c.pivot_offset = c.size * 0.5
-	# Bounce back to the hover lift if the mouse is still over the
-	# control, else to 1.0 — the press never leaves the control
-	# stuck small or big.
 	var target: float = 1.0
 	if bool(_hover_state.get(c, false)):
 		target = float(_hover_lift.get(c, 1.05))
+	var over: float = target + 0.04
+	var base: Vector2 = _press_base_pos.get(c, c.position)
+	var target_mod: Color = Color(1.08, 1.08, 1.08) if bool(_hover_state.get(c, false)) else Color.WHITE
 	var tw := create_tween()
-	tw.tween_property(c, "scale", Vector2(0.96, 0.96), 0.05).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tw.tween_property(c, "scale", Vector2(target, target), 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(c, "scale", Vector2(over, over), 0.10).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(c, "position", base, 0.20).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(c, "modulate", target_mod, 0.20).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(c, "scale", Vector2(target, target), 0.10).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	_hover_tweens[c] = tw
+
+
+func _press_feedback(c: Control) -> void:
+	# Click sound + spring back (kept as one call so the old press
+	# path — _on_lobby_button_pressed, island release, tests — is
+	# unchanged: press = sound + release spring).
+	_play_click()
+	_release_feedback(c)
 
 
 ## Hover lift (polish round 2026-11-26): on mouse_entered, tween a
@@ -715,7 +1058,13 @@ func _set_preview_fade(a: float) -> void:
 		_preview_art.self_modulate = Color(1, 1, 1, v)
 	if _preview_overlay != null:
 		_preview_overlay.modulate = Color(1, 1, 1, v)
-	if _preview_name != null:
+	# The name fades as one unit with its banner (the wrap's
+	# modulate multiplies into both children): when the banner is
+	# present, fade the wrap only — fading the label as well would
+	# square the alpha. Without the banner, fade the plain label.
+	if _name_banner_wrap != null and is_instance_valid(_name_banner_wrap):
+		_name_banner_wrap.modulate = Color(1, 1, 1, v)
+	elif _preview_name != null:
 		_preview_name.modulate = Color(1, 1, 1, v)
 	if _preview_info != null:
 		_preview_info.modulate = Color(1, 1, 1, v)
@@ -741,37 +1090,122 @@ static func island_display_size(aspect: float, stage_num: int) -> Vector2:
 	return Vector2(w * s, h * s)
 
 
-## Soft elliptical selection glow (fix round 2026-11-26): a
-## runtime-generated radial-gradient texture, drawn once per
-## selected island (1 draw call), replacing the old 3px rectangular
-## brass StyleBoxFlat frame — no sharp rectangle, and the ellipse
-## hugs the island's own bounds. Generated once and cached.
+## Soft dreamy cyan-blue selection aura (2026-11-26, ref
+## image-5b56a009.png — REPLACES the old gold elliptical glow):
+## a radial-gradient aura, slightly larger than the island node
+## (AURA_SIZE 270x200 over the 230x166 node), brighter as a cyan
+## ring hugging the island's edge and fading to nothing at the
+## texture edge, with almost no tint over the island's center so
+## the art never washes out. The 3 floating orbs are separate nodes
+## (see _build_stage_card — they must draw IN FRONT of the art,
+## while the aura draws behind it). Generated once and cached.
 static var _glow_texture: Texture2D = null
 
 
 static func _selection_glow_texture() -> Texture2D:
 	if _glow_texture != null:
 		return _glow_texture
-	var size := Vector2i(int(ISLAND_SIZE.x), int(ISLAND_SIZE.y))
+	var size := Vector2i(int(AURA_SIZE.x), int(AURA_SIZE.y))
 	var img := Image.create(size.x, size.y, false, Image.FORMAT_RGBA8)
 	var cx: float = size.x * 0.5
 	var cy: float = size.y * 0.5
 	for y in range(size.y):
 		for x in range(size.x):
-			var nx: float = (float(x) - cx) / (cx + 10.0)
-			var ny: float = (float(y) - cy) / (cy + 10.0)
+			var nx: float = (float(x) - cx) / cx
+			var ny: float = (float(y) - cy) / cy
 			var d: float = sqrt(nx * nx + ny * ny)
-			if d < 1.0:
-				# Gentle falloff (pow 0.6, peak 0.65): the first
-				# pass used pow 1.8, which made the visible ring
-				# outside the art nearly transparent — the glow
-				# was unreadable in the real render. The halo must
-				# stay visible right up to the node's edge, where
-				# it reads as a golden aura around the island.
-				var a: float = pow(1.0 - d, 0.6) * 0.65
-				img.set_pixel(x, y, Color(0.95, 0.78, 0.45, a))
+			if d >= 1.0:
+				continue
+			# Wide faint haze (0.16 peak, strongest at the center,
+			# fading out) + a brighter ring band hugging the island
+			# (peaks at d ~0.55, gone by the edge) — the reference's
+			# bright cyan rim with a soft mist around it.
+			var haze: float = 0.16 * pow(1.0 - d, 1.5)
+			var band: float = smoothstep(0.30, 0.55, d) * (1.0 - smoothstep(0.55, 0.95, d))
+			var a: float = haze + 0.55 * band
+			# The ring reads brighter/cyan, the haze deeper blue.
+			var w: float = clampf(band, 0.0, 1.0)
+			var col := Color(0.30, 0.60, 1.0).lerp(Color(0.55, 0.92, 1.0), w)
+			img.set_pixel(x, y, Color(col.r, col.g, col.b, a))
 	_glow_texture = ImageTexture.create_from_image(img)
 	return _glow_texture
+
+
+## Soft elliptical ground shadow for one island (2026-11-26 — the
+## black-square fix: the old StyleBoxFlat shadow was a blurred
+## RECTANGLE the size of the whole 230x166 node, which read as a
+## messy black square behind the island; the island textures
+## themselves are clean — corner mean alpha 0-5, low-alpha dark
+## residue under 2% of pixels). A dark radial ellipse, widest under
+## the island and fading to nothing, so the island floats on the
+## gear background with only a soft offset shadow. Cached.
+static var _shadow_texture: Texture2D = null
+
+
+static func _island_shadow_texture() -> Texture2D:
+	if _shadow_texture != null:
+		return _shadow_texture
+	var size := Vector2i(256, 128)
+	var img := Image.create(size.x, size.y, false, Image.FORMAT_RGBA8)
+	var cx: float = size.x * 0.5
+	var cy: float = size.y * 0.5
+	for y in range(size.y):
+		for x in range(size.x):
+			var nx: float = (float(x) - cx) / cx
+			var ny: float = (float(y) - cy) / cy
+			var d: float = sqrt(nx * nx + ny * ny)
+			if d >= 1.0:
+				continue
+			img.set_pixel(x, y, Color(0, 0, 0, 0.45 * pow(1.0 - d, 1.8)))
+	_shadow_texture = ImageTexture.create_from_image(img)
+	return _shadow_texture
+
+
+## One glowing orb (the aura's floating dots): a 64x64 radial dot
+## with a bright core and a soft falloff. Cached per color (gold
+## and cyan — the reference's orbs).
+static var _dot_textures: Dictionary = {}
+
+
+static func _glow_dot_texture(col: Color) -> Texture2D:
+	var key: String = "%d_%d_%d" % [int(col.r * 255.0), int(col.g * 255.0), int(col.b * 255.0)]
+	if _dot_textures.has(key):
+		return _dot_textures[key]
+	var size := 64
+	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var c: float = size * 0.5
+	for y in range(size):
+		for x in range(size):
+			var d: float = Vector2(float(x) - c, float(y) - c).length() / c
+			if d >= 1.0:
+				continue
+			# Bright core (full alpha inside 0.35r) + soft skirt.
+			var a: float = 1.0 if d < 0.35 else pow(1.0 - (d - 0.35) / 0.65, 2.0)
+			img.set_pixel(x, y, Color(col.r, col.g, col.b, a))
+	var tex: Texture2D = ImageTexture.create_from_image(img)
+	_dot_textures[key] = tex
+	return tex
+
+
+## Gentle slow pulse for the dreamy feel (~2.4s): the selected
+## island's aura breathes (alpha 0.64-1.0, scale 0.97-1.03) and its
+## orbs shimmer with phase offsets. Driven in _process from the
+## clock (no tween lifecycle to manage across selection changes).
+func _pulse_selection_glow() -> void:
+	var glow: TextureRect = _card_glow.get(_selected_stage, null)
+	if glow == null or not glow.visible:
+		return
+	var t: float = Time.get_ticks_msec() / 1000.0
+	var ph: float = t * TAU / AURA_PULSE_PERIOD
+	var s: float = 1.0 + 0.03 * sin(ph)
+	glow.modulate = Color(1, 1, 1, 0.82 + 0.18 * sin(ph))
+	glow.scale = Vector2(s, s)
+	var dots: Array = _card_dots.get(_selected_stage, [])
+	for i in range(dots.size()):
+		var d: TextureRect = dots[i]
+		if d == null:
+			continue
+		d.modulate = Color(1, 1, 1, 0.65 + 0.35 * sin(ph + float(i) * 1.3))
 
 
 # ---------------------------------------------------------------- UI build
@@ -887,6 +1321,7 @@ func _build_ui() -> void:
 	# stage name, waves + clear status, launch frame — unchanged.
 	var preview_panel := PanelContainer.new()
 	preview_panel.custom_minimum_size = Vector2(320, 0)
+	_preview_panel = preview_panel
 	var preview_sb := DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 12)
 	preview_sb.content_margin_left = 0.0
 	preview_sb.content_margin_right = 0.0
@@ -969,6 +1404,7 @@ func _build_ui() -> void:
 	preview_vbox.add_child(lower_margin)
 	var lower_vbox := VBoxContainer.new()
 	lower_vbox.add_theme_constant_override("separation", 10)
+	_preview_lower_vbox = lower_vbox
 	lower_margin.add_child(lower_vbox)
 	_preview_name = _make_label()
 	_preview_name.add_theme_font_override("font", FONT_KR_BOLD)
@@ -986,12 +1422,20 @@ func _build_ui() -> void:
 	# (3.01:1), so at 296px wide it is 98px tall and fills the wrap;
 	# the Button itself is a transparent flat button over the whole
 	# wrap (empty styleboxes, dark text on the light-gold plaque).
+	# FRAME ASSEMBLY 2026-11-26: when the gear texture loads, the
+	# plaque shrinks to 260x86 centered on the wrap and the gears
+	# (320x107, see _apply_preview_frames) sit behind it, the big
+	# end gears peeking out left and right; without the gears the
+	# plaque stays full-rect as before. The launch wrap gets the
+	# DEEPEST press profile (0.88 / 3px / 0.82) — the most physical
+	# button in the lobby.
 	var launch_wrap := Control.new()
 	launch_wrap.custom_minimum_size = Vector2(296, 98)
 	# Hover lift + press effect on the wrap (frame + text scale
 	# together — hovering only the Button would grow the text
 	# without its golden frame). Polish round 2026-11-26.
 	_wire_hover(launch_wrap)
+	_wire_press(launch_wrap, 0.88, 3.0, 0.82)
 	_launch_wrap = launch_wrap
 	lower_vbox.add_child(launch_wrap)
 	var launch_frame := TextureRect.new()
@@ -999,6 +1443,8 @@ func _build_ui() -> void:
 	launch_frame.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	launch_frame.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	launch_frame.set_anchors_preset(Control.PRESET_FULL_RECT)
+	launch_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_launch_frame = launch_frame
 	launch_wrap.add_child(launch_frame)
 	var launch_button := Button.new()
 	launch_button.add_theme_font_override("font", FONT_KR_BOLD)
@@ -1017,6 +1463,12 @@ func _build_ui() -> void:
 	launch_button.set_anchors_preset(Control.PRESET_FULL_RECT)
 	launch_button.pressed.connect(_on_launch_pressed)
 	launch_button.pressed.connect(_on_lobby_button_pressed.bind(launch_wrap))
+	# Sink on button_down, spring back on button_up — the press
+	# handler IS wired to the launch button (both signals, verified
+	# by the probe): the old `pressed`-only bounce never showed
+	# anything until release, which is why the press felt unchanged.
+	launch_button.button_down.connect(_sink_feedback.bind(launch_wrap))
+	launch_button.button_up.connect(_release_feedback.bind(launch_wrap))
 	_launch_button = launch_button
 	launch_wrap.add_child(launch_button)
 	_message_label = _make_label()
@@ -1025,6 +1477,25 @@ func _build_ui() -> void:
 	_message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_message_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	lower_vbox.add_child(_message_label)
+
+	# Preview-frame layering (assembly 2026-11-26): the info chip
+	# leaves art_wrap for the lobby root so it can sit ABOVE the
+	# panel border frame (the frame is also a root child, added by
+	# _apply_preview_frames below). Layer order on the root: panel
+	# subtree (art, name, launch) < border frame < info chip. The
+	# chip's position is panel-global + (11,11) — art_wrap sits at
+	# panel (1,1) and the chip at art_wrap (10,10) — and is kept in
+	# place by _layout_preview_frame() (first frame + every resize).
+	if _preview_overlay != null and _preview_overlay.get_parent() != null:
+		_preview_overlay.get_parent().remove_child(_preview_overlay)
+		add_child(_preview_overlay)
+	# Frame assembly: border + name banner + launch gears, each
+	# falling back to the unframed panel when its texture is missing.
+	_apply_preview_frames(
+		_load_texture(str(UI_ART["panel_border"])),
+		_load_texture(str(UI_ART["name_banner"])),
+		_load_texture(str(UI_ART["launch_gears"])))
+	call_deferred("_layout_preview_frame")
 
 
 ## World map: full-bleed on the key-art clockwork background — no
@@ -1063,9 +1534,11 @@ func _build_world_map(parent: Control) -> void:
 ## below it (gold 클리어 banner / 출전 가능 / 잠김 with a drawn
 ## padlock) — both narrower than the island art, so nothing reads
 ## as a UI row. Positioned absolutely at `pos` inside the map area.
-## The panel behind the art is transparent — the island texture IS
-## the island — and only carries the drop shadow; selection is the
-## elliptical glow TextureRect behind the art. The whole island
+## The panel behind the art draws NOTHING — the island texture IS
+## the island, floating on the gear background with only a soft
+## elliptical ground shadow; selection is the dreamy blue aura
+## behind the art plus 3 floating orbs above it (see
+## _selection_glow_texture). The whole island
 ## carries a small deterministic rotation (ISLAND_ANGLES, pivot at
 ## panel center). All inner children ignore the mouse so clicks
 ## reach the panel's gui_input (click-to-select).
@@ -1082,12 +1555,32 @@ func _build_stage_card(s: Dictionary, parent: Control, pos: Vector2) -> void:
 	inner.set_anchors_preset(Control.PRESET_FULL_RECT)
 	inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.add_child(inner)
-	# Selection glow behind the art (visible only when selected).
+	# Soft elliptical ground shadow behind the art (black-square fix
+	# 2026-11-26 — see _island_stylebox): a dark radial ellipse a
+	# little wider than the art, centered under it and offset down,
+	# so the island floats on the gear background with no rectangle
+	# behind it. Sizing needs the art's display size, so it is
+	# placed after the art below (shadow node created here, sized
+	# there — it stays index 0, behind the art).
+	var shadow := TextureRect.new()
+	shadow.name = "IslandShadow"
+	shadow.texture = _island_shadow_texture()
+	shadow.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	shadow.stretch_mode = TextureRect.STRETCH_SCALE
+	shadow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	inner.add_child(shadow)
+	# Selection aura behind the art (blue, 2026-11-26 — see
+	# _selection_glow_texture): slightly larger than the node
+	# (270x200 over 230x166), centered, visible only when selected.
+	# The pulse scales it about its center (pivot set here).
 	var glow := TextureRect.new()
+	glow.name = "SelectGlow"
 	glow.texture = _selection_glow_texture()
 	glow.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	glow.stretch_mode = TextureRect.STRETCH_SCALE
-	glow.set_anchors_preset(Control.PRESET_FULL_RECT)
+	glow.position = (ISLAND_SIZE - AURA_SIZE) * 0.5
+	glow.size = AURA_SIZE
+	glow.pivot_offset = AURA_SIZE * 0.5
 	glow.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	glow.visible = false
 	inner.add_child(glow)
@@ -1106,6 +1599,31 @@ func _build_stage_card(s: Dictionary, parent: Control, pos: Vector2) -> void:
 	art.size = disp
 	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	inner.add_child(art)
+	# Size the ground shadow to this art: a little wider than the
+	# art, a flat ellipse under it (see _island_stylebox).
+	var sh_size := Vector2(disp.x + 20.0, disp.y * 0.38 + 10.0)
+	shadow.position = Vector2(art.position.x + disp.x * 0.5 - sh_size.x * 0.5, art.position.y + disp.y - 6.0 - sh_size.y * 0.5)
+	shadow.size = sh_size
+	# Floating orbs above the island (blue aura, 2026-11-26): 3
+	# small glowing dots, IN FRONT of the art (unlike the aura
+	# behind it), visible only when selected — like the reference's
+	# orbs floating in the sky above the island.
+	var dots: Array = []
+	for def in AURA_DOT_DEFS:
+		var center: Vector2 = def[0]
+		var dia: float = float(def[1])
+		var dot := TextureRect.new()
+		dot.name = "AuraOrb"
+		dot.texture = _glow_dot_texture(def[2])
+		dot.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		dot.stretch_mode = TextureRect.STRETCH_SCALE
+		dot.position = center - Vector2(dia, dia) * 0.5
+		dot.size = Vector2(dia, dia)
+		dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		dot.visible = false
+		inner.add_child(dot)
+		dots.append(dot)
+	_card_dots[sid] = dots
 	var art_bottom: float = art.position.y + disp.y
 	# Name banner overlaid on the art's lower part: no wider than
 	# the art (capped at 170px), dark translucent with a brass edge.
@@ -1150,9 +1668,14 @@ func _build_stage_card(s: Dictionary, parent: Control, pos: Vector2) -> void:
 	_card_panels[sid] = panel
 	_card_art[sid] = art
 	_card_glow[sid] = glow
+	_card_shadow[sid] = shadow
 	_card_name_labels[sid] = name_l
 	_card_state_labels[sid] = state_l
 	_card_badge_panels[sid] = badge
+	# Islands get the same strong press as the buttons (sink on
+	# press, spring on release — see _on_row_gui_input), a touch
+	# shallower than the launch button.
+	_wire_press(panel, 0.94, 2.0, 0.90)
 
 
 ## Dark translucent banner behind an overlaid island name: the
@@ -1243,13 +1766,19 @@ func _refresh_island_states() -> void:
 				art.modulate = Color.WHITE
 				if art is IslandArt:
 					(art as IslandArt).locked = false
-		# Selection highlight: the soft elliptical glow behind the
-		# art (fix round 2026-11-26) — no rectangular frame. The
+		# Selection highlight: the soft blue aura behind the art
+		# plus its floating orbs (2026-11-26 — see
+		# _selection_glow_texture) — no rectangular frame. The
 		# panel stylebox never changes on selection, so a state
 		# change can never resize an island.
 		var glow: TextureRect = _card_glow.get(sid)
 		if glow != null:
 			glow.visible = (sid == _selected_stage)
+		var dots: Array = _card_dots.get(sid, [])
+		for d in dots:
+			var dot: TextureRect = d as TextureRect
+			if dot != null:
+				dot.visible = (sid == _selected_stage)
 
 
 func _refresh_preview() -> void:
@@ -1303,12 +1832,17 @@ func _refresh_beads() -> void:
 func _on_row_gui_input(event: InputEvent, sid: String) -> void:
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
-		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
-			# Click sound + press effect on the island (polish
-			# round 2026-11-26), then select. The press feedback
-			# runs even for a locked stage — the click happened.
-			_press_feedback(_card_panels.get(sid, null) as Control)
-			_select_stage(sid)
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			var panel: Control = _card_panels.get(sid, null) as Control
+			if mb.pressed:
+				# Sink on press (strong press, 2026-11-26), then
+				# select. The press feedback runs even for a locked
+				# stage — the click happened.
+				_sink_feedback(panel)
+				_select_stage(sid)
+			else:
+				# Spring back + click sound on release.
+				_press_feedback(panel)
 
 
 func _select_stage(sid: String) -> void:
@@ -1326,6 +1860,13 @@ func _select_stage(sid: String) -> void:
 
 
 func _on_launch_pressed() -> void:
+	# A launch already in flight ignores further presses (the
+	# loading overlay covers the button once it shows, but this
+	# guard also makes a re-entrant / double press a no-op BEFORE
+	# launch_stage runs, so a second press can never deduct a
+	# second bead — bug 2 fix, 2026-11-26).
+	if _load_state == 1:
+		return
 	var sid: String = _selected_stage
 	var n: int = _gs.stage_number(sid)
 	if not _gs.is_stage_unlocked(n):
@@ -1334,10 +1875,172 @@ func _on_launch_pressed() -> void:
 	if _gs.beads_now() < 1:
 		_show_message("영혼구슬이 부족합니다 (광고를 보거나 기다리세요)")
 		return
+	# Bead deduction + unlock checks are EXACTLY as before
+	# (launch_stage first); only the scene switch changed — the
+	# battle now loads asynchronously behind a loading screen
+	# (bug 2 fix, 2026-11-26) instead of freezing on a synchronous
+	# change_scene_to_file + battle _ready().
 	if _gs.launch_stage(sid):
-		get_tree().change_scene_to_file("res://scenes/main.tscn")
+		_start_battle_load()
 	else:
 		_show_message("출전할 수 없습니다")
+
+
+# ---------------------------------------------------------------- battle loading screen (bug 2)
+
+## Spinning loading indicator (bug 2, 2026-11-26): a gold ring with
+## a fading tail, drawn once and cached — rotating the TextureRect
+## in _poll_battle_load makes the head sweep around. Same
+## generate-once pattern as the selection glow / island shadow.
+static var _spinner_texture: Texture2D = null
+
+
+static func _loading_spinner_texture() -> Texture2D:
+	if _spinner_texture != null:
+		return _spinner_texture
+	var size := 96
+	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var c: float = size * 0.5
+	var gold := Color(0.98, 0.83, 0.45)
+	for y in range(size):
+		for x in range(size):
+			var d: Vector2 = Vector2(float(x) - c, float(y) - c)
+			var r: float = d.length()
+			if r < 30.0 or r > 44.0:
+				continue
+			# Arc head at angle 0 (pointing right), fading tail over
+			# 270 degrees: alpha 1.0 at the head, ~0.08 at the tail.
+			var ang: float = fposmod(rad_to_deg(atan2(d.y, d.x)), 360.0)
+			var a: float = 0.08 if ang > 270.0 else 1.0 - (ang / 270.0) * 0.92
+			img.set_pixel(x, y, Color(gold.r, gold.g, gold.b, a))
+	_spinner_texture = ImageTexture.create_from_image(img)
+	return _spinner_texture
+
+
+## Full-screen loading overlay (bug 2): dim + spinning indicator +
+## "전장에 입장하는 중..." + progress bar + status line. Built once
+## in _ready (last root child, so topmost — above the recipe /
+## gallery / ad overlays), hidden until a launch starts. It is a
+## full-rect Control with the default STOP filter, so it also blocks
+## input to the lobby behind it while loading (no double launch).
+func _build_loading_overlay() -> void:
+	_loading_overlay = Control.new()
+	_loading_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_loading_overlay.visible = false
+	add_child(_loading_overlay)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.78)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_loading_overlay.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_loading_overlay.add_child(center)
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 18)
+	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	center.add_child(vbox)
+	_loading_spinner = TextureRect.new()
+	_loading_spinner.texture = _loading_spinner_texture()
+	_loading_spinner.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_loading_spinner.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_loading_spinner.custom_minimum_size = Vector2(96, 96)
+	_loading_spinner.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_loading_spinner.pivot_offset = Vector2(48, 48)
+	_loading_spinner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_child(_loading_spinner)
+	_loading_title = _make_label()
+	_loading_title.add_theme_font_override("font", FONT_KR_BOLD)
+	_loading_title.add_theme_font_size_override("font_size", 26)
+	_loading_title.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
+	_loading_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_loading_title.text = "전장에 입장하는 중..."
+	vbox.add_child(_loading_title)
+	_loading_bar = ProgressBar.new()
+	_loading_bar.custom_minimum_size = Vector2(420, 18)
+	_loading_bar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_loading_bar.min_value = 0.0
+	_loading_bar.max_value = 1.0
+	_loading_bar.value = 0.0
+	_loading_bar.show_percentage = false
+	_loading_bar.add_theme_stylebox_override("background", DesignTokens.stylebox(Color(0.10, 0.12, 0.17), DesignTokens.OUTLINE, 1, 9))
+	_loading_bar.add_theme_stylebox_override("fill", DesignTokens.stylebox(DesignTokens.BRASS, DesignTokens.BRASS_LIGHT, 0, 9))
+	vbox.add_child(_loading_bar)
+	_loading_pct_label = _make_label()
+	_loading_pct_label.add_theme_font_size_override("font_size", 15)
+	_loading_pct_label.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
+	_loading_pct_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_loading_pct_label.text = "전장을 불러오는 중입니다"
+	vbox.add_child(_loading_pct_label)
+
+
+## Start the async battle load (bug 2): show the loading screen
+## FIRST, let it actually render (two frames), then request the
+## battle scene on a background thread. The two-frame wait matters
+## on the single-threaded web build, where the threaded request can
+## still block the main thread — the loading screen must already be
+## on screen when the heavy work begins, or the user sees the same
+## frozen lobby as before. Progress + the scene switch live in
+## _poll_battle_load (called from _process while _load_state == 1).
+## Fire-and-forget: called from _on_launch_pressed without await;
+## the _load_state guard makes a double press a no-op.
+func _start_battle_load() -> void:
+	if _load_state == 1:
+		return
+	_load_state = 1
+	_loading_overlay.visible = true
+	_update_loading_progress(0.0)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if _load_state != 1:
+		return
+	var err: Error = ResourceLoader.load_threaded_request(BATTLE_SCENE_PATH)
+	if err != OK:
+		_load_state = 0
+		_loading_overlay.visible = false
+		_show_message("전장 입장 중 문제가 발생했습니다. 다시 시도해 주세요")
+		push_error("Lobby: load_threaded_request failed: %s" % str(err))
+
+
+## Poll the threaded battle load every frame while loading (bug 2):
+## spin the indicator, update the progress bar / status line, and
+## switch scenes the moment the load finishes. On a threaded build
+## the load runs on a background thread and the bar moves; on the
+## single-threaded web build the progress may jump 0 -> 1, but the
+## loading screen is already visible, so the user still gets
+## instant feedback instead of a frozen lobby.
+func _poll_battle_load(delta: float) -> void:
+	if _loading_spinner != null:
+		_loading_spinner.rotation += delta * 4.5
+	var prog: Array = [0.0]
+	var st: int = ResourceLoader.load_threaded_get_status(BATTLE_SCENE_PATH, prog)
+	_update_loading_progress(clampf(float(prog[0]), 0.0, 1.0))
+	if st == ResourceLoader.THREAD_LOAD_LOADED:
+		var packed: PackedScene = ResourceLoader.load_threaded_get(BATTLE_SCENE_PATH)
+		if packed == null:
+			_load_state = 0
+			_loading_overlay.visible = false
+			_show_message("전장 입장 중 문제가 발생했습니다. 다시 시도해 주세요")
+			push_error("Lobby: threaded load returned a null battle scene")
+			return
+		_load_state = 0
+		get_tree().change_scene_to_packed(packed)
+	elif st == ResourceLoader.THREAD_LOAD_FAILED:
+		_load_state = 0
+		_loading_overlay.visible = false
+		_show_message("전장 입장 중 문제가 발생했습니다. 다시 시도해 주세요")
+		push_error("Lobby: threaded load of the battle scene failed")
+
+
+func _update_loading_progress(p: float) -> void:
+	if _loading_bar != null:
+		_loading_bar.value = p
+	if _loading_pct_label != null:
+		if p >= 1.0:
+			_loading_pct_label.text = "전장 준비 완료!"
+		elif p > 0.0:
+			_loading_pct_label.text = "전장을 불러오는 중입니다... %d%%" % int(p * 100.0)
+		else:
+			_loading_pct_label.text = "전장을 불러오는 중입니다"
 
 
 # ---------------------------------------------------------------- ad test dialog

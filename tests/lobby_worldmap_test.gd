@@ -105,8 +105,17 @@ func _ready() -> void:
 		var g: TextureRect = glows[sid]
 		_check(g.visible == (sid == "stage-1"), "%s glow visible=%s (selected is stage-1)" % [sid, str(g.visible)])
 	var sel_panel: PanelContainer = card_panels["stage-1"]
-	var sb: StyleBoxFlat = sel_panel.get_theme_stylebox("panel") as StyleBoxFlat
-	_check(sb != null and sb.border_width_left == 0, "selected island has NO rectangular frame (border %s)" % str(sb.border_width_left if sb != null else -1))
+	# Black-square fix (2026-11-26): the island panel draws NOTHING
+	# (StyleBoxEmpty) — the old transparent StyleBoxFlat still drew
+	# a rectangular drop shadow that read as a black square behind
+	# the island. The only shadow is the soft elliptical texture.
+	var sb: StyleBox = sel_panel.get_theme_stylebox("panel")
+	_check(sb is StyleBoxEmpty, "selected island has NO backing panel at all (StyleBoxEmpty, got %s)" % str(sb.get_class() if sb != null else "none"))
+	var shadows: Dictionary = lobby.get("_card_shadow")
+	_check(shadows.size() == 10, "10 elliptical island shadows registered (got %d)" % shadows.size())
+	for sid in shadows.keys():
+		var sh: TextureRect = shadows[sid]
+		_check(sh != null and sh.texture != null, "%s has an elliptical ground shadow" % sid)
 	# Visual-size normalization: every island's art covers the same
 	# display AREA (equal-area sizing, not a common bounding box),
 	# stage 10 deliberately ~1.21x area (10% larger per dimension),

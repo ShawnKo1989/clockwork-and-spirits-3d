@@ -289,6 +289,10 @@ func _run_checks() -> void:
 	# fallback, feather shader, hover/press, preview crossfade.
 	await _run_polish_checks(lobby)
 
+	# --- Frame assembly + blue aura + black-square fix + strong
+	# press (2026-11-26, see _run_frame_checks).
+	await _run_frame_checks(lobby)
+
 	# --- Draw calls (M1 bar: < 200, same as battle).
 	await get_tree().process_frame
 	var draws: int = RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
@@ -410,6 +414,202 @@ func _run_polish_checks(lobby: Control) -> void:
 
 func _has_pressed_handler(btn: Button, method: String) -> bool:
 	for conn in btn.get_signal_connection_list("pressed"):
+		var c: Callable = conn.get("callable", Callable())
+		if c.is_valid() and str(c.get_method()) == method:
+			return true
+	return false
+
+
+## Frame assembly + blue aura + black-square fix + strong press
+## (2026-11-26). Border / name banner / gears load and sit in the
+## right order with the right tints; a null-texture apply falls back
+## to the unframed panel with no crash; the selected island wears
+## the pulsing blue aura + 3 orbs (no gold glow, no backing panel,
+## elliptical shadow only); the launch button sinks on button_down
+## and springs back on release.
+func _run_frame_checks(lobby: Control) -> void:
+	var panel: PanelContainer = lobby.get("_preview_panel")
+	_check(panel != null, "frame: preview panel registered (_preview_panel)")
+
+	# 1. The three frame textures exist and load.
+	var frame_paths: Array = [
+		"res://assets/art/lobby-ui/panel-border-frame.png",
+		"res://assets/art/lobby-ui/name-banner-frame.png",
+		"res://assets/art/lobby-ui/launch-gears.png",
+	]
+	for p in frame_paths:
+		_check(ResourceLoader.exists(p), "frame: art exists: %s" % p)
+		if ResourceLoader.exists(p):
+			var t: Texture2D = load(p) as Texture2D
+			_check(t != null, "frame: art loads: %s" % p)
+
+	# 2. Border: whole-panel TextureRect, mouse-transparent, warm
+	# tint, width-fit (320 wide -> 641 tall), above the panel
+	# subtree but below the info chip.
+	var border: TextureRect = lobby.get("_preview_border")
+	_check(border != null, "frame: border node exists (_preview_border)")
+	if border != null:
+		_check(border.texture != null, "frame: border texture loads")
+		_check(border.mouse_filter == Control.MOUSE_FILTER_IGNORE, "frame: border is mouse-transparent (never blocks clicks)")
+		_check(border.modulate == Lobby.BORDER_TINT, "frame: border harmony tint %s" % str(border.modulate))
+		_check(border.get_parent() == lobby, "frame: border is a root child (above the panel, below the chip)")
+		if panel != null:
+			var pr: Rect2 = panel.get_global_rect()
+			_check(absf(border.size.x - pr.size.x) < 2.0, "frame: border width fits panel width (%.1f vs %.1f)" % [border.size.x, pr.size.x])
+			_check(absf(border.size.y - pr.size.x * 707.0 / 353.0) < 2.0, "frame: border height is width-fit 353x707 (got %.1f)" % border.size.y)
+			_check(absf(border.position.y - (pr.position.y + (pr.size.y - border.size.y) * 0.5)) < 2.0, "frame: border centered vertically on the panel")
+	var chip: PanelContainer = lobby.get("_preview_overlay")
+	if chip != null and border != null:
+		_check(chip.get_parent() == lobby, "frame: info chip is a root child too")
+		_check(chip.get_index() > border.get_index(), "frame: info chip draws ABOVE the border (never covered by it)")
+		if panel != null:
+			var expect: Vector2 = panel.get_global_rect().position + Vector2(11, 11)
+			_check(chip.position.distance_to(expect) < 2.0, "frame: chip glued to art top-left (at %s, want %s)" % [str(chip.position), str(expect)])
+
+	# 3. Name banner: label is a child on top of the banner image,
+	# 20px gold, banner tinted.
+	var wrap: Control = lobby.get("_name_banner_wrap")
+	var banner: TextureRect = lobby.get("_name_banner")
+	var pv_name: Label = lobby.get("_preview_name")
+	_check(wrap != null, "frame: name banner wrap exists")
+	_check(banner != null and banner.texture != null, "frame: name banner texture loads")
+	if wrap != null and banner != null and pv_name != null:
+		_check(pv_name.get_parent() == wrap, "frame: name label is a child of the banner wrap (on top of the image)")
+		_check(banner.get_index() < pv_name.get_index(), "frame: banner draws BELOW the name text (z-order)")
+		_check(banner.modulate == Lobby.BANNER_TINT, "frame: banner harmony tint %s" % str(banner.modulate))
+		var fsz: int = pv_name.get_theme_font_size("font_size")
+		_check(fsz == 20, "frame: name on banner is 20px (got %d)" % fsz)
+		_check(absf(wrap.custom_minimum_size.x - 296.0) < 1.0 and absf(wrap.custom_minimum_size.y - 98.0) < 1.0, "frame: banner wrap is 296x98 (got %s)" % str(wrap.custom_minimum_size))
+
+	# 4. Gears: behind the plaque (index 0), plaque shrunk so the
+	# end gears peek out, gears tinted, launch text still on top.
+	var gears: TextureRect = lobby.get("_launch_gears")
+	var launch_wrap: Control = lobby.get("_launch_wrap")
+	var launch_frame: TextureRect = lobby.get("_launch_frame")
+	var launch_btn: Button = lobby.get("_launch_button")
+	_check(gears != null and gears.texture != null, "frame: gears texture loads")
+	if gears != null and launch_wrap != null and launch_frame != null:
+		_check(gears.get_parent() == launch_wrap, "frame: gears live in the launch wrap")
+		_check(gears.get_index() == 0, "frame: gears are index 0 (behind the plaque)")
+		_check(launch_frame.get_index() > gears.get_index(), "frame: plaque draws above the gears")
+		_check(gears.modulate == Lobby.GEARS_TINT, "frame: gears harmony tint %s" % str(gears.modulate))
+		_check(gears.size == Vector2(320, 107), "frame: gears are 320x107 (got %s)" % str(gears.size))
+		_check(launch_frame.size == Vector2(260, 86), "frame: plaque shrunk to 260x86 so gears peek out (got %s)" % str(launch_frame.size))
+		_check(gears.mouse_filter == Control.MOUSE_FILTER_IGNORE, "frame: gears are mouse-transparent")
+	if launch_btn != null and launch_frame != null:
+		_check(launch_btn.get_index() > launch_frame.get_index(), "frame: launch button is above the plaque (text never covered)")
+
+	# 5. Fallback: missing textures -> unframed panel, no crash;
+	# then restore the framed panel.
+	if lobby.has_method("_apply_preview_frames"):
+		# Whatever stage is selected now (the polish checks end on
+		# stage-4), the preview must keep showing it through the
+		# fallback — no crash, no blank panel.
+		var expect_name: String = str(lobby.get("_preview_name").text)
+		lobby.call("_apply_preview_frames", null, null, null)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		_check(lobby.get("_preview_border") == null, "frame fallback: no border node when its texture is missing")
+		_check(lobby.get("_name_banner_wrap") == null, "frame fallback: no banner wrap when its texture is missing")
+		_check(lobby.get("_launch_gears") == null, "frame fallback: no gears when their texture is missing")
+		var plain_name: Label = lobby.get("_preview_name")
+		var lower: VBoxContainer = lobby.get("_preview_lower_vbox")
+		_check(plain_name != null and plain_name.get_parent() == lower, "frame fallback: name label back in the lower vbox (plain, unframed)")
+		_check(plain_name != null and plain_name.get_theme_font_size("font_size") == 24, "frame fallback: plain name is 24px again")
+		var lf: TextureRect = lobby.get("_launch_frame")
+		_check(lf != null and lf.anchor_right == 1.0, "frame fallback: plaque back to full-rect without gears")
+		_check(plain_name != null and str(plain_name.text) == expect_name, "frame fallback: preview still shows '%s' (no crash, no blank panel)" % expect_name)
+		# Restore the framed panel for the remaining checks.
+		lobby.call("_apply_preview_frames", load("res://assets/art/lobby-ui/panel-border-frame.png"), load("res://assets/art/lobby-ui/name-banner-frame.png"), load("res://assets/art/lobby-ui/launch-gears.png"))
+		await get_tree().process_frame
+		await get_tree().process_frame
+		_check(lobby.get("_preview_border") != null, "frame fallback: border restores after re-apply")
+		_check(lobby.get("_name_banner_wrap") != null, "frame fallback: banner restores after re-apply")
+		_check(lobby.get("_launch_gears") != null, "frame fallback: gears restore after re-apply")
+	else:
+		_failures.append("lobby has no _apply_preview_frames method")
+		print("[FAIL] lobby has no _apply_preview_frames method")
+
+	# 6. Blue aura: 270x200 texture, visible only on the selected
+	# island, 3 orbs in front of the art, gentle pulse running.
+	var glows: Dictionary = lobby.get("_card_glow")
+	var dots_map: Dictionary = lobby.get("_card_dots")
+	_check(dots_map.size() == 10, "aura: 3-orb sets registered for 10 islands (got %d)" % dots_map.size())
+	for sid in glows.keys():
+		var g: TextureRect = glows[sid]
+		_check(g != null and g.texture != null, "aura: glow texture loads: %s" % sid)
+		if g != null and g.texture != null:
+			_check(g.texture.get_width() == 270 and g.texture.get_height() == 200, "aura: glow texture is 270x200, larger than the node (%s)" % str(sid))
+		_check(g != null and g.visible == (sid == str(lobby.get("_selected_stage"))), "aura: glow visible only on selected island (%s)" % sid)
+		var dots: Array = dots_map.get(sid, [])
+		_check(dots.size() == 3, "aura: 3 orbs on %s (got %d)" % [sid, dots.size()])
+		for d in dots:
+			var dot: TextureRect = d as TextureRect
+			_check(dot != null and dot.texture != null, "aura: orb texture loads on %s" % sid)
+			_check(dot != null and dot.visible == (sid == str(lobby.get("_selected_stage"))), "aura: orb visible only on selected island (%s)" % sid)
+	# Pulse: sample the selected glow's alpha over half a period —
+	# it must breathe (range > 0.05), proving the pulse runs.
+	var sel_glow: TextureRect = glows.get(str(lobby.get("_selected_stage")))
+	if sel_glow != null:
+		var samples: Array = []
+		for i in range(4):
+			samples.append(float(sel_glow.modulate.a))
+			await get_tree().create_timer(0.4).timeout
+		var lo: float = samples.min()
+		var hi: float = samples.max()
+		_check(hi - lo > 0.05, "aura: pulse breathes (alpha range %.2f-%.2f over 1.2s)" % [lo, hi])
+		_check(sel_glow.scale.x > 0.96 and sel_glow.scale.x < 1.05, "aura: pulse scale stays near 1.0 (got %.3f)" % sel_glow.scale.x)
+
+	# 7. Black-square fix: island panels draw NOTHING (empty
+	# stylebox — no rectangular shadow), each island has a soft
+	# elliptical shadow texture behind its art.
+	var card_panels: Dictionary = lobby.get("_card_panels")
+	var shadows: Dictionary = lobby.get("_card_shadow")
+	_check(shadows.size() == 10, "shadow: elliptical shadows registered for 10 islands (got %d)" % shadows.size())
+	for sid in card_panels.keys():
+		var p: PanelContainer = card_panels[sid]
+		var sb: StyleBox = p.get_theme_stylebox("panel")
+		_check(sb is StyleBoxEmpty, "shadow: %s island panel draws nothing (StyleBoxEmpty, no black square)" % sid)
+		var sh: TextureRect = shadows.get(sid)
+		_check(sh != null and sh.texture != null, "shadow: elliptical shadow texture on %s" % sid)
+		if sh != null:
+			var art: TextureRect = lobby.get("_card_art").get(sid)
+			_check(art != null and sh.get_index() < art.get_index(), "shadow: shadow sits BEHIND the art on %s" % sid)
+			# Flat ellipse sized to the art: a little wider than the
+			# art, ~0.38x the art's height (square islands are
+			# narrower than wide ones — compare to the art, not a
+			# fixed width).
+			_check(art != null and absf(sh.size.x - (art.size.x + 20.0)) < 2.0 and absf(sh.size.y - (art.size.y * 0.38 + 10.0)) < 2.0, "shadow: %s shadow is a flat ellipse sized to its art (%s vs art %s)" % [sid, str(sh.size), str(art.size if art != null else Vector2.ZERO)])
+			_check(sh.size.y < sh.size.x * 0.5, "shadow: %s shadow is flat (h %.1f < w/2 %.1f)" % [sid, sh.size.y, sh.size.x * 0.5])
+
+	# 8. Strong press: the launch button is wired for sink (down)
+	# + spring (up) + click (pressed); pressing it actually sinks
+	# to ~0.88 and 3px down, then springs back to 1.0.
+	_check(launch_btn != null and _has_signal_handler(launch_btn, "button_down", "_sink_feedback"), "press: launch button_down -> sink")
+	_check(launch_btn != null and _has_signal_handler(launch_btn, "button_up", "_release_feedback"), "press: launch button_up -> spring back")
+	_check(launch_btn != null and _has_pressed_handler(launch_btn, "_on_lobby_button_pressed"), "press: launch pressed -> click + spring (handler wired)")
+	var icon_btns: Array = lobby.get("_icon_buttons")
+	for ib in icon_btns:
+		var b: Button = _find_button_in(ib)
+		_check(b != null and _has_signal_handler(b, "button_down", "_sink_feedback"), "press: icon button_down -> sink")
+		_check(b != null and _has_signal_handler(b, "button_up", "_release_feedback"), "press: icon button_up -> spring back")
+	if launch_btn != null and launch_wrap != null:
+		var base_pos: Vector2 = launch_wrap.position
+		var base_scale: float = launch_wrap.scale.x
+		launch_btn.button_down.emit()
+		await get_tree().create_timer(0.15).timeout
+		_check(absf(launch_wrap.scale.x - 0.88) < 0.03, "press: launch sinks to ~0.88 on button_down (got %.3f, was %.3f)" % [launch_wrap.scale.x, base_scale])
+		_check(absf(launch_wrap.position.y - (base_pos.y + 3.0)) < 1.5, "press: launch moves down 3px on button_down (got %.1f, want %.1f)" % [launch_wrap.position.y, base_pos.y + 3.0])
+		launch_btn.button_up.emit()
+		await get_tree().create_timer(0.4).timeout
+		_check(absf(launch_wrap.scale.x - 1.0) < 0.03, "press: launch springs back to 1.0 on release (got %.3f)" % launch_wrap.scale.x)
+		_check(launch_wrap.position.distance_to(base_pos) < 1.5, "press: launch returns to its layout position on release (got %s, want %s)" % [str(launch_wrap.position), str(base_pos)])
+		var prof: Array = lobby.get("_press_profile").get(launch_wrap, [])
+		_check(prof.size() == 3 and absf(float(prof[0]) - 0.88) < 0.001 and absf(float(prof[1]) - 3.0) < 0.001, "press: launch uses the deepest profile (0.88 / 3px, got %s)" % str(prof))
+
+
+func _has_signal_handler(node: Object, signal_name: String, method: String) -> bool:
+	for conn in node.get_signal_connection_list(signal_name):
 		var c: Callable = conn.get("callable", Callable())
 		if c.is_valid() and str(c.get_method()) == method:
 			return true

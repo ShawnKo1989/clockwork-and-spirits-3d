@@ -194,6 +194,58 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   visible at the art's bottom edge; hover/click/crossfade feel is
   verified headlessly (paths + tweens + sound calls) and needs the
   user's hands to judge.
+- **Lobby frame assembly + icon/launch bug fixes (2026-11-26, GDD ch. 28):**
+  all in `scripts/lobby.gd` + new tests. (1) User-supplied frame images
+  assembled: panel border (`assets/art/lobby-ui/panel-border-frame.png`,
+  fixed transparent interior) overlays the whole preview panel at
+  320×641, mouse-transparent, info chip reparented above it; name banner
+  (296×98) with Godot-rendered stage name centered on top (20px gold);
+  launch gears (320×107) behind the launch plaque, plaque shrunk to
+  260×86 so big end gears peek out 30px each side; "출전" uncovered;
+  null-guarded fallback to the unframed panel. Color-harmony tints in
+  code: BORDER_TINT (1.06, 1.0, 0.84), GEARS_TINT (1.16, 1.14, 1.10),
+  BANNER_TINT (1.03, 1.0, 0.94). (2) Selected-island glow is now a
+  dreamy cyan-blue radial aura (generated 270×200 over the 230×166
+  island node) + 3 glowing orbs above the island, ~2.4s pulse — replaces
+  the gold glow. (3) Black-square fix: island panel StyleBoxFlat shadow
+  → StyleBoxEmpty + soft elliptical ground-shadow texture per island.
+  (4) Stronger press: launch sinks to 0.88 scale + 3px down in 0.07s
+  with brightness dip 0.82; other lobby buttons 0.92 + 2px, dip 0.88;
+  islands 0.94 + 2px, dip 0.90; spring back with ~1.04 overshoot then
+  settle in ~0.2s + click sound. (5) BUG 1 — icon buttons: the old
+  `_make_icon_button` put the Button inside the VBox wrap so only part
+  of the column was clickable (live: icon dead, label worked; headless
+  reproduced the inverse, consistent with a web input-coordinate offset
+  on the 56px top-edge target). Fix: root is now a plain Control sized
+  to content with icon + label as mouse-IGNORE visuals below ONE
+  invisible Button covering the entire column, added last (topmost);
+  measured Button rect == root rect for all three (ad 212×106, recipe
+  56×106, gallery 64×106). Verified by new `tests/lobby_click_test.gd`
+  (LOBBY_CLICK_OK, 23 checks — real clicks at icon center and label
+  center of all three). (6) BUG 2 — launch freeze: `_on_launch_pressed`
+  now keeps unlock/bead checks + `launch_stage()` first, then
+  `_start_battle_load()`: loading overlay (full-screen dim + gold-ring
+  spinner + "전장에 입장하는 중..." + progress bar) shown immediately,
+  2 frames awaited so it renders, then
+  `ResourceLoader.load_threaded_request("res://scenes/main.tscn")`
+  polled in `_process`, `change_scene_to_packed` on LOADED. Double-press
+  guard sits at the top of `_on_launch_pressed` before `launch_stage`
+  (a second press cannot deduct another bead). Measured:
+  overlay visible 20ms after press (before: 1,493ms to first battle
+  frame, no feedback); total load ~1.2s headless (battle 1,236ms, first
+  frame 1,242ms), still seconds on web but with instant feedback.
+  Verified by new `tests/lobby_launch_test.gd` (LAUNCH_TEST_OK).
+  Honest caveat: `battle.gd _ready()` is still fully synchronous —
+  splitting it is out of scope. Re-verified: `tests/lobby_probe.gd`
+  LOBBY_PROBE_OK (442), `tests/lobby_worldmap_test.tscn` LOBBY_PROBE_OK
+  (136), `tests/smoke_test.gd` SMOKE_TEST_OK; real-render draw calls
+  **140 / 130** (was 134/124, +6 for frames + aura, still <200);
+  renders re-shot at `~/workspace/lobby-verification/lobby_shot.png`,
+  `lobby_shot_cleared.png`, `lobby_shot_stage10.png`. Honest gaps
+  (GDD ch. 28): blue aura reads clearly on bright islands (S1) but is
+  faint against dark S10 art; icon-button fix needs the user's live
+  check on the real Pages link; launch total time on web still needs
+  the user's check.
 - **Balance pass (2026-11-25, Stage-1 playtest feedback):** economy
   loosened — start mana 90 → 105, wave-clear bonus base 14 → 18, kill
   rewards basic/fast 1 → 2, tank/special 2 → 3 (first fusion ~waves
