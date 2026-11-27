@@ -6,10 +6,15 @@ extends Node
 ##     res://tests/lobby_shot.tscn
 ## (see tools/lobby_shot.sh — same pattern as the Stage 1 sprite
 ## verification, which captured the battle viewport this way.)
-## Captures two frames into ~/workspace/lobby-verification/:
+## Captures frames into ~/workspace/lobby-verification/:
 ##   lobby_shot.png          fresh save, stage 1 selected
 ##   lobby_shot_cleared.png  stages 1-2 cleared, stage 3 selected
 ##     (shows 클리어 banners + selection glow + a locked node)
+##   lobby_shot_stage10.png  stage 10 selected (dark concept art +
+##     chip readability)
+##   lobby_shot_stage6.png   stage 6 selected (final lobby change
+##     2026-11-26: the longest gimmick line, "봉인된 슬롯 16개
+##     (마력석 30에 해제)", proves the centered chip fits)
 ## Prints LOBBY_SHOT_OK on success. The GameState save is snapshotted
 ## and restored on exit.
 
@@ -84,12 +89,25 @@ func _ready() -> void:
 	await get_tree().process_frame
 	var ok3: bool = _capture(OUT_DIR + "/lobby_shot_stage10.png")
 
+	# Fourth shot: stage 6 selected (longest gimmick line — the
+	# centered chip's wrap/fit proof for the final lobby change).
+	_gs.cleared_stages = ["stage-1", "stage-2", "stage-3", "stage-4", "stage-5"]
+	_gs.selected_stage = "stage-6"
+	if lobby.has_method("_refresh_stage_rows"):
+		lobby.call("_refresh_stage_rows")
+	if lobby.has_method("_select_stage"):
+		lobby.call("_select_stage", "stage-6")
+	await get_tree().create_timer(0.5).timeout
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var ok4: bool = _capture(OUT_DIR + "/lobby_shot_stage6.png")
+
 	_restore()
-	if ok1 and ok2 and ok3:
+	if ok1 and ok2 and ok3 and ok4:
 		print("LOBBY_SHOT_OK")
 		get_tree().quit(0)
 	else:
-		print("LOBBY_SHOT_FAIL: shot1=%s shot2=%s shot3=%s" % [str(ok1), str(ok2), str(ok3)])
+		print("LOBBY_SHOT_FAIL: shot1=%s shot2=%s shot3=%s shot4=%s" % [str(ok1), str(ok2), str(ok3), str(ok4)])
 		get_tree().quit(1)
 
 

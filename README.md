@@ -134,12 +134,15 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   the same 1920×1280 terrain the battle uses), full-bleed across the
   panel (TextureRect `STRETCH_KEEP_ASPECT_COVERED`, panel stylebox
   content margins 0, 1px margin so the brass border stays visible),
-  with a dark-translucent info chip overlaid top-left: drawn 5-point
-  polygon stars (`StarRow`, no emoji / no ★ glyph — font coverage)
-  + difficulty label + "N웨이브 · 입구 M개" (from `data/stages.json`)
-  + a one-line gimmick (S3 제단 +20%, S5 고지대 사거리 −15%, S6 봉인
-  슬롯 16개/30마력석, S8 서리 5웨이브마다 6슬롯 공속 ×0.6; other
-  stages "기믹 없음"). The art wrap is min 240 tall + EXPAND_FILL so
+  with a dark-translucent info chip (drawn 5-point polygon stars
+  (`StarRow`, no emoji / no ★ glyph — font coverage) + difficulty
+  label + "N웨이브 · 입구 M개" (from `data/stages.json`) + a one-line
+  gimmick (S3 제단 +20%, S5 고지대 사거리 −15%, S6 봉인 슬롯 16개/30마력석,
+  S8 서리 5웨이브마다 6슬롯 공속 ×0.6; other stages "기믹 없음"). The chip
+  was first overlaid top-left on the art; the final lobby change
+  (2026-11-26, see the note below) moved it to centered in the panel
+  directly above the name banner, art fully uncovered. The art wrap is
+  min 200 tall (was 240 before the chip move) + EXPAND_FILL so
   the art claims the panel's spare height and the launch button stays
   at the bottom. The difficulty table is a **PROPOSAL, not
   user-approved** (stars 1,1,2,2,3,3,4,4,5,5; labels 가장 쉬움 /
@@ -198,7 +201,9 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   all in `scripts/lobby.gd` + new tests. (1) User-supplied frame images
   assembled: panel border (`assets/art/lobby-ui/panel-border-frame.png`,
   fixed transparent interior) overlays the whole preview panel at
-  320×641, mouse-transparent, info chip reparented above it; name banner
+  320×641, mouse-transparent, info chip reparented above it (superseded
+  2026-11-26: the chip now lives in the preview vbox, centered above the
+  name banner — see the final-change note below); name banner
   (296×98) with Godot-rendered stage name centered on top (20px gold);
   launch gears (320×107) behind the launch plaque, plaque shrunk to
   260×86 so big end gears peek out 30px each side; "출전" uncovered;
@@ -303,6 +308,35 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   **140 / 130** at both 1280×720 and 1600×900 (unchanged); renders at
   `~/workspace/lobby-verification/lobby_shot_1280.png`,
   `lobby_shot_1600.png` (+ cleared/stage10 variants).
+- **Lobby info chip moved — FINAL lobby change (2026-11-26, GDD ch. 29
+  §29.9):** the user declared this the really last lobby change
+  ("이제 진짜 최종이야. 로비는."). One layout move only, in
+  `scripts/lobby.gd`: the preview panel's info chip (drawn stars +
+  difficulty label + waves/entrances/gimmick, same dark-translucent
+  style, same content, same difficulty proposal 1,1,2,2,3,3,4,4,5,5)
+  moved from overlaid top-left on the concept art to a normal child of
+  the preview vbox, horizontally centered in the 320px panel (296 wide,
+  same as the name banner) directly above the name banner, between the
+  art and the banner — the art is fully uncovered now. The art
+  (EXPAND_FILL) gives up the chip's height, so nothing overlaps and the
+  panel never overflows; art min height 240 → 200 to make room. The info
+  label autowraps, so the longest gimmick line (S6 "봉인된 슬롯 16개
+  (마력석 30에 해제)") fits inside the 296px chip — verified on one line
+  in the stage-6 render. `_refresh_preview()` no longer re-measures the
+  chip by hand; `_layout_preview_frame()` positions the border only.
+  Re-verified: `tests/lobby_probe.gd` LOBBY_PROBE_OK (483, incl. new
+  `_run_chip_checks` for stage 1 + stage 6: centered ±2px, no overlap
+  with art or banner, lower block inside the panel),
+  `tests/lobby_worldmap_test.tscn` LOBBY_PROBE_OK (136),
+  `tests/lobby_click_test.tscn` LOBBY_CLICK_OK (23),
+  `tests/lobby_launch_test.tscn` LAUNCH_TEST_OK (14),
+  `tests/smoke_test.gd` SMOKE_TEST_OK; real-render draw calls
+  **140 / 130** at both 1280×720 and 1600×900 (unchanged); renders at
+  `~/workspace/lobby-verification/720p/lobby_shot.png` (stage 1) and
+  `lobby_shot_stage6.png` (stage 6) + `900p/` 1600×900 variants.
+  Nothing else touched: name banner, waves line, launch button, frame,
+  gradient, gears, BGM, blue aura, islands, dotted path, logo,
+  hover/press effects, launch loading screen, recipe/gallery.
 - **Balance pass (2026-11-25, Stage-1 playtest feedback):** economy
   loosened — start mana 90 → 105, wave-clear bonus base 14 → 18, kill
   rewards basic/fast 1 → 2, tank/special 2 → 3 (first fusion ~waves

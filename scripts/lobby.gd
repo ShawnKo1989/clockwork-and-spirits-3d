@@ -55,16 +55,19 @@ extends Control
 ## FULL-BLEED across the panel width, cover-fit center-cropped,
 ## with a canvas_item feather shader fading the art's edges into
 ## the panel (see PREVIEW_FEATHER_SHADER_CODE) and a
-## dark-translucent info chip overlaid top-left (drawn difficulty
-## stars + label, waves / entrances / gimmick). The chip is a
-## separate node above the art: the shader never touches it, so it
-## stays fully opaque. The island miniature is gone from the panel
-## (it stays on the map itself). Below the art: stage name, waves +
-## clear status, golden launch frame — unchanged.
+## dark-translucent info chip (drawn difficulty stars + label,
+## waves / entrances / gimmick) centered in the panel DIRECTLY
+## ABOVE the stage name banner — between the art and the banner,
+## never overlaying the art (final lobby change 2026-11-26). The
+## chip is a normal child of the preview vbox, so the shader never
+## touches it and it stays fully opaque. The island miniature is
+## gone from the panel (it stays on the map itself). Below the
+## chip: stage name, waves + clear status, golden launch frame —
+## unchanged.
 ## FRAME ASSEMBLY (2026-11-26, frame fix 2026-11-26): the panel
 ## wears the user-supplied portrait border frame over the whole
 ## panel (a root-level NinePatchRect fitted to the panel's EXACT
-## rect, above the art but below the info chip, mouse IGNORE),
+## rect, above the panel subtree, mouse IGNORE),
 ## the stage name renders on the steel name-banner image
 ## (20px gold), and the gear row sits behind the launch plaque,
 ## larger than the panel and half-cropped at its edges — see
@@ -628,9 +631,9 @@ func _process(delta: float) -> void:
 	if _refresh_timer >= 1.0:
 		_refresh_timer = 0.0
 		_refresh_beads()
-	# Preview frame + info chip track the panel rect (a window
-	# resize moves the panel — the border frame and the chip are
-	# root-level children, see _layout_preview_frame).
+	# Preview frame tracks the panel rect (a window resize moves
+	# the panel — the border frame is a root-level child, see
+	# _layout_preview_frame).
 	if _preview_panel != null:
 		var r: Rect2 = _preview_panel.get_global_rect()
 		if r != _preview_frame_rect:
@@ -803,8 +806,7 @@ func _load_texture(path: String) -> Texture2D:
 ## panel instead of a broken one. The probe exercises this directly
 ## with (null, null, null) and then restores the real textures.
 ##  * border: a NinePatchRect over the WHOLE preview panel, a direct
-##    child of the lobby root (above the panel subtree, below the
-##    info chip — see the layering note at the end of _build_ui).
+##    child of the lobby root (above the panel subtree).
 ##    The texture is cropped to its opaque bbox first (see
 ##    _cropped_frame_texture) and the NinePatch is expanded
 ##    outward from the panel's rect by the thin gold line's
@@ -844,10 +846,6 @@ func _apply_preview_frames(border_tex: Texture2D, banner_tex: Texture2D, gears_t
 		border.modulate = BORDER_TINT
 		add_child(border)
 		_preview_border = border
-		# Keep the info chip on top of the frame (see the layering
-		# note at the end of _build_ui).
-		if _preview_overlay != null and _preview_overlay.get_parent() == self:
-			move_child(_preview_overlay, get_child_count() - 1)
 		_layout_preview_frame()
 	# --- Name banner (replaces the plain name label area).
 	if _preview_name != null and _preview_name.get_parent() != null:
@@ -931,15 +929,17 @@ func _apply_preview_frames(border_tex: Texture2D, banner_tex: Texture2D, gears_t
 		_launch_frame.set_anchors_preset(Control.PRESET_FULL_RECT)
 
 
-## Keep the border frame wrapped on the preview panel and the info
-## chip glued to the art's top-left (panel-global + (11,11)). Called
+## Keep the border frame wrapped on the preview panel. Called
 ## once the panel is laid out and whenever its rect changes (see
 ## _process) — a window resize moves the panel. The frame is a
 ## NinePatchRect expanded outward from the panel's rect by the thin
 ## gold line's insets (FRAME_LINE_INSET_*, thin-line refinement
 ## 2026-11-26): the LINE lands exactly on the panel edge at any
 ## window size — the texture's own outer edge overhangs the panel
-## by those few pixels instead.
+## by those few pixels instead. (Final lobby change 2026-11-26:
+## the info chip is no longer positioned here — it lives in the
+## preview vbox between the art and the name banner, laid out by
+## the container, centered and clear of the frame.)
 func _layout_preview_frame() -> void:
 	if _preview_panel == null:
 		return
@@ -950,8 +950,6 @@ func _layout_preview_frame() -> void:
 	if _preview_border != null and is_instance_valid(_preview_border):
 		_preview_border.position = r.position - FRAME_LINE_INSET_TOP_LEFT
 		_preview_border.size = r.size + FRAME_LINE_INSET_TOP_LEFT + FRAME_LINE_INSET_BOTTOM_RIGHT
-	if _preview_overlay != null and _preview_overlay.get_parent() == self:
-		_preview_overlay.position = r.position + Vector2(11, 11)
 
 
 ## Crop the border-frame texture to its opaque bbox (frame fix
@@ -1491,9 +1489,12 @@ func _build_ui() -> void:
 	# the panel. The panel stylebox has 0 content margins so the art
 	# touches the panel edges; a 1px MarginContainer around the art
 	# keeps the brass border visible at the rounded corners. The info
-	# chip (stars + difficulty + waves/entrances/gimmick) is overlaid
-	# on the art's top-left. Below the art, in a padded inner vbox:
-	# stage name, waves + clear status, launch frame — unchanged.
+	# chip (stars + difficulty + waves/entrances/gimmick) sits
+	# centered in the panel directly above the name banner, between
+	# the art and the banner — the art is fully uncovered (final
+	# lobby change 2026-11-26). Below the chip, in a padded inner
+	# vbox: stage name, waves + clear status, launch frame —
+	# unchanged.
 	var preview_panel := PanelContainer.new()
 	preview_panel.custom_minimum_size = Vector2(320, 0)
 	_preview_panel = preview_panel
@@ -1501,15 +1502,17 @@ func _build_ui() -> void:
 	# supersedes the navy SURFACE stylebox) + clipping: the
 	# launch gears overflow the panel sideways on purpose and
 	# the panel cuts them off at its edges (see _apply_preview_
-	# frames). The border frame and info chip are root-level
-	# siblings, so clipping the panel never touches them.
+	# frames). The border frame is a root-level sibling, so
+	# clipping the panel never touches it; the info chip is a
+	# normal child of the preview vbox (final lobby change
+	# 2026-11-26), inside the panel's clip.
 	preview_panel.clip_contents = true
 	preview_panel.add_theme_stylebox_override("panel", _preview_panel_stylebox())
 	main.add_child(preview_panel)
 	var preview_vbox := VBoxContainer.new()
 	preview_vbox.add_theme_constant_override("separation", 0)
 	preview_panel.add_child(preview_vbox)
-	# Art wrap: full panel width, min 240 tall, expand-fills the
+	# Art wrap: full panel width, min 200 tall, expand-fills the
 	# panel height. The TextureRect is COVERED (center crop) so the
 	# 1920x1280 art fills the area with no letterboxing.
 	var art_margin := MarginContainer.new()
@@ -1525,7 +1528,7 @@ func _build_ui() -> void:
 	art_margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	preview_vbox.add_child(art_margin)
 	var art_wrap := Control.new()
-	art_wrap.custom_minimum_size = Vector2(0, 240)
+	art_wrap.custom_minimum_size = Vector2(0, 200)
 	art_wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	art_wrap.clip_contents = true
 	art_margin.add_child(art_wrap)
@@ -1535,26 +1538,45 @@ func _build_ui() -> void:
 	_preview_art.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_preview_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	# Feather shader (polish round 2026-11-26): soft-fades the
-	# art's edges into the panel. The info chip below is a separate
-	# sibling node, so the shader never touches it.
+	# art's edges into the panel. The info chip is a separate node
+	# in the vbox below, so the shader never touches it.
 	_preview_art.material = _make_preview_fade_material()
 	art_wrap.add_child(_preview_art)
-	# Info chip overlaid top-left on the art: drawn stars +
-	# difficulty label on the first row, waves / entrances / gimmick
-	# below. The chip sizes to its content (see _refresh_preview,
-	# which re-measures after every text change); it ignores the
-	# mouse so it never blocks clicks on the panel.
+	# Info chip, CENTERED in the panel directly ABOVE the stage
+	# name banner (final lobby change 2026-11-26 — it used to be
+	# overlaid top-left on the art; the art is fully uncovered
+	# now). The chip is a normal child of the preview vbox, in
+	# flow between the art and the lower block: the art (EXPAND_
+	# FILL) gives up the chip's height, so nothing overlaps and
+	# the panel never overflows — the art min height dropped
+	# 240 -> 200 to make room. The chip is 296 wide (same as the
+	# name banner below it, 12px clear of the panel edges on both
+	# sides) and centered; its content is centered too (stars +
+	# difficulty row centered, info lines centered), and the info
+	# label autowraps so the longest gimmick line (stage 6,
+	# "봉인된 슬롯 16개 (마력석 30에 해제)") fits inside 296px
+	# instead of overflowing. It ignores the mouse so it never
+	# blocks clicks on the panel.
+	var chip_margin := MarginContainer.new()
+	chip_margin.add_theme_constant_override("margin_left", 0)
+	chip_margin.add_theme_constant_override("margin_right", 0)
+	chip_margin.add_theme_constant_override("margin_top", 8)
+	chip_margin.add_theme_constant_override("margin_bottom", 2)
+	chip_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	preview_vbox.add_child(chip_margin)
 	_preview_overlay = PanelContainer.new()
 	_preview_overlay.add_theme_stylebox_override("panel", _info_chip_stylebox())
-	_preview_overlay.position = Vector2(10, 10)
+	_preview_overlay.custom_minimum_size = Vector2(296, 0)
+	_preview_overlay.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_preview_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	art_wrap.add_child(_preview_overlay)
+	chip_margin.add_child(_preview_overlay)
 	var chip_vbox := VBoxContainer.new()
 	chip_vbox.add_theme_constant_override("separation", 4)
 	chip_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_preview_overlay.add_child(chip_vbox)
 	var diff_row := HBoxContainer.new()
 	diff_row.add_theme_constant_override("separation", 8)
+	diff_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	diff_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	chip_vbox.add_child(diff_row)
 	_preview_stars = StarRow.new()
@@ -1569,9 +1591,11 @@ func _build_ui() -> void:
 	_preview_overlay_info = _make_label()
 	_preview_overlay_info.add_theme_font_size_override("font_size", 14)
 	_preview_overlay_info.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
+	_preview_overlay_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_preview_overlay_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_preview_overlay_info.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	chip_vbox.add_child(_preview_overlay_info)
-	# Below the art: padded inner vbox — name, waves + status,
+	# Below the chip: padded inner vbox — name, waves + status,
 	# launch frame, message. Unchanged from before the redesign.
 	var lower_margin := MarginContainer.new()
 	lower_margin.add_theme_constant_override("margin_left", 12)
@@ -1658,19 +1682,15 @@ func _build_ui() -> void:
 	_message_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	lower_vbox.add_child(_message_label)
 
-	# Preview-frame layering (assembly 2026-11-26): the info chip
-	# leaves art_wrap for the lobby root so it can sit ABOVE the
-	# panel border frame (the frame is also a root child, added by
-	# _apply_preview_frames below). Layer order on the root: panel
-	# subtree (art, name, launch) < border frame < info chip. The
-	# chip's position is panel-global + (11,11) — art_wrap sits at
-	# panel (1,1) and the chip at art_wrap (10,10) — and is kept in
-	# place by _layout_preview_frame() (first frame + every resize).
-	if _preview_overlay != null and _preview_overlay.get_parent() != null:
-		_preview_overlay.get_parent().remove_child(_preview_overlay)
-		add_child(_preview_overlay)
 	# Frame assembly: border + name banner + launch gears, each
 	# falling back to the unframed panel when its texture is missing.
+	# (Final lobby change 2026-11-26: the info chip no longer
+	# leaves the panel for the lobby root — it lives in the preview
+	# vbox between the art and the name banner, so there is no
+	# root-level layering with the border frame anymore. The border
+	# is a root child above the whole panel subtree; the chip sits
+	# 12px clear of the panel edges, so the frame's thin gold line
+	# never crosses it.)
 	_apply_preview_frames(
 		_load_texture(str(UI_ART["panel_border"])),
 		_load_texture(str(UI_ART["name_banner"])),
@@ -1871,8 +1891,10 @@ func _name_banner_stylebox() -> StyleBoxFlat:
 
 
 ## Dark translucent chip behind the preview-panel info overlay: the
-## chip sits ON the battlefield art, so the stars + text need their
-## own readable background (same fill as the name banner, roomier
+## chip sits on the warm brown panel gradient between the art and
+## the name banner (final lobby change 2026-11-26 — it used to sit
+## ON the battlefield art), so the stars + text need their own
+## readable background (same fill as the name banner, roomier
 ## padding for two text rows).
 func _info_chip_stylebox() -> StyleBoxFlat:
 	var sb: StyleBoxFlat = DesignTokens.stylebox(Color(0.07, 0.08, 0.11, 0.82), DesignTokens.BRASS, 1, 8)
@@ -1981,12 +2003,14 @@ func _refresh_preview() -> void:
 		_preview_art.modulate = Color.WHITE
 	_preview_name.text = "%d. %s" % [n, str(s.get("name", _selected_stage))]
 	_preview_info.text = "%d웨이브 · %s" % [int(s.get("totalWaves", 10)), _stage_state_text(_selected_stage, n)]
-	# Info chip on the art (top-left): drawn stars + difficulty
-	# label, then waves / entrances / gimmick. Entrance count comes
-	# from the stage's own paths in data/stages.json (1/1/1/1/2/2/2/
-	# 3/3/3); the gimmick line from its modifiers (see
-	# stage_gimmick_text). The chip is NOT in a container, so its
-	# size is re-measured here after every text change.
+	# Info chip centered above the name banner (final lobby change
+	# 2026-11-26): drawn stars + difficulty label, then waves /
+	# entrances / gimmick. Entrance count comes from the stage's
+	# own paths in data/stages.json (1/1/1/1/2/2/2/3/3/3); the
+	# gimmick line from its modifiers (see stage_gimmick_text).
+	# The chip IS in a container now (preview vbox, 296 wide), so
+	# its size is automatic — no manual re-measure here; the info
+	# label autowraps if a gimmick line ever outgrows the chip.
 	if _preview_stars != null and _preview_diff_label != null and _preview_overlay_info != null:
 		var diff: Array = STAGE_DIFFICULTY.get(n, [1, "보통"])
 		_preview_stars.stars = int(diff[0])
@@ -1994,8 +2018,6 @@ func _refresh_preview() -> void:
 		var paths: Array = s.get("paths", [])
 		var entrances: int = maxi(1, paths.size())
 		_preview_overlay_info.text = "%d웨이브 · 입구 %d개\n%s" % [int(s.get("totalWaves", 10)), entrances, stage_gimmick_text(s)]
-	if _preview_overlay != null:
-		_preview_overlay.size = _preview_overlay.get_combined_minimum_size()
 
 
 func _refresh_beads() -> void:

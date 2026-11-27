@@ -295,6 +295,10 @@ func _run_checks() -> void:
 	# press (2026-11-26, see _run_frame_checks).
 	await _run_frame_checks(lobby)
 
+	# --- Info chip centered above the name banner (final lobby
+	# change 2026-11-26, see _run_chip_checks).
+	await _run_chip_checks(lobby)
+
 	# --- Lobby BGM (2026-11-26, see _run_bgm_checks).
 	await _run_bgm_checks(lobby)
 
@@ -460,7 +464,7 @@ func _run_frame_checks(lobby: Control) -> void:
 		_check(border.texture != null, "frame: border texture loads")
 		_check(border.mouse_filter == Control.MOUSE_FILTER_IGNORE, "frame: border is mouse-transparent (never blocks clicks)")
 		_check(border.modulate == Lobby.BORDER_TINT, "frame: border harmony tint %s" % str(border.modulate))
-		_check(border.get_parent() == lobby, "frame: border is a root child (above the panel, below the chip)")
+		_check(border.get_parent() == lobby, "frame: border is a root child (above the panel subtree)")
 		_check(border.patch_margin_left == Lobby.FRAME_PATCH_MARGIN_SIDE and border.patch_margin_right == Lobby.FRAME_PATCH_MARGIN_SIDE, "frame: border patch side margins keep the corner gears undistorted (got %d/%d)" % [border.patch_margin_left, border.patch_margin_right])
 		_check(border.patch_margin_top == Lobby.FRAME_PATCH_MARGIN_TOP_BOTTOM and border.patch_margin_bottom == Lobby.FRAME_PATCH_MARGIN_TOP_BOTTOM, "frame: border patch top/bottom margins keep the bands undistorted (got %d/%d)" % [border.patch_margin_top, border.patch_margin_bottom])
 		if border.texture != null:
@@ -473,13 +477,18 @@ func _run_frame_checks(lobby: Control) -> void:
 			var want: Rect2 = Rect2(pr.position - Lobby.FRAME_LINE_INSET_TOP_LEFT, pr.size + Lobby.FRAME_LINE_INSET_TOP_LEFT + Lobby.FRAME_LINE_INSET_BOTTOM_RIGHT)
 			_check(border.get_global_rect() == want, "frame: border expanded so the thin gold line sits ON the panel edge (border %s vs want %s)" % [str(border.get_global_rect()), str(want)])
 			_check(panel.clip_contents, "frame: panel clips so the oversized gears are cut at its edges")
+	# Final lobby change 2026-11-26: the info chip is NO LONGER a
+	# root child overlaid top-left on the art — it lives in the
+	# preview vbox, centered in the panel directly above the name
+	# banner. The border is the only root-level frame node now;
+	# the chip sits 12px clear of the panel edges, so the frame's
+	# thin gold line never crosses it. Geometry is asserted in
+	# _run_chip_checks below (stage 1 + stage 6).
 	var chip: PanelContainer = lobby.get("_preview_overlay")
-	if chip != null and border != null:
-		_check(chip.get_parent() == lobby, "frame: info chip is a root child too")
-		_check(chip.get_index() > border.get_index(), "frame: info chip draws ABOVE the border (never covered by it)")
-		if panel != null:
-			var expect: Vector2 = panel.get_global_rect().position + Vector2(11, 11)
-			_check(chip.position.distance_to(expect) < 2.0, "frame: chip glued to art top-left (at %s, want %s)" % [str(chip.position), str(expect)])
+	_check(chip != null, "frame: info chip exists (_preview_overlay)")
+	if chip != null:
+		_check(chip.get_parent() != lobby, "frame: info chip is NOT a root child anymore (it lives in the preview vbox)")
+		_check(chip.material == null, "frame: info chip has NO shader (stays opaque)")
 
 	# 3. Name banner: label is a child on top of the banner image,
 	# 20px gold, banner tinted.
@@ -636,6 +645,63 @@ func _run_frame_checks(lobby: Control) -> void:
 		_check(launch_wrap.position.distance_to(base_pos) < 1.5, "press: launch returns to its layout position on release (got %s, want %s)" % [str(launch_wrap.position), str(base_pos)])
 		var prof: Array = lobby.get("_press_profile").get(launch_wrap, [])
 		_check(prof.size() == 3 and absf(float(prof[0]) - 0.88) < 0.001 and absf(float(prof[1]) - 3.0) < 0.001, "press: launch uses the deepest profile (0.88 / 3px, got %s)" % str(prof))
+
+
+## Info chip position (final lobby change 2026-11-26): the chip
+## (stars + difficulty + waves/entrances/gimmick) is centered in
+## the 320px preview panel DIRECTLY ABOVE the stage name banner,
+## between the art and the banner — never overlaying the art. The
+## art is fully uncovered; the chip fits the panel width; nothing
+## overlaps; the panel does not overflow (lower block ends inside
+## the panel). Checked for stage 1 and for stage 6, whose gimmick
+## line ("봉인된 슬롯 16개 (마력석 30에 해제)") is the longest.
+func _run_chip_checks(lobby: Control) -> void:
+	var panel: PanelContainer = lobby.get("_preview_panel")
+	var art: TextureRect = lobby.get("_preview_art")
+	var chip: PanelContainer = lobby.get("_preview_overlay")
+	var info: Label = lobby.get("_preview_overlay_info")
+	var banner: Control = lobby.get("_name_banner_wrap")
+	var lower: VBoxContainer = lobby.get("_preview_lower_vbox")
+	_check(panel != null and art != null and chip != null and info != null and banner != null and lower != null, "chip: panel/art/chip/info/banner/lower nodes all registered")
+	if panel == null or art == null or chip == null or info == null or banner == null or lower == null:
+		return
+	# Same dark-translucent style, same content, fully opaque.
+	var sb: StyleBox = chip.get_theme_stylebox("panel")
+	_check(sb is StyleBoxFlat, "chip: stylebox is the dark-translucent StyleBoxFlat (unchanged style)")
+	if sb is StyleBoxFlat:
+		var c: Color = (sb as StyleBoxFlat).bg_color
+		_check(c.a > 0.75 and c.a < 0.9, "chip: dark-translucent fill (alpha %.2f, want ~0.82)" % c.a)
+	_check(chip.modulate.a >= 0.99, "chip: fully opaque (modulate.a %.2f)" % chip.modulate.a)
+	_check(chip.size.x <= panel.size.x + 0.5, "chip: width %.0f fits the %.0f panel (no overflow)" % [chip.size.x, panel.size.x])
+	# Stage 6 first (longest gimmick), then stage 1.
+	_gs.cleared_stages = ["stage-1", "stage-2", "stage-3", "stage-4", "stage-5"]
+	for sid in ["stage-6", "stage-1"]:
+		lobby.call("_select_stage", sid)
+		await get_tree().create_timer(0.6).timeout
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var pr: Rect2 = panel.get_global_rect()
+		var ar: Rect2 = art.get_global_rect()
+		var cr: Rect2 = chip.get_global_rect()
+		var br: Rect2 = banner.get_global_rect()
+		var lr: Rect2 = lower.get_global_rect()
+		_check(absf(cr.get_center().x - pr.get_center().x) < 2.0, "chip %s: horizontally centered in the panel (chip cx %.1f vs panel cx %.1f)" % [sid, cr.get_center().x, pr.get_center().x])
+		_check(cr.position.x >= pr.position.x - 0.5 and cr.end.x <= pr.end.x + 0.5, "chip %s: inside the panel horizontally (%s vs %s)" % [sid, str(cr), str(pr)])
+		_check(cr.position.y >= ar.end.y - 0.5, "chip %s: starts at/below the art bottom (chip y %.1f, art bottom %.1f) — no overlay on the art" % [sid, cr.position.y, ar.end.y])
+		_check(not cr.intersects(ar), "chip %s: does NOT overlap the art (%s vs %s)" % [sid, str(cr), str(ar)])
+		_check(cr.end.y <= br.position.y - 0.5, "chip %s: ends above the name banner (chip bottom %.1f, banner top %.1f)" % [sid, cr.end.y, br.position.y])
+		_check(not cr.intersects(br), "chip %s: does NOT overlap the name banner" % sid)
+		_check(lr.end.y <= pr.end.y + 0.5, "chip %s: lower block ends inside the panel (lower bottom %.1f, panel bottom %.1f) — no overflow" % [sid, lr.end.y, pr.end.y])
+		_check(info.get_line_count() <= 3, "chip %s: info label fits in <=3 lines (got %d, gimmick wraps rather than overflows)" % [sid, info.get_line_count()])
+		var info_min: Vector2 = info.get_combined_minimum_size()
+		_check(info_min.x <= cr.size.x, "chip %s: info min width %.0f fits the %.0f chip (no horizontal overflow)" % [sid, info_min.x, cr.size.x])
+		if sid == "stage-6":
+			_check(str(info.text).contains("봉인된 슬롯 16개"), "chip stage-6: long gimmick line present ('%s')" % str(info.text).replace("\n", " | "))
+	# Back to the fresh state.
+	_gs.cleared_stages = []
+	_gs.selected_stage = "stage-1"
+	lobby.call("_select_stage", "stage-1")
+	await get_tree().create_timer(0.6).timeout
 
 
 func _run_bgm_checks(lobby: Control) -> void:
