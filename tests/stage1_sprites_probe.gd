@@ -10,6 +10,11 @@ extends Node
 ## the pixels around a sprite can be inspected (headless rendering
 ## may return a blank image — that is reported, not fatal).
 ## Prints STAGE1_SPRITES_PROBE_OK or STAGE1_SPRITES_PROBE_FAIL.
+##
+## 2026-11-30 editor-decor refactor: the sprites are baked into
+## scenes/stages/stage1_decor.tscn (Sprites group), so this probe
+## reads the counts/metas from Stage1Decor/Sprites instead of the
+## old StageThemeProps container. The placement rules are unchanged.
 
 var _failures: Array = []
 var _battle: Battle = null
@@ -44,8 +49,8 @@ func _ready() -> void:
 	var res2: Dictionary = StageScenery.apply(_battle, "stage-1")
 	_check(int(res2.get("stage1_sprites", {}).get("draws", -1)) == 6, "re-apply still reports 6 sprite draws")
 	_check(int(res2.get("stage1_sprites", {}).get("sprites", -1)) == 140, "re-apply still reports 140 sprites")
-	_check(bool(_battle.get_meta("stage1_sprites_applied", false)), "flag set after re-apply")
-	var c2: Node = _battle.get_node_or_null("StageThemeProps")
+	_check(bool(_battle.get_meta("stage1_decor_loaded", false)), "decor scene still loaded after re-apply")
+	var c2: Node = _battle.get_node_or_null("Stage1Decor/Sprites")
 	var mmis2: int = 0
 	if c2 != null:
 		for ch in c2.get_children():
@@ -58,9 +63,9 @@ func _ready() -> void:
 func _run_checks() -> void:
 	var b: Battle = _battle
 	_check(b != null, "battle instantiated")
-	_check(bool(b.get_meta("stage1_sprites_applied", false)), "stage1_sprites_applied flag set")
-	var container: Node = b.get_node_or_null("StageThemeProps")
-	_check(container != null, "StageThemeProps container exists")
+	_check(bool(b.get_meta("stage1_decor_loaded", false)), "stage1 decor scene loaded")
+	var container: Node = b.get_node_or_null("Stage1Decor/Sprites")
+	_check(container != null, "Stage1Decor/Sprites group exists")
 	if container == null:
 		return
 	var origins: PackedVector3Array = container.get_meta("stage1_sprite_origins", PackedVector3Array())

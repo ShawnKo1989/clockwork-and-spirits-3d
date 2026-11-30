@@ -171,6 +171,12 @@ const PROTO_GROUND: int = 1
 const PROTO_BACKDROP: int = 2
 const PROTO_GRASS: int = 3 # forensics fallback: pathless grass texture
 # in the image's palette (river/hill painted out) + data ribbon on top
+# Stage 1 decor scene (2026-11-30, editor-decor refactor): the Stage 1
+# dressing (trees, meadow, fence, torches, sprites) lives in this
+# scene file so the user can arrange it in the Godot editor — the
+# battle loads it instead of building the procedural dressing.
+# Stages 2-10 still use the procedural build below.
+const STAGE1_DECOR_SCENE: String = "res://scenes/stages/stage1_decor.tscn"
 var prototype_mode: int = 0
 var prototype_sprites: bool = true # Stage 1 billboard sprites on/off
 var prototype_scenery: bool = true # _build_scenery dressing on/off
@@ -990,6 +996,20 @@ func _build_scenery() -> void:
 	# as the field — the old flat green box top read as a hard slab).
 	_build_soft_ground_plane(-38.0, 38.0, -30.0, 30.0, -0.25, 2.0, DesignTokens.GRASS_OUTER)
 
+	# Stage 1 (2026-11-30, editor-decor refactor): the dressing lives
+	# in scenes/stages/stage1_decor.tscn, baked from this exact
+	# procedural build — load it instead of rebuilding it. The stream
+	# and the butterflies stay code-built (they animate every frame),
+	# and the terrain base above (skirt + ground plane) stays too.
+	# If the scene file is missing, fall through to the procedural
+	# build so the game never breaks.
+	if str(stage.get("id", "")) == "stage-1" and _load_stage1_decor():
+		_build_stream()
+		var brng := RandomNumberGenerator.new()
+		brng.seed = 20261127
+		_build_butterflies(brng)
+		return
+
 	# Far hills: one MultiMesh of flattened spheres ringing the field.
 	# Shapes vary — some wide and low, some tall and narrow — so the
 	# skyline is not a row of identical domes.
@@ -1130,6 +1150,24 @@ func _build_scenery() -> void:
 	add_child(glow)
 
 	_build_field_dressing()
+
+
+## Stage 1 decor scene (2026-11-30, editor-decor refactor): instance
+## scenes/stages/stage1_decor.tscn under a "Stage1Decor" node and
+## mark it with the stage1_decor_loaded meta (StageScenery uses it
+## to skip the densify step and the sprite apply — both are already
+## baked into the scene). Returns false if the file is missing, so
+## the caller falls back to the procedural build.
+func _load_stage1_decor() -> bool:
+	var packed: PackedScene = load(STAGE1_DECOR_SCENE) as PackedScene
+	if packed == null:
+		push_warning("Battle: stage1 decor scene missing (%s), using procedural dressing" % STAGE1_DECOR_SCENE)
+		return false
+	var decor: Node = packed.instantiate()
+	decor.name = "Stage1Decor"
+	add_child(decor)
+	set_meta("stage1_decor_loaded", true)
+	return true
 
 
 ## Random meadow spot for field dressing: on the skirt ring around
@@ -1519,6 +1557,13 @@ func _build_meadow_props(rng: RandomNumberGenerator, pond_pos: Vector3) -> void:
 		var flame_mesh := SphereMesh.new()
 		flame_mesh.radius = 0.22
 		flame_mesh.height = 0.55
+		# 2026-11-30: low segments on purpose. The default 64x32
+		# sphere de-indexes to ~12k verts per flame when MeshMerge
+		# merges the torches (6 torches = 153k verts, 4.1MB in the
+		# baked decor scene). A 0.22-radius flame ball reads the
+		# same at game distance with 16x8.
+		flame_mesh.radial_segments = 16
+		flame_mesh.rings = 8
 		flame.mesh = flame_mesh
 		# MATTE orange, not emissive: the merge puts emissive parts
 		# in the glow group with energy 2.2, which blew the flame
@@ -1533,6 +1578,8 @@ func _build_meadow_props(rng: RandomNumberGenerator, pond_pos: Vector3) -> void:
 		var core_mesh := SphereMesh.new()
 		core_mesh.radius = 0.11
 		core_mesh.height = 0.28
+		core_mesh.radial_segments = 12
+		core_mesh.rings = 6
 		flame_core.mesh = core_mesh
 		flame_core.material_override = Tower.make_material(Color(1.0, 0.85, 0.40), 0.0, 0.4, 0.0)
 		flame_core.position = spot + Vector3(0, 1.42, 0)

@@ -74,19 +74,54 @@ static func apply(battle: Battle, stage_id: String) -> Dictionary:
 	rng.seed = 20261125 + int(theme.get("num", 1)) * 101
 	# Stage 1 only: densify the meadow to reference density (extends
 	# existing meshes — 0 new draw calls; see _densify_meadow).
+	# 2026-11-30 editor-decor refactor: when the Stage 1 decor scene
+	# is loaded (battle meta stage1_decor_loaded), the densified
+	# instances AND the user sprites are already baked into the
+	# scene — skip both steps here so nothing doubles. The result
+	# still reports the baked sprite counts (read off the decor
+	# scene's Sprites group) so the sprites probe keeps working.
 	if int(theme.get("num", 1)) == 1:
-		_densify_meadow(battle, cat, rng, theme, result)
-		# Stage 1 only: user-supplied sprite props (textured quads,
-		# 6 draws — reported separately under "stage1_sprites", NOT
-		# folded into draws_added: the M4 probe asserts S1 theme
-		# props cost 0 draws, and the sprites are a different layer
-		# from the per-stage theme prop sets).
-		result["stage1_sprites"] = Stage1Sprites.apply(battle, container, rng)
+		if bool(battle.get_meta("stage1_decor_loaded", false)):
+			result["stage1_sprites"] = _baked_sprite_report(battle)
+		else:
+			_densify_meadow(battle, cat, rng, theme, result)
+			# Stage 1 only: user-supplied sprite props (textured quads,
+			# 6 draws — reported separately under "stage1_sprites", NOT
+			# folded into draws_added: the M4 probe asserts S1 theme
+			# props cost 0 draws, and the sprites are a different layer
+			# from the per-stage theme prop sets).
+			result["stage1_sprites"] = Stage1Sprites.apply(battle, container, rng)
 	var built: Dictionary = _build_props(battle, container, rng, theme)
 	result["props_instances"] = int(built.get("instances", 0))
 	result["draws_added"] = int(built.get("draws", 0))
 	battle.set_meta("stage_theme_applied", int(theme.get("num", 1)))
 	return result
+
+
+## Sprite report for a baked Stage 1 decor scene (2026-11-30): the
+## sprite counts live as metas on the decor scene's Sprites group
+## (written there by tools/bake_stage1_decor.gd). Same shape as
+## Stage1Sprites.apply()'s result so callers/probes read one format.
+static func _baked_sprite_report(battle: Battle) -> Dictionary:
+	var report := {
+		"applied": false, "decor_scene": true, "sprites": 0, "draws": 0,
+		"counts": {}, "river_quads": 0, "missing": [],
+	}
+	var decor: Node = battle.get_node_or_null("Stage1Decor")
+	if decor == null:
+		return report
+	var sprites: Node = decor.get_node_or_null("Sprites")
+	if sprites == null:
+		return report
+	var origins: PackedVector3Array = sprites.get_meta("stage1_sprite_origins", PackedVector3Array())
+	report["sprites"] = origins.size()
+	report["draws"] = int(sprites.get_meta("stage1_sprite_draws", 0))
+	report["river_quads"] = int(sprites.get_meta("stage1_river_quads", 0))
+	var counts: Dictionary = {}
+	for key in ["tree", "mushroom", "flowers", "grass", "rock"]:
+		counts[key] = int(sprites.get_meta("stage1_sprite_count_" + key, 0))
+	report["counts"] = counts
+	return report
 
 
 # ------------------------------------------------------------------ catalog
