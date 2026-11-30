@@ -34,8 +34,10 @@ func _ready() -> void:
 	# --- M0: data loads and validates (no scene tree needed) ---
 	var data: DataLoader = DataLoader.new()
 	_check(data.load_all(), "data loads (towers/enemies/waves/stages)")
-	_check(data.towers.size() == 45, "45 towers (got %d)" % data.towers.size())
-	_check(data.enemies.size() == 84, "84 enemies (got %d)" % data.enemies.size())
+	# Sheet patch Phase 1 (2026-11-30): 45 -> 51 towers, 84 -> 121 enemies,
+	# 6 -> 8 tier-1 towers (new seeds 1-G/1-H).
+	_check(data.towers.size() == 51, "51 towers (got %d)" % data.towers.size())
+	_check(data.enemies.size() == 121, "121 enemies (got %d)" % data.enemies.size())
 	_check(data.waves.size() == 220, "220 waves (got %d)" % data.waves.size())
 	_check(data.stages.size() == 10, "10 stages (got %d)" % data.stages.size())
 	var errors: Array = data.validate()
@@ -49,7 +51,7 @@ func _ready() -> void:
 	_check(int(cells[cells.size() - 1][0]) == int(stage1.get("core", [0, 0])[0]) and int(cells[cells.size() - 1][1]) == int(stage1.get("core", [0, 0])[1]), "stage 1 path ends at core")
 
 	var t1: Array = data.tier1_ids()
-	_check(t1.size() == 6, "6 tier-1 towers (got %d)" % t1.size())
+	_check(t1.size() == 8, "8 tier-1 towers (got %d)" % t1.size())
 	var recipes: Array = data.recipes_with_ingredient("1-A")
 	_check(recipes.size() >= 3, "1-A has fusion recipes (got %d)" % recipes.size())
 	var s1waves: Array = data.waves_for_stage("stage-1")
@@ -156,13 +158,13 @@ func _process(_delta: float) -> void:
 		5:
 			# --- M2: combat systems (deterministic unit checks) ---
 			var b: Battle = _battle
-			# Tower data: all 45 have combat stats; proposed excluded.
+			# Tower data: all 51 have combat stats; proposed excluded.
 			var all_stats: bool = true
 			for tid in b.data.towers.keys():
 				var td: Dictionary = b.data.tower(tid)
 				if not td.has("damage") or not td.has("attackSpeed") or not td.has("range"):
 					all_stats = false
-			_check(all_stats, "all 45 towers have damage/attackSpeed/range")
+			_check(all_stats, "all 51 towers have damage/attackSpeed/range")
 			_check(str(b.data.tower("3-G").get("status", "")) == "proposed", "3-G stays proposed")
 			var has_proposed_recipe: bool = false
 			for r in b.data.recipes_with_ingredient("1-A"):

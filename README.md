@@ -15,8 +15,8 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   Tower/enemy models started as low-poly primitives built in code.
   Blender models for tiers 1–3 landed in M4 (see below); tiers 4–6,
   hidden towers and enemy archetypes got real Blender models in M5.
-- **M2+M3 — combat loop + meta (done):** all 45 towers with stats /
-  patterns / actives, Dark Merchant, Well of Desire, wave variety,
+- **M2+M3 — combat loop + meta (done):** all 51 towers with stats /
+  patterns / actives (45 at M2, +6 in the 2026-11-30 sheet patch below), Dark Merchant, Well of Desire, wave variety,
   lobby (stage select + unlock), Soul Beads + regen, campaign carryover
   + checkpoint save, visual recipe book. Stages 2–10 are playable
   since M4 (below).
@@ -643,6 +643,41 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   role = silhouette, ch. 11); enemies are dark with danger HP bars and a
   boss ring (ch. 12); HUD is dark surface + brass primary / ether
   selection (ch. 9/10); warm sun + Stage 1 meadow palette (ch. 3/14).
+
+- **Sheet patch Phase 0 + minimum 1st patch (2026-11-30, GDD ch. 2.8/3/8/9/10/15/33/35/36/37):**
+  the user's design sheet ("디펜스 게임 초안", Google Sheets) is a NEW design, not a patch — direction B
+  (keep the game structure, borrow content only; numbers recalculated to the game curve), S/I/A stays a design
+  language only (flat stats in `towers.json`), the sheet's T4 4 towers demoted to [제안] (0 adopted), and the
+  crit ×2.0 re-fit (game crit is ×2.0, sheet assumed 1.5× — high-crit tower damage lowered ~10–15%).
+  Data-only, no `balance.json` change, no save-structure change.
+  `data/towers.json` v3: 45 → **51 towers** — 19 number swaps (ADOPT) + 6 new towers (1-G 강철 톱니, 1-H 그림자 정령,
+  2-J 톱니 분쇄기, 2-K 심연의 제단, 6-E 만물의 크로노스, H-5 심연의 군주 벨페고르).
+  6-D 데우스 엑스 마키나 is now a hybrid: direct damage (100/3.6/5.0, chain 4, crit 50%) + its support buffs;
+  the combat loop fires any tower with attackSpeed > 0 regardless of damageType, so this works data-only
+  (the merchant attack track still does not apply to it — damageType "none" gate; the speed track does).
+  `data/enemies.json` v4: 84 → **121 enemies** — 30 renames to the sheet roster names + 37 new elite/flying/variant
+  entries (elite = HP ×2.4, armor/magic-resist 2, physical resist 30% tank / 15% other, reward ×2).
+  `data/waves.json` v4: spawn totals unchanged; from wave 11, 10% of non-boss spawns are replaced by elites under a
+  budget cap (wave total ≤1.15× its baseline, ≤1.58× the previous wave). `data/recipes.json` v3: 4 new recipes
+  (2-J = 1-G+1-A, 2-K = 1-H+1-B, 6-E = 5-D+4-D+3-E+1-H, H-5 = H-2+H-3+4-F+1-H); 1-G/1-H are tier-1 summon seeds
+  with no recipe by design. Count guards updated (`scripts/data_loader.gd` 51/121, `tests/smoke_test.gd` 51/121/8 tier-1).
+  Verification: headless sim clears all 10 stage finals, 0 leaks (worst margin now S2W15 1.32×, was S5W20 1.28×);
+  smoke 6/6 OK; M4_STAGES_OK; draw calls unchanged (estimate S1 busy 185, live 202).
+  Boss ratios kept (final ×45, mid ×27, S10 final ×67.5); dodge is now fixed per archetype
+  (basic/tank/special 10%, fast 20%, flying special 15%), boss 0%.
+  Deferred to Phase 2 (code): splash/ground zones, summons, curse (1-H/2-K), time-stop (6-E), DoT (H-5),
+  control/pushback resist + H-4 interaction, auto-active toggle, CDR, flight-special, status-stack cap,
+  sheet-T4 promotion review (max 2). The other 38 sheet decisions (결-4–결-43 except 결-1/2/3/29) are still open — see GDD ch. 15.
+
+- **Launch target change — mobile → Steam (PC) (2026-11-30):** the release target is now Steam, not mobile.
+  Reason: draw calls after the sheet patch will not stay phone-manageable. The mobile <200 draw-call ceiling
+  (M1 criterion) is retired as a pass/fail gate — draw calls are informational numbers only, and no visuals are
+  cut for them. The web export (iPad Safari) stays as the demo/test vehicle, not the release build.
+  Decided (2026-11-30): cheap paid Steam launch; Soul Beads + ads removed entirely (no bead cost per attempt,
+  no max 5, no 15-min regen, no ad button/service). Stage attempts become unlimited; sequential unlock and
+  campaign carryover stay. Price not yet set. The removal work runs as the next round after this patch lands
+  (to avoid colliding on the GDD/push). Godot 4.4 exports Windows/Linux natively; Steamworks integration +
+  store page are not started. No Steamworks or monetization/ads code changes in this patch.
 
 ## How to run
 

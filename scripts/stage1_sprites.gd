@@ -122,6 +122,11 @@ static func apply(battle: Battle, container: Node3D, _rng: RandomNumberGenerator
 	}
 	if battle == null or container == null:
 		return result
+	# Stage 1 prototype (2026-11-27): sprites off means the painted
+	# image carries the dressing alone — no doubled trees / flowers /
+	# rocks against the painted ones. Normal game (mode 0) unaffected.
+	if battle.prototype_mode != Battle.PROTO_OFF and not battle.prototype_sprites:
+		return result
 	if bool(battle.get_meta("stage1_sprites_applied", false)):
 		return result
 	battle.set_meta("stage1_sprites_applied", true)

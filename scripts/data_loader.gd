@@ -123,12 +123,16 @@ static func color_from_hex(hex_str: String, fallback: Color = Color(0.8, 0.8, 0.
 ## ---- validation (ports of the Flutter data tests) ----
 
 ## Returns an Array of error strings; empty means the data is consistent.
+## Sheet patch Phase 1 (2026-11-30): 45 -> 51 towers (6 new: 1-G/1-H/
+## 2-J/2-K/6-E/H-5), 84 -> 121 enemies (37 new elite/flying/variant).
+## These are count guards, not balance: update them whenever the roster
+## legitimately grows; the game only warns (battle.gd push_warning).
 func validate() -> Array:
 	var errors: Array = []
-	if towers.size() != 45:
-		errors.append("towers: expected 45, got %d" % towers.size())
-	if enemies.size() != 84:
-		errors.append("enemies: expected 84, got %d" % enemies.size())
+	if towers.size() != 51:
+		errors.append("towers: expected 51, got %d" % towers.size())
+	if enemies.size() != 121:
+		errors.append("enemies: expected 121, got %d" % enemies.size())
 	if waves.size() != 220:
 		errors.append("waves: expected 220, got %d" % waves.size())
 	if stages.size() != 10:

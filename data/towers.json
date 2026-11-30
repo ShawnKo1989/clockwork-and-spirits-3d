@@ -1,1033 +1,1174 @@
 {
-  "version": 2,
-  "note": "MVP placeholder stats for tiers 3-6/H (damage/attackSpeed/range). GDD defines roles and recipes, not numeric stats; these values are balance starting points, not GDD canon. Towers with status 'proposed' (3-G, 3-H, 4-G, 4-H, 5-E, 5-F) are [제안] and excluded from summon/fusion until confirmed.",
-  "towers": [
-    {
-      "id": "1-A",
-      "name": "녹슨 태엽",
-      "nameEn": "Rusty Clockwork",
-      "tier": 1,
-      "faction": "clockwork",
-      "role": "dealer",
-      "damageType": "physical",
-      "damage": 8,
-      "attackSpeed": 2.0,
-      "range": 3.0,
-      "occupancy": 1,
-      "tags": [
-        "gear"
-      ],
-      "statusEffects": [],
-      "color": "#8E99A4"
-    },
-    {
-      "id": "1-B",
-      "name": "고대 목각",
-      "nameEn": "Ancient Woodcarving",
-      "tier": 1,
-      "faction": "clockwork",
-      "role": "dealer",
-      "damageType": "physical",
-      "damage": 18,
-      "attackSpeed": 0.7,
-      "range": 3.0,
-      "occupancy": 1,
-      "tags": [
-        "heavy",
-        "melee"
-      ],
-      "statusEffects": [],
-      "color": "#8E99A4"
-    },
-    {
-      "id": "1-C",
-      "name": "마력 수정",
-      "nameEn": "Mana Crystal",
-      "tier": 1,
-      "faction": "clockwork",
-      "role": "support",
-      "damageType": "none",
-      "damage": 0,
-      "attackSpeed": 0.0,
-      "range": 2.0,
-      "occupancy": 1,
-      "tags": [
-        "buff",
-        "attackSpeed"
-      ],
-      "statusEffects": [],
-      "color": "#A78BFA",
-      "buffAttackSpeed": 0.15
-    },
-    {
-      "id": "1-D",
-      "name": "불씨 정령",
-      "nameEn": "Ember Spirit",
-      "tier": 1,
-      "faction": "spirit",
-      "role": "dealer",
-      "damageType": "fire",
-      "damage": 10,
-      "attackSpeed": 1.0,
-      "range": 3.0,
-      "occupancy": 1,
-      "tags": [
-        "fire",
-        "burn"
-      ],
-      "statusEffects": [
-        "burn"
-      ],
-      "color": "#FF7A29"
-    },
-    {
-      "id": "1-E",
-      "name": "서리 정령",
-      "nameEn": "Frost Spirit",
-      "tier": 1,
-      "faction": "spirit",
-      "role": "support",
-      "damageType": "frost",
-      "damage": 8,
-      "attackSpeed": 1.0,
-      "range": 3.0,
-      "occupancy": 1,
-      "tags": [
-        "frost",
-        "slow"
-      ],
-      "statusEffects": [
-        "slow"
-      ],
-      "color": "#6EC6FF"
-    },
-    {
-      "id": "1-F",
-      "name": "스파크 정령",
-      "nameEn": "Spark Spirit",
-      "tier": 1,
-      "faction": "spirit",
-      "role": "dealer",
-      "damageType": "spark",
-      "damage": 6,
-      "attackSpeed": 1.2,
-      "range": 3.5,
-      "occupancy": 1,
-      "tags": [
-        "spark",
-        "chain"
-      ],
-      "statusEffects": [],
-      "color": "#FFD83D",
-      "chainTargets": 2
-    },
-    {
-      "id": "2-A",
-      "name": "태엽 연사포",
-      "nameEn": "Clockwork Repeater",
-      "tier": 2,
-      "faction": "clockwork",
-      "role": "dealer",
-      "damageType": "physical",
-      "damage": 14,
-      "attackSpeed": 3.0,
-      "range": 3.0,
-      "occupancy": 1,
-      "tags": [
-        "gear",
-        "rapid"
-      ],
-      "statusEffects": [],
-      "color": "#C47A3D"
-    },
-    {
-      "id": "2-B",
-      "name": "화염 방사기",
-      "nameEn": "Flame Sprayer",
-      "tier": 2,
-      "faction": "clockwork",
-      "role": "dealer",
-      "damageType": "fire",
-      "damage": 16,
-      "attackSpeed": 1.2,
-      "range": 2.5,
-      "occupancy": 1,
-      "tags": [
-        "fire",
-        "aoe"
-      ],
-      "statusEffects": [
-        "burn"
-      ],
-      "color": "#FF7A29"
-    },
-    {
-      "id": "2-C",
-      "name": "냉각 분사기",
-      "nameEn": "Cooling Sprayer",
-      "tier": 2,
-      "faction": "clockwork",
-      "role": "support",
-      "damageType": "frost",
-      "damage": 10,
-      "attackSpeed": 1.5,
-      "range": 3.0,
-      "occupancy": 1,
-      "tags": [
-        "frost",
-        "slow",
-        "aoe"
-      ],
-      "statusEffects": [
-        "slow"
-      ],
-      "color": "#6EC6FF"
-    },
-    {
-      "id": "2-D",
-      "name": "목각 수호병",
-      "nameEn": "Wooden Guardian",
-      "tier": 2,
-      "faction": "clockwork",
-      "role": "dealer",
-      "damageType": "physical",
-      "damage": 34,
-      "attackSpeed": 0.8,
-      "range": 3.0,
-      "occupancy": 1,
-      "tags": [
-        "heavy",
-        "crit",
-        "melee"
-      ],
-      "statusEffects": [],
-      "color": "#C47A3D",
-      "critChance": 0.2
-    },
-    {
-      "id": "2-E",
-      "name": "전격 철퇴병",
-      "nameEn": "Shock Mace Soldier",
-      "tier": 2,
-      "faction": "clockwork",
-      "role": "dealer",
-      "damageType": "spark",
-      "damage": 26,
-      "attackSpeed": 0.9,
-      "range": 2.5,
-      "occupancy": 1,
-      "tags": [
-        "spark",
-        "stun",
-        "melee"
-      ],
-      "statusEffects": [
-        "stun"
-      ],
-      "color": "#FFD83D",
-      "stunChance": 0.15
-    },
-    {
-      "id": "2-F",
-      "name": "마그마 토템",
-      "nameEn": "Magma Totem",
-      "tier": 2,
-      "faction": "clockwork",
-      "role": "dealer",
-      "damageType": "fire",
-      "damage": 22,
-      "attackSpeed": 0.8,
-      "range": 3.0,
-      "occupancy": 1,
-      "tags": [
-        "fire",
-        "aoe",
-        "ground"
-      ],
-      "statusEffects": [
-        "burn"
-      ],
-      "color": "#FF7A29"
-    },
-    {
-      "id": "2-G",
-      "name": "마력 증폭탑",
-      "nameEn": "Mana Amplifier",
-      "tier": 2,
-      "faction": "clockwork",
-      "role": "support",
-      "damageType": "none",
-      "damage": 0,
-      "attackSpeed": 0.0,
-      "range": 2.5,
-      "occupancy": 1,
-      "tags": [
-        "buff",
-        "damage"
-      ],
-      "statusEffects": [],
-      "color": "#A78BFA",
-      "buffDamage": 0.25
-    },
-    {
-      "id": "2-H",
-      "name": "빙결 수정탑",
-      "nameEn": "Freezing Crystal",
-      "tier": 2,
-      "faction": "clockwork",
-      "role": "support",
-      "damageType": "frost",
-      "damage": 12,
-      "attackSpeed": 1.0,
-      "range": 3.0,
-      "occupancy": 1,
-      "tags": [
-        "frost",
-        "debuff"
-      ],
-      "statusEffects": [
-        "defenseDown"
-      ],
-      "color": "#6EC6FF"
-    },
-    {
-      "id": "2-I",
-      "name": "과충전 피뢰침",
-      "nameEn": "Overcharged Lightning Rod",
-      "tier": 2,
-      "faction": "clockwork",
-      "role": "dealer",
-      "damageType": "spark",
-      "damage": 12,
-      "attackSpeed": 1.1,
-      "range": 3.5,
-      "occupancy": 1,
-      "tags": [
-        "spark",
-        "chain"
-      ],
-      "statusEffects": [],
-      "color": "#FFD83D",
-      "chainTargets": 4
-    },
-    {
-      "id": "3-A",
-      "name": "개틀링 발리스타",
-      "nameEn": "Gatling Ballista",
-      "tier": 3,
-      "faction": "clockwork",
-      "role": "dealer",
-      "damageType": "physical",
-      "damage": 42,
-      "attackSpeed": 3.5,
-      "range": 3.5,
-      "occupancy": 1,
-      "tags": [
-        "gear",
-        "rapid",
-        "pierce"
-      ],
-      "statusEffects": [],
-      "color": "#C47A3D",
-      "critChance": 0.3
-    },
-    {
-      "id": "3-B",
-      "name": "플라즈마 용광로",
-      "nameEn": "Plasma Furnace",
-      "tier": 3,
-      "faction": "clockwork",
-      "role": "dealer",
-      "damageType": "fire",
-      "damage": 70,
-      "attackSpeed": 1.0,
-      "range": 3.0,
-      "occupancy": 1,
-      "tags": [
-        "fire",
-        "aoe"
-      ],
-      "statusEffects": [
-        "burn"
-      ],
-      "color": "#FF7A29"
-    },
-    {
-      "id": "3-C",
-      "name": "만년설 기상탑",
-      "nameEn": "Eternal Snow Weather Tower",
-      "tier": 3,
-      "faction": "spirit",
-      "role": "support",
-      "damageType": "frost",
-      "damage": 40,
-      "attackSpeed": 1.2,
-      "range": 3.5,
-      "occupancy": 1,
-      "tags": [
-        "frost",
-        "slow",
-        "aoe"
-      ],
-      "statusEffects": [
-        "slow"
-      ],
-      "color": "#6EC6FF"
-    },
-    {
-      "id": "3-D",
-      "name": "뇌전 골렘",
-      "nameEn": "Thunder Golem",
-      "tier": 3,
-      "faction": "spirit",
-      "role": "dealer",
-      "damageType": "spark",
-      "damage": 80,
-      "attackSpeed": 0.9,
-      "range": 3.0,
-      "occupancy": 1,
-      "tags": [
-        "spark",
-        "chain",
-        "stun"
-      ],
-      "statusEffects": [
-        "stun"
-      ],
-      "color": "#FFD83D",
-      "chainTargets": 4,
-      "stunChance": 0.2
-    },
-    {
-      "id": "3-E",
-      "name": "공명하는 오벨리스크",
-      "nameEn": "Resonating Obelisk",
-      "tier": 3,
-      "faction": "clockwork",
-      "role": "support",
-      "damageType": "none",
-      "damage": 0,
-      "attackSpeed": 0.0,
-      "range": 3.0,
-      "occupancy": 1,
-      "tags": [
-        "buff",
-        "debuff"
-      ],
-      "statusEffects": [],
-      "color": "#A78BFA",
-      "buffAttackSpeed": 0.25,
-      "buffDamage": 0.2
-    },
-    {
-      "id": "3-F",
-      "name": "망령 소환비",
-      "nameEn": "Wraith Summoning Stele",
-      "tier": 3,
-      "faction": "spirit",
-      "role": "dealer",
-      "damageType": "frost",
-      "damage": 45,
-      "attackSpeed": 0.8,
-      "range": 3.0,
-      "occupancy": 1,
-      "tags": [
-        "summon",
-        "slow"
-      ],
-      "statusEffects": [
-        "slow"
-      ],
-      "color": "#6EC6FF",
-      "activeSkill": "영혼 추격병 소환"
-    },
-    {
-      "id": "3-G",
-      "name": "증기 기관 포탑",
-      "nameEn": "Steam Engine Turret",
-      "tier": 3,
-      "faction": "clockwork",
-      "role": "dealer",
-      "damageType": "fire",
-      "damage": 65,
-      "attackSpeed": 1.1,
-      "range": 3.0,
-      "occupancy": 1,
-      "tags": [
-        "fire",
-        "aoe",
-        "steam"
-      ],
-      "statusEffects": [
-        "burn"
-      ],
-      "color": "#FF7A29",
-      "status": "proposed",
-      "activeSkill": "증기 폭발 + 넉백"
-    },
-    {
-      "id": "3-H",
-      "name": "폭풍 소용돌이 탑",
-      "nameEn": "Storm Vortex Tower",
-      "tier": 3,
-      "faction": "spirit",
-      "role": "support",
-      "damageType": "spark",
-      "damage": 40,
-      "attackSpeed": 1.0,
-      "range": 3.0,
-      "occupancy": 1,
-      "tags": [
-        "spark",
-        "pull",
-        "slow"
-      ],
-      "statusEffects": [
-        "slow"
-      ],
-      "color": "#FFD83D",
-      "status": "proposed",
-      "activeSkill": "회오리 끌어모음"
-    },
-    {
-      "id": "4-A",
-      "name": "강철 심장 파쇄기",
-      "nameEn": "Steel Heart Crusher",
-      "tier": 4,
-      "faction": "clockwork",
-      "role": "dealer",
-      "damageType": "physical",
-      "damage": 220,
-      "attackSpeed": 1.0,
-      "range": 3.5,
-      "occupancy": 1,
-      "tags": [
-        "heavy",
-        "bossKiller"
-      ],
-      "statusEffects": [],
-      "color": "#C47A3D",
-      "critChance": 0.25
-    },
-    {
-      "id": "4-B",
-      "name": "이프리트 용암 거신",
-      "nameEn": "Ifrit Lava Colossus",
-      "tier": 4,
-      "faction": "spirit",
-      "role": "dealer",
-      "damageType": "fire",
-      "damage": 200,
-      "attackSpeed": 0.9,
-      "range": 3.5,
-      "occupancy": 1,
-      "tags": [
-        "fire",
-        "aoe"
-      ],
-      "statusEffects": [
-        "burn"
-      ],
-      "color": "#FF7A29"
-    },
-    {
-      "id": "4-C",
-      "name": "절대영도 수호상",
-      "nameEn": "Absolute Zero Guardian",
-      "tier": 4,
-      "faction": "spirit",
-      "role": "support",
-      "damageType": "frost",
-      "damage": 150,
-      "attackSpeed": 1.0,
-      "range": 3.5,
-      "occupancy": 1,
-      "tags": [
-        "frost",
-        "slow",
-        "aoe"
-      ],
-      "statusEffects": [
-        "slow"
-      ],
-      "color": "#6EC6FF"
-    },
-    {
-      "id": "4-D",
-      "name": "영구기관 집행자",
-      "nameEn": "Perpetual Engine Executor",
-      "tier": 4,
-      "faction": "clockwork",
-      "role": "dealer",
-      "damageType": "physical",
-      "damage": 180,
-      "attackSpeed": 1.6,
-      "range": 3.5,
-      "occupancy": 1,
-      "tags": [
-        "gear",
-        "rapid"
-      ],
-      "statusEffects": [],
-      "color": "#C47A3D"
-    },
-    {
-      "id": "4-E",
-      "name": "황혼의 심판관",
-      "nameEn": "Twilight Judge",
-      "tier": 4,
-      "faction": "spirit",
-      "role": "support",
-      "damageType": "spark",
-      "damage": 120,
-      "attackSpeed": 1.0,
-      "range": 3.5,
-      "occupancy": 1,
-      "tags": [
-        "debuff"
-      ],
-      "statusEffects": [
-        "defenseDown"
-      ],
-      "color": "#A78BFA"
-    },
-    {
-      "id": "4-F",
-      "name": "발키리 수호대",
-      "nameEn": "Valkyrie Guard",
-      "tier": 4,
-      "faction": "spirit",
-      "role": "dealer",
-      "damageType": "spark",
-      "damage": 160,
-      "attackSpeed": 1.0,
-      "range": 3.0,
-      "occupancy": 1,
-      "tags": [
-        "summon",
-        "stun"
-      ],
-      "statusEffects": [
-        "stun"
-      ],
-      "color": "#FFD83D",
-      "stunChance": 0.2,
-      "activeSkill": "심판의 망령 소환"
-    },
-    {
-      "id": "4-G",
-      "name": "증기 심장 거신",
-      "nameEn": "Steam Heart Colossus",
-      "tier": 4,
-      "faction": "clockwork",
-      "role": "dealer",
-      "damageType": "fire",
-      "damage": 190,
-      "attackSpeed": 0.9,
-      "range": 3.5,
-      "occupancy": 1,
-      "tags": [
-        "fire",
-        "aoe",
-        "steam"
-      ],
-      "statusEffects": [
-        "burn"
-      ],
-      "color": "#FF7A29",
-      "status": "proposed",
-      "activeSkill": "전방위 증기 폭발"
-    },
-    {
-      "id": "4-H",
-      "name": "뇌우의 거상",
-      "nameEn": "Thunderstorm Colossus",
-      "tier": 4,
-      "faction": "spirit",
-      "role": "dealer",
-      "damageType": "spark",
-      "damage": 170,
-      "attackSpeed": 1.0,
-      "range": 3.5,
-      "occupancy": 1,
-      "tags": [
-        "spark",
-        "pull",
-        "chain"
-      ],
-      "statusEffects": [],
-      "color": "#FFD83D",
-      "chainTargets": 5,
-      "status": "proposed",
-      "activeSkill": "낙뢰 소나기"
-    },
-    {
-      "id": "5-A",
-      "name": "오메가 공성 병기",
-      "nameEn": "Omega Siege Engine",
-      "tier": 5,
-      "faction": "clockwork",
-      "role": "dealer",
-      "damageType": "physical",
-      "damage": 650,
-      "attackSpeed": 0.8,
-      "range": 4.5,
-      "occupancy": 1,
-      "tags": [
-        "heavy",
-        "pierce",
-        "siege"
-      ],
-      "statusEffects": [],
-      "color": "#C47A3D"
-    },
-    {
-      "id": "5-B",
-      "name": "태양의 화신 라",
-      "nameEn": "Ra, Incarnation of the Sun",
-      "tier": 5,
-      "faction": "spirit",
-      "role": "dealer",
-      "damageType": "fire",
-      "damage": 600,
-      "attackSpeed": 1.0,
-      "range": 4.0,
-      "occupancy": 1,
-      "tags": [
-        "fire",
-        "aoe"
-      ],
-      "statusEffects": [
-        "burn"
-      ],
-      "color": "#FF7A29"
-    },
-    {
-      "id": "5-C",
-      "name": "빙하의 여왕 스카디",
-      "nameEn": "Skadi, Queen of Glaciers",
-      "tier": 5,
-      "faction": "spirit",
-      "role": "support",
-      "damageType": "frost",
-      "damage": 450,
-      "attackSpeed": 1.1,
-      "range": 4.0,
-      "occupancy": 1,
-      "tags": [
-        "frost",
-        "slow",
-        "aoe"
-      ],
-      "statusEffects": [
-        "slow"
-      ],
-      "color": "#6EC6FF"
-    },
-    {
-      "id": "5-D",
-      "name": "아카식 레코드 코어",
-      "nameEn": "Akashic Record Core",
-      "tier": 5,
-      "faction": "clockwork",
-      "role": "support",
-      "damageType": "none",
-      "damage": 0,
-      "attackSpeed": 0.0,
-      "range": 3.5,
-      "occupancy": 1,
-      "tags": [
-        "buff"
-      ],
-      "statusEffects": [],
-      "color": "#A78BFA",
-      "buffAttackSpeed": 0.4,
-      "buffDamage": 0.35
-    },
-    {
-      "id": "5-E",
-      "name": "기후 거신 템페스트",
-      "nameEn": "Tempest, Climate Colossus",
-      "tier": 5,
-      "faction": "spirit",
-      "role": "dealer",
-      "damageType": "spark",
-      "damage": 550,
-      "attackSpeed": 1.0,
-      "range": 4.0,
-      "occupancy": 1,
-      "tags": [
-        "steam",
-        "pull",
-        "aoe"
-      ],
-      "statusEffects": [
-        "slow"
-      ],
-      "color": "#FFD83D",
-      "status": "proposed",
-      "activeSkill": "기후 폭발"
-    },
-    {
-      "id": "5-F",
-      "name": "발할라의 군단장",
-      "nameEn": "Valhalla Legion Commander",
-      "tier": 5,
-      "faction": "spirit",
-      "role": "dealer",
-      "damageType": "spark",
-      "damage": 500,
-      "attackSpeed": 1.0,
-      "range": 3.5,
-      "occupancy": 1,
-      "tags": [
-        "summon"
-      ],
-      "statusEffects": [
-        "stun"
-      ],
-      "color": "#FFD83D",
-      "stunChance": 0.25,
-      "status": "proposed",
-      "activeSkill": "정령 기사단 소환"
-    },
-    {
-      "id": "6-A",
-      "name": "천공의 요새 아스가르드",
-      "nameEn": "Asgard, Sky Fortress",
-      "tier": 6,
-      "faction": "clockwork",
-      "role": "dealer",
-      "damageType": "physical",
-      "damage": 1500,
-      "attackSpeed": 1.2,
-      "range": 5.0,
-      "occupancy": 1,
-      "tags": [
-        "mythic",
-        "aoe"
-      ],
-      "statusEffects": [],
-      "color": "#FFD83D",
-      "activeSkill": "천공의 군단",
-      "active": {
-        "kind": "asgardLegion",
-        "name": "천공의 군단",
-        "cooldownSeconds": 45,
-        "durationSeconds": 5,
-        "damage": 1200,
-        "placeholder": true
-      }
-    },
-    {
-      "id": "6-B",
-      "name": "창세의 불꽃 수르트",
-      "nameEn": "Surtr, Primordial Flame",
-      "tier": 6,
-      "faction": "spirit",
-      "role": "dealer",
-      "damageType": "fire",
-      "damage": 1600,
-      "attackSpeed": 1.0,
-      "range": 5.0,
-      "occupancy": 1,
-      "tags": [
-        "mythic",
-        "aoe"
-      ],
-      "statusEffects": [
-        "burn"
-      ],
-      "color": "#FF7A29",
-      "activeSkill": "라그나로크의 업화",
-      "active": {
-        "kind": "fireBurst",
-        "name": "라그나로크의 업화",
-        "cooldownSeconds": 45,
-        "damage": 1600,
-        "burnSeconds": 5,
-        "burnDps": 20,
-        "placeholder": true
-      }
-    },
-    {
-      "id": "6-C",
-      "name": "영원의 빙벽 요르문간드",
-      "nameEn": "Jormungandr, Eternal Ice Wall",
-      "tier": 6,
-      "faction": "spirit",
-      "role": "support",
-      "damageType": "frost",
-      "damage": 1100,
-      "attackSpeed": 1.1,
-      "range": 5.0,
-      "occupancy": 1,
-      "tags": [
-        "mythic",
-        "slow",
-        "aoe"
-      ],
-      "statusEffects": [
-        "slow"
-      ],
-      "color": "#6EC6FF",
-      "activeSkill": "절대 영도의 포효",
-      "active": {
-        "kind": "freeze",
-        "name": "절대 영도의 포효",
-        "cooldownSeconds": 45,
-        "freezeSeconds": 3,
-        "slowSeconds": 5,
-        "placeholder": true
-      }
-    },
-    {
-      "id": "6-D",
-      "name": "데우스 엑스 마키나",
-      "nameEn": "Deus Ex Machina",
-      "tier": 6,
-      "faction": "clockwork",
-      "role": "support",
-      "damageType": "none",
-      "damage": 0,
-      "attackSpeed": 0.0,
-      "range": 5.0,
-      "occupancy": 1,
-      "tags": [
-        "mythic",
-        "buff"
-      ],
-      "statusEffects": [],
-      "color": "#A78BFA",
-      "buffAttackSpeed": 0.6,
-      "buffDamage": 0.5,
-      "activeSkill": "신성 프로토콜: 과부하",
-      "active": {
-        "kind": "timeWarp",
-        "name": "신성 프로토콜: 과부하",
-        "cooldownSeconds": 60,
-        "durationSeconds": 10,
-        "attackSpeedMultiplier": 2.0,
-        "placeholder": true
-      }
-    },
-    {
-      "id": "H-1",
-      "name": "폭주하는 고철 수집가",
-      "nameEn": "Rampaging Scrap Collector",
-      "tier": 6,
-      "faction": "clockwork",
-      "role": "dealer",
-      "damageType": "physical",
-      "damage": 1300,
-      "attackSpeed": 2.0,
-      "range": 4.0,
-      "occupancy": 1,
-      "tags": [
-        "hidden",
-        "rapid"
-      ],
-      "statusEffects": [],
-      "color": "#8E99A4",
-      "activeSkill": "스크랩 폭풍",
-      "active": {
-        "kind": "scrapStorm",
-        "name": "스크랩 폭풍",
-        "cooldownSeconds": 45,
-        "damagePerTier": 400,
-        "placeholder": true
-      }
-    },
-    {
-      "id": "H-2",
-      "name": "저주받은 인형술사",
-      "nameEn": "Cursed Dollmaker",
-      "tier": 6,
-      "faction": "spirit",
-      "role": "dealer",
-      "damageType": "frost",
-      "damage": 1000,
-      "attackSpeed": 1.0,
-      "range": 4.0,
-      "occupancy": 1,
-      "tags": [
-        "hidden",
-        "debuff"
-      ],
-      "statusEffects": [
-        "defenseDown"
-      ],
-      "color": "#A78BFA",
-      "activeSkill": "망자의 공명",
-      "active": {
-        "kind": "charm",
-        "name": "망자의 공명",
-        "cooldownSeconds": 45,
-        "durationSeconds": 5,
-        "placeholder": true
-      }
-    },
-    {
-      "id": "H-3",
-      "name": "원소 융합의 키메라",
-      "nameEn": "Elemental Fusion Chimera",
-      "tier": 6,
-      "faction": "spirit",
-      "role": "dealer",
-      "damageType": "fire",
-      "damage": 1400,
-      "attackSpeed": 1.0,
-      "range": 4.0,
-      "occupancy": 1,
-      "tags": [
-        "hidden",
-        "aoe"
-      ],
-      "statusEffects": [
-        "burn"
-      ],
-      "color": "#FF7A29",
-      "activeSkill": "트리플 카타클리즘",
-      "active": {
-        "kind": "chimera",
-        "name": "트리플 카타클리즘",
-        "cooldownSeconds": 45,
-        "damage": 1400,
-        "burnSeconds": 5,
-        "burnDps": 20,
-        "freezeSeconds": 2,
-        "slowSeconds": 3,
-        "placeholder": true
-      }
-    },
-    {
-      "id": "H-4",
-      "name": "차원 균열의 방주",
-      "nameEn": "Ark of the Dimensional Rift",
-      "tier": 6,
-      "faction": "clockwork",
-      "role": "support",
-      "damageType": "frost",
-      "damage": 900,
-      "attackSpeed": 1.0,
-      "range": 4.0,
-      "occupancy": 1,
-      "tags": [
-        "hidden",
-        "slow"
-      ],
-      "statusEffects": [
-        "slow"
-      ],
-      "color": "#6EC6FF",
-      "activeSkill": "공간 붕괴",
-      "active": {
-        "kind": "pushback",
-        "name": "공간 붕괴",
-        "cooldownSeconds": 45,
-        "pushbackFraction": 0.25,
-        "placeholder": true
-      }
-    }
-  ]
+ "version": 3,
+ "note": "Sheet patch Phase 1 (2026-11-30, direction B): ADOPT 19 tower swaps per patch-plan §2-4 with decision-29(a) crit-x2.0 re-fit; 6 new towers 1-G/1-H/2-J/2-K/6-E/H-5 (sheet IDs remapped — game 1-D is taken; sheet 7-E is game tier 6). 6-D keeps damageType \"none\" + auras while gaining sheet 7-D attack numbers (fires on attackSpeed>0, aura gate unchanged). Pending Phase 2: curse, zones/splash, summons, time-stop, per-tower DoT. Towers with status \"proposed\" (3-G, 3-H, 4-G, 4-H, 5-E, 5-F) are [제안] and excluded from summon/fusion until confirmed.",
+ "towers": [
+  {
+   "id": "1-A",
+   "name": "녹슨 태엽",
+   "nameEn": "Rusty Clockwork",
+   "tier": 1,
+   "faction": "clockwork",
+   "role": "dealer",
+   "damageType": "physical",
+   "damage": 7.7,
+   "attackSpeed": 1.47,
+   "range": 3.0,
+   "occupancy": 1,
+   "tags": [
+    "gear"
+   ],
+   "statusEffects": [],
+   "color": "#8E99A4",
+   "critChance": 0.092
+  },
+  {
+   "id": "1-B",
+   "name": "고대 목각",
+   "nameEn": "Ancient Woodcarving",
+   "tier": 1,
+   "faction": "clockwork",
+   "role": "dealer",
+   "damageType": "physical",
+   "damage": 19.4,
+   "attackSpeed": 0.74,
+   "range": 2.5,
+   "occupancy": 1,
+   "tags": [
+    "heavy",
+    "melee"
+   ],
+   "statusEffects": [],
+   "color": "#8E99A4",
+   "critChance": 0.064
+  },
+  {
+   "id": "1-C",
+   "name": "마력 수정",
+   "nameEn": "Mana Crystal",
+   "tier": 1,
+   "faction": "clockwork",
+   "role": "support",
+   "damageType": "none",
+   "damage": 0,
+   "attackSpeed": 0.0,
+   "range": 2.0,
+   "occupancy": 1,
+   "tags": [
+    "buff",
+    "attackSpeed"
+   ],
+   "statusEffects": [],
+   "color": "#A78BFA",
+   "buffAttackSpeed": 0.15
+  },
+  {
+   "id": "1-D",
+   "name": "불씨 정령",
+   "nameEn": "Ember Spirit",
+   "tier": 1,
+   "faction": "spirit",
+   "role": "dealer",
+   "damageType": "fire",
+   "damage": 10,
+   "attackSpeed": 1.0,
+   "range": 3.0,
+   "occupancy": 1,
+   "tags": [
+    "fire",
+    "burn"
+   ],
+   "statusEffects": [
+    "burn"
+   ],
+   "color": "#FF7A29"
+  },
+  {
+   "id": "1-E",
+   "name": "서리 정령",
+   "nameEn": "Frost Spirit",
+   "tier": 1,
+   "faction": "spirit",
+   "role": "support",
+   "damageType": "frost",
+   "damage": 8.7,
+   "attackSpeed": 0.99,
+   "range": 3.0,
+   "occupancy": 1,
+   "tags": [
+    "frost",
+    "slow"
+   ],
+   "statusEffects": [
+    "slow"
+   ],
+   "color": "#6EC6FF",
+   "critChance": 0.075
+  },
+  {
+   "id": "1-F",
+   "name": "스파크 정령",
+   "nameEn": "Spark Spirit",
+   "tier": 1,
+   "faction": "spirit",
+   "role": "dealer",
+   "damageType": "spark",
+   "damage": 5.8,
+   "attackSpeed": 1.17,
+   "range": 3.5,
+   "occupancy": 1,
+   "tags": [
+    "spark",
+    "chain"
+   ],
+   "statusEffects": [],
+   "color": "#FFD83D",
+   "chainTargets": 2,
+   "critChance": 0.089
+  },
+  {
+   "id": "1-G",
+   "name": "강철 톱니",
+   "nameEn": "Steel Cog",
+   "tier": 1,
+   "faction": "clockwork",
+   "role": "dealer",
+   "damageType": "physical",
+   "damage": 6.8,
+   "attackSpeed": 0.98,
+   "range": 2.0,
+   "occupancy": 1,
+   "tags": [
+    "gear",
+    "melee"
+   ],
+   "statusEffects": [],
+   "color": "#8E99A4",
+   "critChance": 0.071,
+   "chainTargets": 2
+  },
+  {
+   "id": "1-H",
+   "name": "그림자 정령",
+   "nameEn": "Shadow Spirit",
+   "tier": 1,
+   "faction": "spirit",
+   "role": "dealer",
+   "damageType": "frost",
+   "damage": 10.6,
+   "attackSpeed": 0.91,
+   "range": 3.0,
+   "occupancy": 1,
+   "tags": [
+    "spirit",
+    "debuff"
+   ],
+   "statusEffects": [],
+   "color": "#A78BFA",
+   "critChance": 0.068
+  },
+  {
+   "id": "2-A",
+   "name": "태엽 연사포",
+   "nameEn": "Clockwork Repeater",
+   "tier": 2,
+   "faction": "clockwork",
+   "role": "dealer",
+   "damageType": "physical",
+   "damage": 13.1,
+   "attackSpeed": 2.15,
+   "range": 3.5,
+   "occupancy": 1,
+   "tags": [
+    "gear",
+    "rapid"
+   ],
+   "statusEffects": [],
+   "color": "#C47A3D",
+   "critChance": 0.141
+  },
+  {
+   "id": "2-B",
+   "name": "화염 방사기",
+   "nameEn": "Flame Sprayer",
+   "tier": 2,
+   "faction": "clockwork",
+   "role": "dealer",
+   "damageType": "fire",
+   "damage": 16,
+   "attackSpeed": 1.2,
+   "range": 2.5,
+   "occupancy": 1,
+   "tags": [
+    "fire",
+    "aoe"
+   ],
+   "statusEffects": [
+    "burn"
+   ],
+   "color": "#FF7A29"
+  },
+  {
+   "id": "2-C",
+   "name": "냉각 분사기",
+   "nameEn": "Cooling Sprayer",
+   "tier": 2,
+   "faction": "clockwork",
+   "role": "support",
+   "damageType": "frost",
+   "damage": 10,
+   "attackSpeed": 1.5,
+   "range": 3.0,
+   "occupancy": 1,
+   "tags": [
+    "frost",
+    "slow",
+    "aoe"
+   ],
+   "statusEffects": [
+    "slow"
+   ],
+   "color": "#6EC6FF"
+  },
+  {
+   "id": "2-D",
+   "name": "목각 수호병",
+   "nameEn": "Wooden Guardian",
+   "tier": 2,
+   "faction": "clockwork",
+   "role": "dealer",
+   "damageType": "physical",
+   "damage": 32.4,
+   "attackSpeed": 0.94,
+   "range": 2.5,
+   "occupancy": 1,
+   "tags": [
+    "heavy",
+    "crit",
+    "melee"
+   ],
+   "statusEffects": [],
+   "color": "#C47A3D",
+   "critChance": 0.092
+  },
+  {
+   "id": "2-E",
+   "name": "전격 철퇴병",
+   "nameEn": "Shock Mace Soldier",
+   "tier": 2,
+   "faction": "clockwork",
+   "role": "dealer",
+   "damageType": "spark",
+   "damage": 21.9,
+   "attackSpeed": 1.18,
+   "range": 2.5,
+   "occupancy": 1,
+   "tags": [
+    "spark",
+    "stun",
+    "melee"
+   ],
+   "statusEffects": [
+    "stun"
+   ],
+   "color": "#FFD83D",
+   "stunChance": 0.16,
+   "critChance": 0.106
+  },
+  {
+   "id": "2-F",
+   "name": "마그마 토템",
+   "nameEn": "Magma Totem",
+   "tier": 2,
+   "faction": "clockwork",
+   "role": "dealer",
+   "damageType": "fire",
+   "damage": 22,
+   "attackSpeed": 0.8,
+   "range": 3.0,
+   "occupancy": 1,
+   "tags": [
+    "fire",
+    "aoe",
+    "ground"
+   ],
+   "statusEffects": [
+    "burn"
+   ],
+   "color": "#FF7A29"
+  },
+  {
+   "id": "2-G",
+   "name": "마력 증폭탑",
+   "nameEn": "Mana Amplifier",
+   "tier": 2,
+   "faction": "clockwork",
+   "role": "support",
+   "damageType": "none",
+   "damage": 0,
+   "attackSpeed": 0.0,
+   "range": 2.5,
+   "occupancy": 1,
+   "tags": [
+    "buff",
+    "damage"
+   ],
+   "statusEffects": [],
+   "color": "#A78BFA",
+   "buffDamage": 0.25
+  },
+  {
+   "id": "2-H",
+   "name": "빙결 수정탑",
+   "nameEn": "Freezing Crystal",
+   "tier": 2,
+   "faction": "clockwork",
+   "role": "support",
+   "damageType": "frost",
+   "damage": 19.1,
+   "attackSpeed": 0.97,
+   "range": 3.0,
+   "occupancy": 1,
+   "tags": [
+    "frost",
+    "debuff"
+   ],
+   "statusEffects": [
+    "defenseDown"
+   ],
+   "color": "#6EC6FF",
+   "critChance": 0.099
+  },
+  {
+   "id": "2-I",
+   "name": "과충전 피뢰침",
+   "nameEn": "Overcharged Lightning Rod",
+   "tier": 2,
+   "faction": "clockwork",
+   "role": "dealer",
+   "damageType": "spark",
+   "damage": 6.6,
+   "attackSpeed": 1.65,
+   "range": 3.5,
+   "occupancy": 1,
+   "tags": [
+    "spark",
+    "chain"
+   ],
+   "statusEffects": [],
+   "color": "#FFD83D",
+   "chainTargets": 4,
+   "critChance": 0.138
+  },
+  {
+   "id": "2-J",
+   "name": "톱니 분쇄기",
+   "nameEn": "Cog Crusher",
+   "tier": 2,
+   "faction": "clockwork",
+   "role": "dealer",
+   "damageType": "physical",
+   "damage": 7.6,
+   "attackSpeed": 1.46,
+   "range": 2.0,
+   "occupancy": 1,
+   "tags": [
+    "gear",
+    "melee"
+   ],
+   "statusEffects": [
+    "defenseDown"
+   ],
+   "color": "#C47A3D",
+   "critChance": 0.113,
+   "chainTargets": 3
+  },
+  {
+   "id": "2-K",
+   "name": "심연의 제단",
+   "nameEn": "Abyssal Altar",
+   "tier": 2,
+   "faction": "spirit",
+   "role": "support",
+   "damageType": "none",
+   "damage": 0,
+   "attackSpeed": 0.0,
+   "range": 3.0,
+   "occupancy": 1,
+   "tags": [
+    "buff",
+    "attackSpeed"
+   ],
+   "statusEffects": [],
+   "color": "#A78BFA",
+   "buffAttackSpeed": 0.056
+  },
+  {
+   "id": "3-A",
+   "name": "개틀링 발리스타",
+   "nameEn": "Gatling Ballista",
+   "tier": 3,
+   "faction": "clockwork",
+   "role": "dealer",
+   "damageType": "physical",
+   "damage": 18.3,
+   "attackSpeed": 3.26,
+   "range": 4.0,
+   "occupancy": 1,
+   "tags": [
+    "gear",
+    "rapid",
+    "pierce"
+   ],
+   "statusEffects": [],
+   "color": "#C47A3D",
+   "critChance": 0.339,
+   "chainTargets": 2
+  },
+  {
+   "id": "3-B",
+   "name": "플라즈마 용광로",
+   "nameEn": "Plasma Furnace",
+   "tier": 3,
+   "faction": "clockwork",
+   "role": "dealer",
+   "damageType": "fire",
+   "damage": 70,
+   "attackSpeed": 1.0,
+   "range": 3.0,
+   "occupancy": 1,
+   "tags": [
+    "fire",
+    "aoe"
+   ],
+   "statusEffects": [
+    "burn"
+   ],
+   "color": "#FF7A29"
+  },
+  {
+   "id": "3-C",
+   "name": "만년설 기상탑",
+   "nameEn": "Eternal Snow Weather Tower",
+   "tier": 3,
+   "faction": "spirit",
+   "role": "support",
+   "damageType": "frost",
+   "damage": 40,
+   "attackSpeed": 1.2,
+   "range": 3.5,
+   "occupancy": 1,
+   "tags": [
+    "frost",
+    "slow",
+    "aoe"
+   ],
+   "statusEffects": [
+    "slow"
+   ],
+   "color": "#6EC6FF"
+  },
+  {
+   "id": "3-D",
+   "name": "뇌전 골렘",
+   "nameEn": "Thunder Golem",
+   "tier": 3,
+   "faction": "spirit",
+   "role": "dealer",
+   "damageType": "spark",
+   "damage": 17.6,
+   "attackSpeed": 1.59,
+   "range": 3.5,
+   "occupancy": 1,
+   "tags": [
+    "spark",
+    "chain",
+    "stun"
+   ],
+   "statusEffects": [
+    "stun"
+   ],
+   "color": "#FFD83D",
+   "chainTargets": 4,
+   "stunChance": 0.24,
+   "critChance": 0.169
+  },
+  {
+   "id": "3-E",
+   "name": "공명하는 오벨리스크",
+   "nameEn": "Resonating Obelisk",
+   "tier": 3,
+   "faction": "clockwork",
+   "role": "support",
+   "damageType": "none",
+   "damage": 0,
+   "attackSpeed": 0.0,
+   "range": 3.0,
+   "occupancy": 1,
+   "tags": [
+    "buff",
+    "debuff"
+   ],
+   "statusEffects": [],
+   "color": "#A78BFA",
+   "buffAttackSpeed": 0.25,
+   "buffDamage": 0.2
+  },
+  {
+   "id": "3-F",
+   "name": "망령 소환비",
+   "nameEn": "Wraith Summoning Stele",
+   "tier": 3,
+   "faction": "spirit",
+   "role": "dealer",
+   "damageType": "frost",
+   "damage": 45,
+   "attackSpeed": 0.8,
+   "range": 3.0,
+   "occupancy": 1,
+   "tags": [
+    "summon",
+    "slow"
+   ],
+   "statusEffects": [
+    "slow"
+   ],
+   "color": "#6EC6FF",
+   "activeSkill": "영혼 추격병 소환"
+  },
+  {
+   "id": "3-G",
+   "name": "증기 기관 포탑",
+   "nameEn": "Steam Engine Turret",
+   "tier": 3,
+   "faction": "clockwork",
+   "role": "dealer",
+   "damageType": "fire",
+   "damage": 65,
+   "attackSpeed": 1.1,
+   "range": 3.0,
+   "occupancy": 1,
+   "tags": [
+    "fire",
+    "aoe",
+    "steam"
+   ],
+   "statusEffects": [
+    "burn"
+   ],
+   "color": "#FF7A29",
+   "status": "proposed",
+   "activeSkill": "증기 폭발 + 넉백"
+  },
+  {
+   "id": "3-H",
+   "name": "폭풍 소용돌이 탑",
+   "nameEn": "Storm Vortex Tower",
+   "tier": 3,
+   "faction": "spirit",
+   "role": "support",
+   "damageType": "spark",
+   "damage": 40,
+   "attackSpeed": 1.0,
+   "range": 3.0,
+   "occupancy": 1,
+   "tags": [
+    "spark",
+    "pull",
+    "slow"
+   ],
+   "statusEffects": [
+    "slow"
+   ],
+   "color": "#FFD83D",
+   "status": "proposed",
+   "activeSkill": "회오리 끌어모음"
+  },
+  {
+   "id": "4-A",
+   "name": "강철 심장 파쇄기",
+   "nameEn": "Steel Heart Crusher",
+   "tier": 4,
+   "faction": "clockwork",
+   "role": "dealer",
+   "damageType": "physical",
+   "damage": 46.2,
+   "attackSpeed": 2.16,
+   "range": 4.5,
+   "occupancy": 1,
+   "tags": [
+    "heavy",
+    "bossKiller"
+   ],
+   "statusEffects": [],
+   "color": "#C47A3D",
+   "critChance": 0.348,
+   "chainTargets": 3
+  },
+  {
+   "id": "4-B",
+   "name": "이프리트 용암 거신",
+   "nameEn": "Ifrit Lava Colossus",
+   "tier": 4,
+   "faction": "spirit",
+   "role": "dealer",
+   "damageType": "fire",
+   "damage": 200,
+   "attackSpeed": 0.9,
+   "range": 3.5,
+   "occupancy": 1,
+   "tags": [
+    "fire",
+    "aoe"
+   ],
+   "statusEffects": [
+    "burn"
+   ],
+   "color": "#FF7A29"
+  },
+  {
+   "id": "4-C",
+   "name": "절대영도 수호상",
+   "nameEn": "Absolute Zero Guardian",
+   "tier": 4,
+   "faction": "spirit",
+   "role": "support",
+   "damageType": "frost",
+   "damage": 150,
+   "attackSpeed": 1.0,
+   "range": 3.5,
+   "occupancy": 1,
+   "tags": [
+    "frost",
+    "slow",
+    "aoe"
+   ],
+   "statusEffects": [
+    "slow"
+   ],
+   "color": "#6EC6FF"
+  },
+  {
+   "id": "4-D",
+   "name": "영구기관 집행자",
+   "nameEn": "Perpetual Engine Executor",
+   "tier": 4,
+   "faction": "clockwork",
+   "role": "dealer",
+   "damageType": "physical",
+   "damage": 180,
+   "attackSpeed": 1.6,
+   "range": 3.5,
+   "occupancy": 1,
+   "tags": [
+    "gear",
+    "rapid"
+   ],
+   "statusEffects": [],
+   "color": "#C47A3D"
+  },
+  {
+   "id": "4-E",
+   "name": "황혼의 심판관",
+   "nameEn": "Twilight Judge",
+   "tier": 4,
+   "faction": "spirit",
+   "role": "support",
+   "damageType": "spark",
+   "damage": 93.1,
+   "attackSpeed": 2.17,
+   "range": 4.0,
+   "occupancy": 1,
+   "tags": [
+    "debuff"
+   ],
+   "statusEffects": [
+    "defenseDown"
+   ],
+   "color": "#A78BFA",
+   "critChance": 0.323
+  },
+  {
+   "id": "4-F",
+   "name": "발키리 수호대",
+   "nameEn": "Valkyrie Guard",
+   "tier": 4,
+   "faction": "spirit",
+   "role": "dealer",
+   "damageType": "spark",
+   "damage": 160,
+   "attackSpeed": 1.0,
+   "range": 3.0,
+   "occupancy": 1,
+   "tags": [
+    "summon",
+    "stun"
+   ],
+   "statusEffects": [
+    "stun"
+   ],
+   "color": "#FFD83D",
+   "stunChance": 0.2,
+   "activeSkill": "심판의 망령 소환"
+  },
+  {
+   "id": "4-G",
+   "name": "증기 심장 거신",
+   "nameEn": "Steam Heart Colossus",
+   "tier": 4,
+   "faction": "clockwork",
+   "role": "dealer",
+   "damageType": "fire",
+   "damage": 190,
+   "attackSpeed": 0.9,
+   "range": 3.5,
+   "occupancy": 1,
+   "tags": [
+    "fire",
+    "aoe",
+    "steam"
+   ],
+   "statusEffects": [
+    "burn"
+   ],
+   "color": "#FF7A29",
+   "status": "proposed",
+   "activeSkill": "전방위 증기 폭발"
+  },
+  {
+   "id": "4-H",
+   "name": "뇌우의 거상",
+   "nameEn": "Thunderstorm Colossus",
+   "tier": 4,
+   "faction": "spirit",
+   "role": "dealer",
+   "damageType": "spark",
+   "damage": 170,
+   "attackSpeed": 1.0,
+   "range": 3.5,
+   "occupancy": 1,
+   "tags": [
+    "spark",
+    "pull",
+    "chain"
+   ],
+   "statusEffects": [],
+   "color": "#FFD83D",
+   "chainTargets": 5,
+   "status": "proposed",
+   "activeSkill": "낙뢰 소나기"
+  },
+  {
+   "id": "5-A",
+   "name": "오메가 공성 병기",
+   "nameEn": "Omega Siege Engine",
+   "tier": 5,
+   "faction": "clockwork",
+   "role": "dealer",
+   "damageType": "physical",
+   "damage": 650,
+   "attackSpeed": 0.8,
+   "range": 4.5,
+   "occupancy": 1,
+   "tags": [
+    "heavy",
+    "pierce",
+    "siege"
+   ],
+   "statusEffects": [],
+   "color": "#C47A3D"
+  },
+  {
+   "id": "5-B",
+   "name": "태양의 화신 라",
+   "nameEn": "Ra, Incarnation of the Sun",
+   "tier": 5,
+   "faction": "spirit",
+   "role": "dealer",
+   "damageType": "fire",
+   "damage": 600,
+   "attackSpeed": 1.0,
+   "range": 4.0,
+   "occupancy": 1,
+   "tags": [
+    "fire",
+    "aoe"
+   ],
+   "statusEffects": [
+    "burn"
+   ],
+   "color": "#FF7A29"
+  },
+  {
+   "id": "5-C",
+   "name": "빙하의 여왕 스카디",
+   "nameEn": "Skadi, Queen of Glaciers",
+   "tier": 5,
+   "faction": "spirit",
+   "role": "support",
+   "damageType": "frost",
+   "damage": 450,
+   "attackSpeed": 1.1,
+   "range": 4.0,
+   "occupancy": 1,
+   "tags": [
+    "frost",
+    "slow",
+    "aoe"
+   ],
+   "statusEffects": [
+    "slow"
+   ],
+   "color": "#6EC6FF"
+  },
+  {
+   "id": "5-D",
+   "name": "아카식 레코드 코어",
+   "nameEn": "Akashic Record Core",
+   "tier": 5,
+   "faction": "clockwork",
+   "role": "support",
+   "damageType": "none",
+   "damage": 0,
+   "attackSpeed": 0.0,
+   "range": 3.5,
+   "occupancy": 1,
+   "tags": [
+    "buff"
+   ],
+   "statusEffects": [],
+   "color": "#A78BFA",
+   "buffAttackSpeed": 0.4,
+   "buffDamage": 0.35
+  },
+  {
+   "id": "5-E",
+   "name": "기후 거신 템페스트",
+   "nameEn": "Tempest, Climate Colossus",
+   "tier": 5,
+   "faction": "spirit",
+   "role": "dealer",
+   "damageType": "spark",
+   "damage": 550,
+   "attackSpeed": 1.0,
+   "range": 4.0,
+   "occupancy": 1,
+   "tags": [
+    "steam",
+    "pull",
+    "aoe"
+   ],
+   "statusEffects": [
+    "slow"
+   ],
+   "color": "#FFD83D",
+   "status": "proposed",
+   "activeSkill": "기후 폭발"
+  },
+  {
+   "id": "5-F",
+   "name": "발할라의 군단장",
+   "nameEn": "Valhalla Legion Commander",
+   "tier": 5,
+   "faction": "spirit",
+   "role": "dealer",
+   "damageType": "spark",
+   "damage": 500,
+   "attackSpeed": 1.0,
+   "range": 3.5,
+   "occupancy": 1,
+   "tags": [
+    "summon"
+   ],
+   "statusEffects": [
+    "stun"
+   ],
+   "color": "#FFD83D",
+   "stunChance": 0.25,
+   "status": "proposed",
+   "activeSkill": "정령 기사단 소환"
+  },
+  {
+   "id": "6-A",
+   "name": "천공의 요새 아스가르드",
+   "nameEn": "Asgard, Sky Fortress",
+   "tier": 6,
+   "faction": "clockwork",
+   "role": "dealer",
+   "damageType": "physical",
+   "damage": 119.2,
+   "attackSpeed": 3.45,
+   "range": 5.0,
+   "occupancy": 1,
+   "tags": [
+    "mythic",
+    "aoe"
+   ],
+   "statusEffects": [],
+   "color": "#FFD83D",
+   "activeSkill": "천공의 군단",
+   "active": {
+    "kind": "asgardLegion",
+    "name": "천공의 군단",
+    "cooldownSeconds": 45,
+    "durationSeconds": 5,
+    "damage": 1200,
+    "placeholder": true
+   },
+   "critChance": 0.5,
+   "chainTargets": 4
+  },
+  {
+   "id": "6-B",
+   "name": "창세의 불꽃 수르트",
+   "nameEn": "Surtr, Primordial Flame",
+   "tier": 6,
+   "faction": "spirit",
+   "role": "dealer",
+   "damageType": "fire",
+   "damage": 1600,
+   "attackSpeed": 1.0,
+   "range": 5.0,
+   "occupancy": 1,
+   "tags": [
+    "mythic",
+    "aoe"
+   ],
+   "statusEffects": [
+    "burn"
+   ],
+   "color": "#FF7A29",
+   "activeSkill": "라그나로크의 업화",
+   "active": {
+    "kind": "fireBurst",
+    "name": "라그나로크의 업화",
+    "cooldownSeconds": 45,
+    "damage": 1600,
+    "burnSeconds": 5,
+    "burnDps": 20,
+    "placeholder": true
+   }
+  },
+  {
+   "id": "6-C",
+   "name": "영원의 빙벽 요르문간드",
+   "nameEn": "Jormungandr, Eternal Ice Wall",
+   "tier": 6,
+   "faction": "spirit",
+   "role": "support",
+   "damageType": "frost",
+   "damage": 1100,
+   "attackSpeed": 1.1,
+   "range": 5.0,
+   "occupancy": 1,
+   "tags": [
+    "mythic",
+    "slow",
+    "aoe"
+   ],
+   "statusEffects": [
+    "slow"
+   ],
+   "color": "#6EC6FF",
+   "activeSkill": "절대 영도의 포효",
+   "active": {
+    "kind": "freeze",
+    "name": "절대 영도의 포효",
+    "cooldownSeconds": 45,
+    "freezeSeconds": 3,
+    "slowSeconds": 5,
+    "placeholder": true
+   }
+  },
+  {
+   "id": "6-D",
+   "name": "데우스 엑스 마키나",
+   "nameEn": "Deus Ex Machina",
+   "tier": 6,
+   "faction": "clockwork",
+   "role": "support",
+   "damageType": "none",
+   "damage": 100.0,
+   "attackSpeed": 3.6,
+   "range": 5.0,
+   "occupancy": 1,
+   "tags": [
+    "mythic",
+    "buff"
+   ],
+   "statusEffects": [],
+   "color": "#A78BFA",
+   "buffAttackSpeed": 0.6,
+   "buffDamage": 0.5,
+   "activeSkill": "신성 프로토콜: 과부하",
+   "active": {
+    "kind": "timeWarp",
+    "name": "신성 프로토콜: 과부하",
+    "cooldownSeconds": 60,
+    "durationSeconds": 10,
+    "attackSpeedMultiplier": 2.0,
+    "placeholder": true
+   },
+   "critChance": 0.5,
+   "chainTargets": 4
+  },
+  {
+   "id": "6-E",
+   "name": "만물의 크로노스",
+   "nameEn": "Chronos, Lord of All Things",
+   "tier": 6,
+   "faction": "clockwork",
+   "role": "support",
+   "damageType": "none",
+   "damage": 0,
+   "attackSpeed": 0.0,
+   "range": 5.0,
+   "occupancy": 1,
+   "tags": [
+    "mythic",
+    "buff"
+   ],
+   "statusEffects": [],
+   "color": "#A78BFA",
+   "activeSkill": "타임 루프"
+  },
+  {
+   "id": "H-1",
+   "name": "폭주하는 고철 수집가",
+   "nameEn": "Rampaging Scrap Collector",
+   "tier": 6,
+   "faction": "clockwork",
+   "role": "dealer",
+   "damageType": "physical",
+   "damage": 212.9,
+   "attackSpeed": 3.28,
+   "range": 4.0,
+   "occupancy": 1,
+   "tags": [
+    "hidden",
+    "rapid"
+   ],
+   "statusEffects": [],
+   "color": "#8E99A4",
+   "activeSkill": "스크랩 폭풍",
+   "active": {
+    "kind": "scrapStorm",
+    "name": "스크랩 폭풍",
+    "cooldownSeconds": 45,
+    "damagePerTier": 400,
+    "placeholder": true
+   },
+   "critChance": 0.267,
+   "chainTargets": 2
+  },
+  {
+   "id": "H-2",
+   "name": "저주받은 인형술사",
+   "nameEn": "Cursed Dollmaker",
+   "tier": 6,
+   "faction": "spirit",
+   "role": "dealer",
+   "damageType": "frost",
+   "damage": 1000,
+   "attackSpeed": 1.0,
+   "range": 4.0,
+   "occupancy": 1,
+   "tags": [
+    "hidden",
+    "debuff"
+   ],
+   "statusEffects": [
+    "defenseDown"
+   ],
+   "color": "#A78BFA",
+   "activeSkill": "망자의 공명",
+   "active": {
+    "kind": "charm",
+    "name": "망자의 공명",
+    "cooldownSeconds": 45,
+    "durationSeconds": 5,
+    "placeholder": true
+   }
+  },
+  {
+   "id": "H-3",
+   "name": "원소 융합의 키메라",
+   "nameEn": "Elemental Fusion Chimera",
+   "tier": 6,
+   "faction": "spirit",
+   "role": "dealer",
+   "damageType": "fire",
+   "damage": 1400,
+   "attackSpeed": 1.0,
+   "range": 4.0,
+   "occupancy": 1,
+   "tags": [
+    "hidden",
+    "aoe"
+   ],
+   "statusEffects": [
+    "burn"
+   ],
+   "color": "#FF7A29",
+   "activeSkill": "트리플 카타클리즘",
+   "active": {
+    "kind": "chimera",
+    "name": "트리플 카타클리즘",
+    "cooldownSeconds": 45,
+    "damage": 1400,
+    "burnSeconds": 5,
+    "burnDps": 20,
+    "freezeSeconds": 2,
+    "slowSeconds": 3,
+    "placeholder": true
+   }
+  },
+  {
+   "id": "H-4",
+   "name": "차원 균열의 방주",
+   "nameEn": "Ark of the Dimensional Rift",
+   "tier": 6,
+   "faction": "clockwork",
+   "role": "support",
+   "damageType": "frost",
+   "damage": 900,
+   "attackSpeed": 1.0,
+   "range": 4.0,
+   "occupancy": 1,
+   "tags": [
+    "hidden",
+    "slow"
+   ],
+   "statusEffects": [
+    "slow"
+   ],
+   "color": "#6EC6FF",
+   "activeSkill": "공간 붕괴",
+   "active": {
+    "kind": "pushback",
+    "name": "공간 붕괴",
+    "cooldownSeconds": 45,
+    "pushbackFraction": 0.25,
+    "placeholder": true
+   }
+  },
+  {
+   "id": "H-5",
+   "name": "심연의 군주 벨페고르",
+   "nameEn": "Belphegor, Lord of the Abyss",
+   "tier": 6,
+   "faction": "spirit",
+   "role": "dealer",
+   "damageType": "physical",
+   "damage": 447.0,
+   "attackSpeed": 3.3,
+   "range": 4.0,
+   "occupancy": 1,
+   "tags": [
+    "hidden"
+   ],
+   "statusEffects": [],
+   "color": "#A78BFA",
+   "activeSkill": "어비스 커널"
+  }
+ ]
 }

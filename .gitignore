@@ -5,3 +5,10 @@
 .DS_Store
 Thumbs.db
 *.tmp
+
+# Stage 1 battlefield prototype (2026-11-27): the reference image ships
+# in the build zip only, never committed to GitHub.
+assets/art/stage1/reference-ground.jpg
+assets/art/stage1/reference-ground-cropped.jpg
+assets/art/stage1/reference-ground.jpg.import
+assets/art/stage1/reference-ground-cropped.jpg.import

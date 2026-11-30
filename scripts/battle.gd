@@ -159,6 +159,33 @@ var camera: Camera3D = null
 var cam_target: Vector3 = Vector3.ZERO
 var ortho_size: float = 24.0
 
+# --- Stage 1 battlefield prototype (2026-11-27) ---
+# Switchable prototype, Stage 1 only; 0 = normal game (default).
+# 1 = ground-plane texture: the cropped reference image on the ground.
+# 2 = fixed-camera backdrop: the cropped image on a camera-facing
+# plane behind the 3D scene, camera locked to the image viewpoint.
+# Set BEFORE the battle enters the tree (shot tests set it on the
+# instance pre-add_child); _ready() reads it while building terrain.
+const PROTO_OFF: int = 0
+const PROTO_GROUND: int = 1
+const PROTO_BACKDROP: int = 2
+const PROTO_GRASS: int = 3 # forensics fallback: pathless grass texture
+# in the image's palette (river/hill painted out) + data ribbon on top
+var prototype_mode: int = 0
+var prototype_sprites: bool = true # Stage 1 billboard sprites on/off
+var prototype_scenery: bool = true # _build_scenery dressing on/off
+# Ground-texture affine fit: the cropped reference is an orthographic
+# isometric render, so a ground point (x, z) maps to image px as
+#   px = origin_px + s * (0.7071*(x-z), -sin(elev)*0.7071*(x+z))
+# with azimuth fixed at 45 deg (same as the game camera). First-pass
+# fit from the painted-road bbox vs the data-path screen bbox
+# (s=29, origin=(714,365)); the pixel-forensics result refines it.
+var proto_elev_deg: float = 41.4
+var proto_px_per_unit: float = 29.0
+var proto_origin_px: Vector2 = Vector2(714.0, 365.0)
+var proto_img_size: Vector2 = Vector2(1489.0, 551.0)
+var _proto_backdrop: MeshInstance3D = null
+
 var speed_level: int = 1
 var _press_pos: Vector2 = Vector2.ZERO
 var _pressing: bool = false
@@ -365,6 +392,15 @@ func _ready() -> void:
 	_build_locked_rocks()
 	_build_frost_markers()
 	_build_camera()
+	if prototype_mode == PROTO_BACKDROP:
+		# Locked viewpoint (derived from the affine fit, fit-width
+		# framing — see _build_prototype_backdrop): the 3D ribbon
+		# must project onto the painted road, so the camera cannot
+		# pan or zoom (guarded in _unhandled_input too).
+		ortho_size = 28.88
+		cam_target = Vector3(-0.70, 2.31, -2.19)
+		_update_camera()
+		_build_prototype_backdrop()
 	_build_hud()
 	_sync_mute_button()
 	_update_hud()
@@ -531,9 +567,116 @@ func _build_soft_ground_plane(x0: float, x1: float, z0: float, z1: float, y: flo
 ## y 0.015 — above the slab top (0.0), below pads (0.03) and the
 ## path ribbon (0.12), so nothing z-fights.
 func _build_ground_patches() -> void:
+	# Stage 1 prototype: backdrop mode has no 3D ground at all (the
+	# image IS the ground); ground mode replaces the soft noise plane
+	# with the textured planes (see _build_prototype_ground); grass
+	# mode replaces it with the pathless palette grass instead.
+	if prototype_mode == PROTO_BACKDROP:
+		return
 	var hw: float = float(cols) * TILE * 0.5 + 1.0
 	var hd: float = float(rows) * TILE * 0.5 + 1.0
+	if prototype_mode == PROTO_GROUND:
+		_build_prototype_ground()
+		return
+	if prototype_mode == PROTO_GRASS:
+		_build_prototype_grass()
+		return
 	_build_soft_ground_plane(-hw, hw, -hd, hd, 0.015, 0.5, DesignTokens.GRASS)
+
+
+## Stage 1 prototype, grass-fallback mode: a pathless grass texture
+## in the reference's palette (light #79A350 / mid #598B47 / dark
+## #49733A, forensics §5) with the data ribbon on top — the image
+## used as art reference only. Unlike ground mode this is a TILING
+## texture (UV = world/8, one tile per 8 world units), the 3D
+## scenery/sprites/stream stay ON (nothing painted to double with),
+## and the material is SHADED so tower shadows land on the grass.
+func _build_prototype_grass() -> void:
+	var tex: Texture2D = load("res://assets/art/stage1/grass-field.png")
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = tex
+	mat.metallic = 0.0
+	mat.roughness = 0.95
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var hw: float = float(cols) * TILE * 0.5 + 1.0
+	var hd: float = float(rows) * TILE * 0.5 + 1.0
+	_build_prototype_ground_plane(-hw, hw, -hd, hd, 0.015, 0.5, mat, true)
+	_build_prototype_ground_plane(-38.0, 38.0, -30.0, 30.0, -0.235, 2.0, mat, true)
+
+
+## Stage 1 prototype, ground mode: the cropped reference image as the
+## ground texture. Two planes, both sampling the image through the
+## affine fit (_proto_uv): the slab plane (28x22 at y=0.015, the
+## soft ground plane's slot) and the skirt plane (76x60 at y=-0.235,
+## 0.015 above the skirt noise plane). Same image, same UV map, so
+## the painted meadow reads continuous across the terrace step.
+## Unshaded on purpose (same reason as the Stage 1 sprites): the
+## image has lighting baked in, and a shaded material would light it
+## a second time. Cost: tower shadows do not show on the textured
+## ground (they have nowhere to land) — a known prototype gap.
+func _build_prototype_ground() -> void:
+	var tex: Texture2D = load("res://assets/art/stage1/reference-ground-cropped.jpg")
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = tex
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.metallic = 0.0
+	mat.roughness = 0.95
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var hw: float = float(cols) * TILE * 0.5 + 1.0
+	var hd: float = float(rows) * TILE * 0.5 + 1.0
+	_build_prototype_ground_plane(-hw, hw, -hd, hd, 0.015, 0.5, mat)
+	_build_prototype_ground_plane(-38.0, 38.0, -30.0, 30.0, -0.235, 2.0, mat)
+
+
+## One textured ground plane: a subdivided grid like
+## _build_soft_ground_plane, but every vertex carries a texture UV
+## instead of a vertex color. Same clockwise-from-above winding.
+## `tiled` = false: the affine-fit UV into the cropped reference
+## (ground mode, clamped at the image edge). `tiled` = true: plain
+## world/8 tiling UVs (grass-fallback mode, texture repeats).
+func _build_prototype_ground_plane(x0: float, x1: float, z0: float, z1: float, y: float, step: float, mat: Material, tiled: bool = false) -> void:
+	var nx: int = int(ceil((x1 - x0) / step))
+	var nz: int = int(ceil((z1 - z0) / step))
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_material(mat)
+	for j in range(nz):
+		for i in range(nx):
+			var ax: float = x0 + step * float(i)
+			var bx: float = x0 + step * float(i + 1)
+			var az: float = z0 + step * float(j)
+			var bz: float = z0 + step * float(j + 1)
+			var a := Vector3(ax, y, az)
+			var b := Vector3(bx, y, az)
+			var c2 := Vector3(bx, y, bz)
+			var d := Vector3(ax, y, bz)
+			for tri in [[a, b, c2], [a, c2, d]]:
+				for v in tri:
+					var vv := v as Vector3
+					st.set_normal(Vector3.UP)
+					if tiled:
+						st.set_uv(Vector2(vv.x / 8.0, vv.z / 8.0))
+					else:
+						st.set_uv(_proto_uv(vv.x, vv.z))
+					st.add_vertex(vv)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
+
+## Affine map from a ground-plane point (x, z) to UV in the cropped
+## reference image (see the prototype vars above for the derivation).
+## UVs clamp at the image edge: the slab's south-east corner falls
+## outside the frame, so its edge pixels smear there (known gap).
+func _proto_uv(x: float, z: float) -> Vector2:
+	var sin_e: float = sin(deg_to_rad(proto_elev_deg))
+	var sx: float = 0.7071 * (x - z)
+	var sy: float = -sin_e * 0.7071 * (x + z)
+	var px: float = proto_origin_px.x + proto_px_per_unit * sx
+	var py: float = proto_origin_px.y - proto_px_per_unit * sy
+	var uv := Vector2(px / proto_img_size.x, py / proto_img_size.y)
+	return uv.clamp(Vector2.ZERO, Vector2.ONE)
 
 
 ## M5 tier-scaled attack visuals: higher tiers read bigger.
@@ -613,14 +756,17 @@ func _build_terrain() -> void:
 	var grass: StandardMaterial3D = Tower.make_material(DesignTokens.GRASS, 0.0, 0.95)
 
 	# Ground slab (never casts shadows — it is the shadow receiver).
-	var ground: MeshInstance3D = MeshInstance3D.new()
-	var ground_mesh: BoxMesh = BoxMesh.new()
-	ground_mesh.size = Vector3(cols * TILE + 2.0, 0.4, rows * TILE + 2.0)
-	ground.mesh = ground_mesh
-	ground.material_override = grass
-	ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	ground.position = Vector3(0, -0.2, 0)
-	add_child(ground)
+	# Stage 1 prototype, backdrop mode: no slab — its flat top would
+	# cover the painted ground in the image.
+	if prototype_mode != PROTO_BACKDROP:
+		var ground: MeshInstance3D = MeshInstance3D.new()
+		var ground_mesh: BoxMesh = BoxMesh.new()
+		ground_mesh.size = Vector3(cols * TILE + 2.0, 0.4, rows * TILE + 2.0)
+		ground.mesh = ground_mesh
+		ground.material_override = grass
+		ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ground.position = Vector3(0, -0.2, 0)
+		add_child(ground)
 
 	_build_ground_patches()
 
@@ -805,6 +951,16 @@ func _build_frost_markers() -> void:
 
 
 func _build_scenery() -> void:
+	# Stage 1 prototype: backdrop mode always drops the 3D dressing
+	# (the image IS the meadow — skirt, stream, pond, hills, fences
+	# and trees would all double the painted ones); ground mode drops
+	# it only when prototype_scenery is off (the sprites/scenery
+	# on-vs-off comparison). Note the stream water sits BELOW the
+	# textured skirt plane (-0.30 vs -0.235), so in ground mode with
+	# scenery ON the painted river shows and the 3D stream hides;
+	# the pond disc (-0.16 top) still pokes through — see the report.
+	if prototype_mode == PROTO_BACKDROP or (prototype_mode != PROTO_OFF and not prototype_scenery):
+		return
 	# The play field is a raised meadow platform sitting in a wider
 	# landscape — no dark void outside the grid (Stage 1, guide ch. 14).
 	# Cheap by design: 11 extra draw calls total (1 skirt + 1 hills +
@@ -1847,6 +2003,17 @@ func _build_path_ribbon() -> void:
 	ribbon_mat.metallic = 0.0
 	ribbon_mat.roughness = 0.95
 	ribbon_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if prototype_mode != PROTO_OFF:
+		# Stage 1 prototype: dirt-road texture sampled from the
+		# reference's warm dirt (forensics median #DE9E51; tile = 2
+		# world units along the path). Vertex colors are NOT multiplied in
+		# (the theme retint's dark dirt colors would double-darken
+		# the texture to rust — the retint rebuilds the COLOR array
+		# but it is ignored with vertex_color_use_as_albedo off).
+		# Cost: the soft grass-tinted edge fade is lost; the ribbon
+		# edge is the texture edge instead.
+		ribbon_mat.vertex_color_use_as_albedo = false
+		ribbon_mat.albedo_texture = load("res://assets/art/stage1/dirt-road.png")
 	var ribbon := MeshInstance3D.new()
 	ribbon.mesh = st.commit()
 	ribbon.material_override = ribbon_mat
@@ -1870,6 +2037,20 @@ func _add_path_ribbon(st: SurfaceTool, pts: Array[Vector3], seed: int) -> void:
 		var dirt_c := Color(DesignTokens.DIRT.r * v, DesignTokens.DIRT.g * v, DesignTokens.DIRT.b * v)
 		center_cols.append(dirt_c)
 		edge_cols.append(dirt_c.lerp(DesignTokens.GRASS, 0.6)) # soft edge
+	# Distance along the centerline (for the dirt texture's U: one
+	# tile per 2 world units). V runs 0 (left edge) - 0.5 (center) -
+	# 1 (right edge) across the ribbon.
+	var dists: Array[float] = [0.0]
+	for i in range(1, n):
+		dists.append(dists[i - 1] + pts[i].distance_to(pts[i - 1]))
+	var u_left: Array[Vector2] = []
+	var u_center: Array[Vector2] = []
+	var u_right: Array[Vector2] = []
+	for i in n:
+		var uu: float = dists[i] / 2.0
+		u_left.append(Vector2(uu, 0.0))
+		u_center.append(Vector2(uu, 0.5))
+		u_right.append(Vector2(uu, 1.0))
 	# Mitered cross-sections.
 	var lefts: Array[Vector3] = []
 	var centers: Array[Vector3] = []
@@ -1896,11 +2077,11 @@ func _add_path_ribbon(st: SurfaceTool, pts: Array[Vector3], seed: int) -> void:
 		rights.append(pts[i] - miter * half_w)
 	for i in range(n - 1):
 		# Left quad (edge-center strip).
-		_ribbon_tri(st, lefts[i], centers[i], lefts[i + 1], edge_cols[i], center_cols[i], edge_cols[i + 1])
-		_ribbon_tri(st, centers[i], centers[i + 1], lefts[i + 1], center_cols[i], center_cols[i + 1], edge_cols[i + 1])
+		_ribbon_tri(st, lefts[i], centers[i], lefts[i + 1], edge_cols[i], center_cols[i], edge_cols[i + 1], u_left[i], u_center[i], u_left[i + 1])
+		_ribbon_tri(st, centers[i], centers[i + 1], lefts[i + 1], center_cols[i], center_cols[i + 1], edge_cols[i + 1], u_center[i], u_center[i + 1], u_left[i + 1])
 		# Right quad (center-edge strip).
-		_ribbon_tri(st, centers[i], rights[i], centers[i + 1], center_cols[i], edge_cols[i], center_cols[i + 1])
-		_ribbon_tri(st, rights[i], rights[i + 1], centers[i + 1], edge_cols[i], edge_cols[i + 1], center_cols[i + 1])
+		_ribbon_tri(st, centers[i], rights[i], centers[i + 1], center_cols[i], edge_cols[i], center_cols[i + 1], u_center[i], u_right[i], u_center[i + 1])
+		_ribbon_tri(st, rights[i], rights[i + 1], centers[i + 1], edge_cols[i], edge_cols[i + 1], center_cols[i + 1], u_right[i], u_right[i + 1], u_center[i + 1])
 	# Rounded end caps: half-disc fans at the entrance and the core.
 	var cap_steps := 6
 	for end in [0, 1]:
@@ -1918,15 +2099,22 @@ func _add_path_ribbon(st: SurfaceTool, pts: Array[Vector3], seed: int) -> void:
 			var a: float = -PI * 0.5 + PI * float(k) / float(cap_steps)
 			arc.append(centers[ci] + outward * cos(a) * radius + perp * sin(a) * radius)
 		for k in range(cap_steps):
-			_ribbon_tri(st, centers[ci], arc[k], arc[k + 1], center_cols[ci], edge_cols[ci], edge_cols[ci])
+			var av: float = -PI * 0.5 + PI * float(k) / float(cap_steps)
+			var bv: float = -PI * 0.5 + PI * float(k + 1) / float(cap_steps)
+			var uc: float = dists[ci] / 2.0
+			_ribbon_tri(st, centers[ci], arc[k], arc[k + 1], center_cols[ci], edge_cols[ci], edge_cols[ci],
+				Vector2(uc, 0.5), Vector2(uc + cos(av) * radius / 2.0, 0.5 + 0.5 * sin(av)), Vector2(uc + cos(bv) * radius / 2.0, 0.5 + 0.5 * sin(bv)))
 
 
-func _ribbon_tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, ca: Color, cb: Color, cc: Color) -> void:
+func _ribbon_tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, ca: Color, cb: Color, cc: Color, uva: Vector2 = Vector2.ZERO, uvb: Vector2 = Vector2.ZERO, uvc: Vector2 = Vector2.ZERO) -> void:
 	st.set_color(ca)
+	st.set_uv(uva)
 	st.add_vertex(a)
 	st.set_color(cb)
+	st.set_uv(uvb)
 	st.add_vertex(b)
 	st.set_color(cc)
+	st.set_uv(uvc)
 	st.add_vertex(c)
 
 
@@ -2370,6 +2558,38 @@ func _update_camera() -> void:
 	camera.global_position = cam_target + offset
 	camera.look_at(cam_target, Vector3.UP)
 	camera.size = ortho_size
+
+
+## Stage 1 prototype, backdrop mode: the cropped reference image on
+## a camera-facing plane behind the 3D scene. Fit-width framing: the
+## image fills the viewport width (1489 image px -> 1280 screen px)
+## and centers vertically, leaving ~123px sky bands top/bottom
+## (image aspect 2.70 vs viewport 1.78). The camera lock in _ready
+## (ortho 28.88, target (-0.70, 2.31, -2.19)) is derived from the
+## affine fit so the 3D ribbon projects onto the painted road:
+## horizontal: 720/ortho = (1280/1489)*s; vertical: the target's
+## up-screen component t_u satisfies 360 + (720/ortho)*t_u =
+## 123.15 + 0.8596*oy. If the fit numbers change, this lock must be
+## re-derived (the shot test prints the projected ribbon polyline
+## for the overlay check).
+func _build_prototype_backdrop() -> void:
+	var tex: Texture2D = load("res://assets/art/stage1/reference-ground-cropped.jpg")
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = tex
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.disable_fog = true
+	var quad := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	var aspect: float = 1280.0 / 720.0
+	qm.size = Vector2(ortho_size * aspect, ortho_size * aspect / (proto_img_size.x / proto_img_size.y))
+	quad.mesh = qm
+	quad.material_override = mat
+	quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	camera.add_child(quad)
+	# 60 units in front of the camera: behind the ground (~40) and
+	# inside the far plane (200); ortho size is distance-independent.
+	quad.position = Vector3(0, 0, -60)
+	_proto_backdrop = quad
 
 
 func _clamp_camera() -> void:
@@ -4747,6 +4967,13 @@ func _sell_bench_selected() -> void:
 # ---------------------------------------------------------------- input
 
 func _unhandled_input(event: InputEvent) -> void:
+	# Stage 1 prototype, backdrop mode: the camera is locked to the
+	# image viewpoint — wheel zoom is ignored here (clicks still
+	# work: well / merchant / towers must stay playable).
+	if prototype_mode == PROTO_BACKDROP and event is InputEventMouseButton:
+		var mb0: InputEventMouseButton = event
+		if mb0.button_index == MOUSE_BUTTON_WHEEL_UP or mb0.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			return
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
@@ -4770,7 +4997,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _pressing:
 			if mm.position.distance_to(_press_pos) > 8.0:
 				_dragging = true
-			if _dragging:
+			if _dragging and prototype_mode != PROTO_BACKDROP:
 				# Pan the camera with the drag (grab-the-world: the
 				# content follows the cursor). Horizontal used
 				# dx = -relative.x; vertical must use the same sign
