@@ -71,17 +71,28 @@ func _first_free_slot(b: Battle) -> Vector2i:
 	return Vector2i(-1, -1)
 
 
-func _bench_button_texts(b: Battle) -> Array:
+## Bench card texts (2026-11-30, beads round — bench items are mini
+## gallery cards now, no name button): "name [×N]" per stack, so the
+## stack-badge assertions keep reading the same strings.
+func _bench_card_texts(b: Battle) -> Array:
 	var out: Array = []
 	for item in b._bench_box.get_children():
 		# _refresh_bench queue_frees the old items; they linger in the
 		# tree until end of frame, so skip pending-deletion ones.
 		if item.is_queued_for_deletion():
 			continue
-		if item is VBoxContainer:
-			for ch in item.get_children():
-				if ch is Button:
-					out.append(str(ch.text))
+		if item is PanelContainer:
+			var name_text: String = ""
+			var badge_text: String = ""
+			for lbl in item.find_children("*", "Label", true, false):
+				var t: String = str((lbl as Label).text)
+				if t.begins_with("×"):
+					badge_text = t
+				elif t.contains("티어"):
+					continue
+				else:
+					name_text = t
+			out.append((name_text + (" " + badge_text if badge_text != "" else "")).strip_edges())
 	return out
 
 
@@ -176,7 +187,7 @@ func _step_item2_basics() -> void:
 	_check(b.bench.size() == 1, "10x 1-A -> 1 stack (got %d)" % b.bench.size())
 	_check(b._bench_count_at(0) == 10, "stack count 10 (got %d)" % b._bench_count_at(0))
 	_check(b._bench_total_count() == 10, "bench total 10 (got %d)" % b._bench_total_count())
-	var texts: Array = _bench_button_texts(b)
+	var texts: Array = _bench_card_texts(b)
 	_check(texts.size() == 1 and str(texts[0]).contains("×10"), "stack button shows ×10 (got %s)" % str(texts))
 
 	# Mixed types -> separate stacks; N==1 shows no badge.
@@ -190,7 +201,7 @@ func _step_item2_basics() -> void:
 	_check(b.bench.size() == 3, "mixed types -> 3 stacks (got %d)" % b.bench.size())
 	_check(b._bench_count_at(0) == 3 and b._bench_count_at(1) == 2 and b._bench_count_at(2) == 1,
 		"stack counts 3/2/1 (got %d/%d/%d)" % [b._bench_count_at(0), b._bench_count_at(1), b._bench_count_at(2)])
-	texts = _bench_button_texts(b)
+	texts = _bench_card_texts(b)
 	_check(str(texts[0]).contains("×3") and str(texts[1]).contains("×2") and not str(texts[2]).contains("×"),
 		"badges ×3/×2, none on single (got %s)" % str(texts))
 
@@ -216,7 +227,7 @@ func _step_item2_basics() -> void:
 	_check(b._place_tower_at(cell), "placed one tower out of the stack")
 	_check(b.bench.size() == 1 and b._bench_count_at(0) == 9, "stack decremented to ×9 (got %d stacks, count %d)" % [b.bench.size(), b._bench_count_at(0)])
 	_check(b.field.has(cell) and str(b.field[cell].def.get("id", "")) == "1-A", "placed tower is 1-A on the field")
-	texts = _bench_button_texts(b)
+	texts = _bench_card_texts(b)
 	_check(str(texts[0]).contains("×9"), "button now shows ×9 (got %s)" % str(texts))
 
 	# Fusion consuming a bench tower decrements the stack.
@@ -344,7 +355,7 @@ func _step_carryover_and_save() -> void:
 	# (bench_stack fix: _ready calls _refresh_bench()).
 	var ui_items: int = 0
 	for item in b2._bench_box.get_children():
-		if item is VBoxContainer and not item.is_queued_for_deletion():
+		if item is PanelContainer and not item.is_queued_for_deletion():
 			ui_items += 1
 	_check(ui_items == 4, "carryover bench UI shows 4 stack items at load (got %d)" % ui_items)
 	# Save + reload: the checkpoint round-trips the expanded format.
@@ -385,28 +396,27 @@ func _step_scroll_checks() -> void:
 	var scroll: ScrollContainer = b2._bench_scroll
 	var bar: HScrollBar = scroll.get_h_scroll_bar()
 	_check(bar.max_value > 0.0, "bench overflows -> horizontal scrollbar active (max %.0f)" % bar.max_value)
-	# Every stack has a visible, enabled button.
+	# Every stack has a visible card (mini gallery card, 2026-11-30 —
+	# the old name button is gone; the card itself is clickable).
 	_scroll_buttons.clear()
 	for item in b2._bench_box.get_children():
 		if item.is_queued_for_deletion():
 			continue
-		if item is VBoxContainer:
-			for ch in item.get_children():
-				if ch is Button:
-					_scroll_buttons.append(ch)
-	_check(_scroll_buttons.size() == 12, "12 stack buttons present (got %d)" % _scroll_buttons.size())
+		if item is PanelContainer:
+			_scroll_buttons.append(item)
+	_check(_scroll_buttons.size() == 12, "12 stack cards present (got %d)" % _scroll_buttons.size())
 	var all_clickable: bool = true
 	for btn in _scroll_buttons:
-		if not (btn as Button).visible or (btn as Button).disabled:
+		if not (btn as Control).visible:
 			all_clickable = false
-	_check(all_clickable, "every stack button visible + enabled")
+	_check(all_clickable, "every stack card visible")
 	# Scroll to the end: the last stack must come into view.
 	scroll.scroll_horizontal = int(bar.max_value)
 
 
 func _step_scroll_last() -> void:
 	var b2: Battle = _b2
-	var last_btn: Button = _scroll_buttons[_scroll_buttons.size() - 1]
+	var last_btn: Control = _scroll_buttons[_scroll_buttons.size() - 1]
 	_check(last_btn.get_global_rect().intersects(b2._bench_scroll.get_global_rect()),
 		"last stack reachable after scrolling to max (btn %s vs scroll %s)" % [str(last_btn.get_global_rect()), str(b2._bench_scroll.get_global_rect())])
 	b2._bench_scroll.scroll_horizontal = 0
@@ -414,6 +424,6 @@ func _step_scroll_last() -> void:
 
 func _step_scroll_first() -> void:
 	var b2: Battle = _b2
-	var first_btn: Button = _scroll_buttons[0]
+	var first_btn: Control = _scroll_buttons[0]
 	_check(first_btn.get_global_rect().intersects(b2._bench_scroll.get_global_rect()),
 		"first stack reachable at scroll 0")

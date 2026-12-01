@@ -17,7 +17,7 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   hidden towers and enemy archetypes got real Blender models in M5.
 - **M2+M3 — combat loop + meta (done):** all 51 towers with stats /
   patterns / actives (45 at M2, +6 in the 2026-11-30 sheet patch below), Dark Merchant, Well of Desire, wave variety,
-  lobby (stage select + unlock), Soul Beads + regen, campaign carryover
+  lobby (stage select + unlock), campaign carryover
   + checkpoint save, visual recipe book. Stages 2–10 are playable
   since M4 (below).
 - **Lobby world-map redesign (2026-11-26):** the card-grid lobby is now
@@ -30,8 +30,8 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   gets a soft elliptical glow behind the art (fix round 2 replaced the
   original glowing 3px brass frame, which read as a card again). Right preview panel (stage art +
   name + waves + state) with the big golden 출전 button bottom-right;
-  Soul Beads top-left, ad / recipe / gallery buttons top-right.
-  Sequential unlock, bead economy and the recipe/gallery overlays are
+  Recipe / gallery buttons top-right.
+  Sequential unlock and the recipe/gallery overlays are
   unchanged. Verified by `tests/lobby_probe.gd` (LOBBY_PROBE_OK, 105
   checks: 10 island names/waves vs `data/stages.json`, fresh-save
   unlock, preview waves per stage, dotted path with 10 centers) and
@@ -50,9 +50,7 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   (0,3)). Dotted path dots grew (radius 3.0 → 5.0, gold
   (0.98,0.83,0.45,1.0), spacing 24). The lock badge is now a drawn
   brass padlock (`LockBadge`, ring-segment shackle + rect body, no
-  keyhole) with "잠김" text; the beads panel paints a glowing orb
-  (`BeadsPanel`: halo r13 α0.22, core r7, highlight r2.4, 40px left
-  margin); locked islands get a diagonal zigzag chain (`IslandArt`,
+  keyhole) with "잠김" text; locked islands get a diagonal zigzag chain (`IslandArt`,
   one `draw_polyline`, width 2.5). Lesson: each `_draw` primitive
   costs ~1 draw call (`draw_arc` ~3) — an outline-dot first pass hit
   494. Real-render draw calls after the fix: **191 / 181** (fresh /
@@ -76,8 +74,8 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   user's bg-removed icons (`assets/art/lobby-ui/`, real alpha, used
   as-is — NO black-to-alpha conversion: the luminance conversion
   script was written, then deleted when the user returned clean
-  transparent icons): soul-bead orb next to the beads count, three
-  round brass icon buttons (ad / recipe / gallery) with labels below,
+  transparent icons): two
+  round brass icon buttons (recipe / gallery) with labels below,
   and the v2 launch plaque (866×288, gears at both ends) with "출전"
   rendered by Godot on top. The preview panel now shows the selected
   stage's island art large. Lesson: a TextureButton's minimum size is
@@ -151,7 +149,7 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   replaced by the user's bg-removed golden clockwork logo
   (`assets/art/lobby-ui/game-logo.png`): the 1003×249 source was
   alpha-cropped to its content bbox (702×229) and is shown 300×98
-  top-center in a CenterContainer, clear of the beads (left) and the
+  top-center in a CenterContainer, clear of the
   icon buttons (right); the old title/subtitle labels are gone and
   the subtitle lives inside the image. Real-render draw calls:
   **134 / 124 / 89** (stage 1 fresh / stage 3 cleared / stage 10
@@ -181,8 +179,8 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   art edges are feathered with a `canvas_item` shader (UV smoothstep
   fade ~10% + 0.22 vignette) so the art blends into the panel; the
   info chip is a separate node and stays fully opaque. (4) Smooth
-  feel: hover lift (~1.05 scale + brightness, 0.12s) on the bead
-  panel, all 3 icon buttons, launch button and all 10 islands;
+  feel: hover lift (~1.05 scale + brightness, 0.12s) on all 3 icon
+  buttons, launch button and all 10 islands;
   press feedback = `audio/click.wav` + scale 0.96 bounce (~0.17s);
   stage-select crossfades the preview (0.13s out → swap → 0.18s in,
   ~0.31s total, rapid re-clicks restart from current alpha). Draw
@@ -224,18 +222,18 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   on the 56px top-edge target). Fix: root is now a plain Control sized
   to content with icon + label as mouse-IGNORE visuals below ONE
   invisible Button covering the entire column, added last (topmost);
-  measured Button rect == root rect for all three (ad 212×106, recipe
-  56×106, gallery 64×106). Verified by new `tests/lobby_click_test.gd`
+  measured Button rect == root rect for all three (recipe
+  56×106, gallery 64×106, settings 56×97). Verified by new `tests/lobby_click_test.gd`
   (LOBBY_CLICK_OK, 23 checks — real clicks at icon center and label
   center of all three). (6) BUG 2 — launch freeze: `_on_launch_pressed`
-  now keeps unlock/bead checks + `launch_stage()` first, then
+  now keeps unlock checks + `launch_stage()` first, then
   `_start_battle_load()`: loading overlay (full-screen dim + gold-ring
   spinner + "전장에 입장하는 중..." + progress bar) shown immediately,
   2 frames awaited so it renders, then
   `ResourceLoader.load_threaded_request("res://scenes/main.tscn")`
   polled in `_process`, `change_scene_to_packed` on LOADED. Double-press
   guard sits at the top of `_on_launch_pressed` before `launch_stage`
-  (a second press cannot deduct another bead). Measured:
+  (a second press is a no-op). Measured:
   overlay visible 20ms after press (before: 1,493ms to first battle
   frame, no feedback); total load ~1.2s headless (battle 1,236ms, first
   frame 1,242ms), still seconds on web but with instant feedback.
@@ -696,8 +694,9 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   cut for them. The web export (iPad Safari) stays as the demo/test vehicle, not the release build.
   Decided (2026-11-30): cheap paid Steam launch; Soul Beads + ads removed entirely (no bead cost per attempt,
   no max 5, no 15-min regen, no ad button/service). Stage attempts become unlimited; sequential unlock and
-  campaign carryover stay. Price not yet set. The removal work runs as the next round after this patch lands
-  (to avoid colliding on the GDD/push). Godot 4.4 exports Windows/Linux natively; Steamworks integration +
+  campaign carryover stay. Price not yet set. The removal work was completed in the 2026-11-30 beads/ads
+  removal round (GDD ch. 13 rewritten, ad_service.gd + monetization.json + lobby bead panel/ad button removed).
+  Godot 4.4 exports Windows/Linux natively; Steamworks integration +
   store page are not started. No Steamworks or monetization/ads code changes in this patch.
 
 ## How to run

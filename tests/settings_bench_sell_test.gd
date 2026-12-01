@@ -183,6 +183,9 @@ func _process(_delta: float) -> void:
 ## --- Migration + new-format round-trip (GameState only) ---
 func _step_migration() -> void:
 	# Old save, muted=true -> BOTH flags off (stays silent).
+	# NOTE (2026-11-30, Steam): the "beads" field is left in the
+	# fake old save on purpose — old saves still carry it and
+	# load_save() must ignore it.
 	_write_save_text(JSON.stringify({"save_version": 1, "beads": 5, "muted": true}))
 	_gs.load_save()
 	_check(not bool(_gs.bgm_on) and not bool(_gs.sfx_on),

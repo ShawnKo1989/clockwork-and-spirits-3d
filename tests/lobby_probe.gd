@@ -11,15 +11,16 @@ extends Node
 ##  * Unlock state on a fresh save: only stage 1 unlocked (GameState +
 ##    node state text "잠김" on stages 2-10, not on stage 1); selecting a
 ##    locked stage is refused, selecting stage 1 works.
-##  * Beads label ("영혼구슬 5 / 5" on a fresh save), ad / recipe /
-##    gallery buttons, preview panel (stage-1 art + name + waves),
-##    and the golden launch button ("출전") all exist.
+##  * Top buttons (recipe / gallery / settings), preview panel
+##    (stage-1 art + name + waves), and the golden launch button
+##    ("출전") all exist. NOTE (2026-11-30, Steam): the Soul Bead
+##    label and the ad button are gone with the beads/ads removal.
 ##  * World-map extras (ONLY when the new lobby is present — skipped,
 ##    not failed, on the old card-grid lobby): 10 island nodes, a
 ##    dotted-path node, launch button bottom-right.
 ##  * Island art: all 10 transparent island textures load
 ##    (assets/art/lobby-islands/), and the 6 converted UI images load
-##    (assets/art/lobby-ui/: orb, ad, recipe, gallery, launch frame, logo).
+##    (assets/art/lobby-ui/: recipe, gallery, launch frame, logo).
 ##  * Lobby draw calls < 200 (M1 criterion, same bar as battle).
 ## Works against BOTH lobbies: the old card-grid lobby exposes its
 ## stage nodes via _card_panels, the new world-map lobby via
@@ -81,8 +82,6 @@ func _finish() -> void:
 		_gs.discovered_recipes = (_snap["recipes"] as Dictionary).duplicate()
 		_gs.obtained_towers = (_snap["obtained"] as Dictionary).duplicate()
 		_gs.selected_stage = str(_snap["selected"])
-		_gs.beads = int(_snap["beads"])
-		_gs.bead_updated_at = int(_snap["bead_at"])
 		# Restore the three settings flags exactly (ch. 33): the old
 		# single `muted` cannot represent a split state (e.g. BGM off
 		# with SFX on), so restoring through it would clobber one flag.
@@ -111,19 +110,15 @@ func _ready() -> void:
 		"recipes": _gs.discovered_recipes.duplicate(),
 		"obtained": _gs.obtained_towers.duplicate(),
 		"selected": _gs.selected_stage,
-		"beads": _gs.beads_now(),
-		"bead_at": _gs.bead_updated_at,
 		"muted": bool(_gs.muted),
 		"bgm_on": bool(_gs.bgm_on),
 		"sfx_on": bool(_gs.sfx_on),
 		"show_enemy_hp_bars": bool(_gs.show_enemy_hp_bars),
 	}
-	# Fresh save: nothing cleared, full beads, stage 1 selected.
+	# Fresh save: nothing cleared, stage 1 selected.
 	_gs.cleared_stages = []
 	_gs.checkpoint = {}
 	_gs.selected_stage = "stage-1"
-	_gs.beads = 5
-	_gs.bead_updated_at = 0
 
 	var data: DataLoader = DataLoader.new()
 	_check(data.load_all(), "data loads (towers/enemies/waves/stages)")
@@ -246,13 +241,15 @@ func _run_checks() -> void:
 		_failures.append("lobby has no _select_stage method")
 		print("[FAIL] lobby has no _select_stage method")
 
-	# --- Beads label, top buttons, preview panel, launch button.
+	# --- Top buttons, preview panel, launch button.
+	# NOTE (2026-11-30, Steam): the beads label and ad button are
+	# gone — assert their ABSENCE, not presence.
 	var all_text: String = _subtree_text(lobby)
-	_check(all_text.contains("영혼구슬"), "beads label present (영혼구슬)")
-	_check(all_text.contains("5 / 5") or all_text.contains("5/5"), "beads label shows 5 / 5 on fresh save")
+	_check(not all_text.contains("영혼구슬"), "no beads label anywhere (영혼구슬 absent)")
+	_check(not all_text.contains("광고"), "no ad text anywhere (광고 absent)")
 	var buttons: Array = _collect_buttons(lobby)
 	var btn_text: String = " | ".join(buttons)
-	_check(btn_text.contains("광고"), "ad button present (got: %s)" % btn_text)
+	_check(not btn_text.contains("광고"), "no ad button (got: %s)" % btn_text)
 	_check(btn_text.contains("조합식"), "recipe button present (조합식)")
 	_check(btn_text.contains("타워 도감"), "gallery button present (타워 도감)")
 	_check(btn_text.contains("출전"), "launch button present (출전)")
@@ -280,8 +277,6 @@ func _run_checks() -> void:
 			var art: TextureRect = card_art.get(str(e[0]))
 			_check(art != null and art.texture != null, "island texture loads: %s" % str(e[0]))
 	var ui_paths: Array = [
-		"res://assets/art/lobby-ui/soul-bead-orb.png",
-		"res://assets/art/lobby-ui/ad-play.png",
 		"res://assets/art/lobby-ui/recipe-flask.png",
 		"res://assets/art/lobby-ui/gallery-book.png",
 		"res://assets/art/lobby-ui/launch-frame.png",
@@ -330,7 +325,7 @@ func _run_checks() -> void:
 	await _run_bgm_checks(lobby)
 
 	# --- Tower gallery redesign (2026-11-26, see
-	# _run_gallery_checks): 39 illustrated cards, no BenchPreview.
+	# _run_gallery_checks): 45 cards (39 illustrated + 6 new without art yet), no BenchPreview.
 	await _run_gallery_checks(lobby)
 
 	# --- Scrollbar fix + dark-plaque gallery 닫기 (2026-11-26,
@@ -384,11 +379,8 @@ func _run_polish_checks(lobby: Control) -> void:
 	# 4. Hover wired on every lobby button + island (connections),
 	# and functionally lifting on one island + the launch wrap.
 	var hover_targets: Array = []
-	var beads_panel: Control = lobby.get("_beads_panel")
-	if beads_panel != null:
-		hover_targets.append(["bead panel", beads_panel])
 	var icon_btns: Array = lobby.get("_icon_buttons")
-	_check(icon_btns.size() == 4, "polish: 4 top-right icon buttons registered (got %d)" % icon_btns.size())
+	_check(icon_btns.size() == 3, "polish: 3 top-right icon buttons registered (got %d)" % icon_btns.size())
 	for ib in icon_btns:
 		hover_targets.append(["icon button", ib])
 	var launch_wrap: Control = lobby.get("_launch_wrap")
@@ -790,14 +782,15 @@ func _run_bgm_checks(lobby: Control) -> void:
 
 
 ## Tower gallery redesign (2026-11-26, reference
-## Gemini_Generated_Image_mx4hq6mx4hq6mx4h.jpg): all 39 towers
-## have illustrations, so the gallery shows art cards only — no
+## Gemini_Generated_Image_mx4hq6mx4hq6mx4h.jpg): 39 of the 45
+## towers have illustrations, so the gallery shows art cards
+## only — no
 ## BenchPreview anywhere in the gallery subtree. Unlocked cards
 ## show the illustration + gold name + "N티어 · 원소 · 역할";
 ## locked cards show the black silhouette + chains across the top
 ## + padlock at the bottom and NO text. Panel: dark warm
 ## near-black brown, double gold border, 4 gear corners, cyan
-## title + "해금 X / 39" count, gold 닫기 button.
+## title + "해금 X / 45" count, gold 닫기 button.
 func _run_gallery_checks(lobby: Control) -> void:
 	# A known mix: 13 unlocked spanning tiers 1/2/3/4/5/6 + H-1,
 	# so both illustrated and locked cards are exercised.
@@ -808,7 +801,7 @@ func _run_gallery_checks(lobby: Control) -> void:
 		"H-1": true,
 	}
 	var ids: Array = lobby.call("_gallery_tower_ids")
-	_check(ids.size() == 39, "gallery: 39 playable towers (got %d)" % ids.size())
+	_check(ids.size() == 45, "gallery: 45 playable towers (got %d)" % ids.size())
 	_check(not lobby.get("_gallery_built"), "gallery: not built before first open (lazy build)")
 	if lobby.has_method("_open_gallery"):
 		lobby.call("_open_gallery")
@@ -835,7 +828,7 @@ func _run_gallery_checks(lobby: Control) -> void:
 		return
 	_check(grid.columns == 5, "gallery: 5-column grid (got %d)" % grid.columns)
 	var cards: Array = grid.get_children()
-	_check(cards.size() == 39, "gallery: 39 cards in the grid (got %d)" % cards.size())
+	_check(cards.size() == 45, "gallery: 45 cards in the grid (got %d)" % cards.size())
 
 	# ZERO BenchPreview nodes anywhere in the gallery subtree
 	# (script-path check — the bare class name does not reliably
@@ -883,9 +876,9 @@ func _run_gallery_checks(lobby: Control) -> void:
 			if gr2 != null:
 				_check(not close_btn.get_global_rect().intersects(gr2.get_global_rect()), "gallery: 닫기 button does not intersect a gear corner (button %s vs gear %s)" % [str(close_btn.get_global_rect()), str(gr2.get_global_rect())])
 
-	# Count label matches the obtained count (13 / 39).
+	# Count label matches the obtained count (13 / 45).
 	var count_l: Label = lobby.get("_gallery_count_label")
-	_check(count_l != null and str(count_l.text) == "해금 13 / 39", "gallery: count label '해금 13 / 39' (got '%s')" % str(count_l.text if count_l != null else "none"))
+	_check(count_l != null and str(count_l.text) == "해금 13 / 45", "gallery: count label '해금 13 / 45' (got '%s')" % str(count_l.text if count_l != null else "none"))
 
 	# Per-card checks.
 	var unlocked_seen: int = 0
@@ -911,7 +904,11 @@ func _run_gallery_checks(lobby: Control) -> void:
 		_check(art != null, "gallery: card %s has an Art TextureRect" % tid)
 		if art == null:
 			continue
-		_check(art.texture != null, "gallery: card %s art texture loads" % tid)
+		# NOTE (2026-11-30): the 6 new towers (1-G/1-H/2-J/2-K/6-E/
+		# H-5) have no illustration or silhouette yet — their cards
+		# have an empty image area until the illustration round.
+		var has_art: bool = str(Lobby.TOWER_ART.get(tid, "")) != ""
+		_check(art.texture != null or not has_art, "gallery: card %s art texture loads (no art yet: %s)" % [tid, str(not has_art)])
 		# Image-area bg: near-black for unlocked (black-bg art
 		# blends), lighter slate for locked (black silhouette
 		# must read against it — first render showed it invisible
@@ -937,7 +934,10 @@ func _run_gallery_checks(lobby: Control) -> void:
 			_check(p.find_child("Padlock", true, false) == null, "gallery: unlocked card %s has NO padlock overlay" % tid)
 		else:
 			locked_seen += 1
-			_check(art_path.contains("sil_"), "gallery: locked card %s shows its silhouette (got %s)" % [tid, art_path])
+			if has_art:
+				_check(art_path.contains("sil_"), "gallery: locked card %s shows its silhouette (got %s)" % [tid, art_path])
+			else:
+				_check(art.texture == null, "gallery: locked card %s has an empty image area (no art yet, got %s)" % [tid, art_path])
 			var chain: TextureRect = p.find_child("Chain", true, false) as TextureRect
 			var padlock: TextureRect = p.find_child("Padlock", true, false) as TextureRect
 			_check(chain != null and chain.texture != null, "gallery: locked card %s has a chain overlay" % tid)
@@ -951,7 +951,7 @@ func _run_gallery_checks(lobby: Control) -> void:
 			_check(name_l != null and str(name_l.text) == "", "gallery: locked card %s has NO name text (got '%s')" % [tid, str(name_l.text if name_l != null else "none")])
 			_check(sub_l != null and str(sub_l.text) == "", "gallery: locked card %s has NO sub text (got '%s')" % [tid, str(sub_l.text if sub_l != null else "none")])
 	_check(unlocked_seen == 13, "gallery: 13 unlocked cards in the mix (got %d)" % unlocked_seen)
-	_check(locked_seen == 26, "gallery: 26 locked cards in the mix (got %d)" % locked_seen)
+	_check(locked_seen == 32, "gallery: 32 locked cards in the mix (got %d)" % locked_seen)
 
 	# Close button hides the overlay.
 	if close_btn != null:
@@ -974,7 +974,7 @@ func _run_gallery_checks(lobby: Control) -> void:
 		_check(border != null and border.visible, "gallery: direct .visible=false also brings the preview border back")
 		# Re-open for the draw-calls check below (it re-opens
 		# via _open_gallery anyway); leave it closed here so the
-		# lobby draw-call count is not polluted by 39 cards.
+		# lobby draw-call count is not polluted by 45 cards.
 	_check(overlay.visible == false, "gallery: overlay left closed after checks")
 
 

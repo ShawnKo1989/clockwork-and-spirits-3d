@@ -57,16 +57,14 @@ func _finish() -> void:
 	if _battle != null and is_instance_valid(_battle):
 		_battle.queue_free()
 		_battle = null
-	# Restore the pre-test save (the test unlocks/clears stages and
-	# spends a bead — none of that may leak into the real save).
+	# Restore the pre-test save (the test unlocks/clears stages —
+	# none of that may leak into the real save).
 	if _gs != null and not _snap.is_empty():
 		_gs.cleared_stages = (_snap["cleared"] as Array).duplicate()
 		_gs.checkpoint = (_snap["checkpoint"] as Dictionary).duplicate(true)
 		_gs.discovered_recipes = (_snap["recipes"] as Dictionary).duplicate()
 		_gs.obtained_towers = (_snap["obtained"] as Dictionary).duplicate()
 		_gs.selected_stage = str(_snap["selected"])
-		_gs.beads = int(_snap["beads"])
-		_gs.bead_updated_at = int(_snap["bead_at"])
 		_gs.start_with_carryover = false
 		_gs.save_game()
 	print("--- M4 per-stage summary ---")
@@ -95,17 +93,12 @@ func _ready() -> void:
 		"recipes": _gs.discovered_recipes.duplicate(),
 		"obtained": _gs.obtained_towers.duplicate(),
 		"selected": _gs.selected_stage,
-		"beads": _gs.beads_now(),
-		"bead_at": _gs.bead_updated_at,
 	}
 	# Clean slate in memory only (restored in _finish).
 	_gs.cleared_stages = []
 	_gs.checkpoint = {}
 	_gs.discovered_recipes = {}
 	_gs.obtained_towers = {}
-	if _gs.beads_now() < 1:
-		_gs.beads = 5
-		_gs.bead_updated_at = int(Time.get_unix_time_from_system())
 	_check_data()
 	_stage_n = 1
 	_step = 1

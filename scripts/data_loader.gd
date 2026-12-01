@@ -11,7 +11,6 @@ var enemies: Dictionary = {} # id -> Dictionary
 var waves: Array = [] # Array[Dictionary]
 var stages: Array = [] # Array[Dictionary]
 var balance: Dictionary = {}
-var monetization: Dictionary = {}
 
 var loaded: bool = false
 
@@ -23,7 +22,6 @@ func load_all() -> bool:
 	waves = _load_array("res://data/waves.json", "waves")
 	stages = _load_array("res://data/stages.json", "stages")
 	balance = _load_file("res://data/balance.json")
-	monetization = _load_file("res://data/monetization.json")
 	loaded = not towers.is_empty() and not stages.is_empty() and not waves.is_empty()
 	return loaded
 

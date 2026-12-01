@@ -36,8 +36,7 @@ These images come from the 2D design mockup
   preview panel.
 - `lobby-ui/*.png` — top-bar / launch art, user-supplied
   bg-removed icons (2026-11-26, real alpha, used as-is — no
-  conversion): `soul-bead-orb.png`, `ad-play.png`,
-  `recipe-flask.png`, `gallery-book.png` (all 500×500),
+  conversion): `recipe-flask.png`, `gallery-book.png` (all 500×500),
   `launch-frame.png` (v2 frame — the clean empty plaque, 866×288,
   NOT the v1 frame), `game-logo.png` (the golden clockwork
   "태엽과 정령 / 융합 타워 디펜스" logo, 1003×249 source
@@ -52,7 +51,9 @@ These images come from the 2D design mockup
   behind the launch plaque, shown 320×107; plaque shrunk to 260×86
   so the end gears peek out 30px each side). Tints in code:
   BORDER_TINT (1.06, 1.0, 0.84), GEARS_TINT (1.16, 1.14, 1.10),
-  BANNER_TINT (1.03, 1.0, 0.94). Settings redesign (2026-11-27, GDD
+  BANNER_TINT (1.03, 1.0, 0.94). NOTE (2026-11-30, Steam):
+  `soul-bead-orb.png` and `ad-play.png` were deleted with the
+  beads/ads removal and are no longer in `lobby-ui/`. Settings redesign (2026-11-27, GDD
   ch. 33.5): `settings-frame.png` (1646×1127 RGBA) — the settings
   panel's ornate gold clockwork frame (corner gear clusters, top
   sunburst, edge diamonds), generated on pure black and bg-removed

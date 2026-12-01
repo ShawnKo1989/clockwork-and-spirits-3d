@@ -45,8 +45,8 @@ extends Control
 ## generations are in ~/workspace/lobby-islands/).
 ## Top-bar / launch art: user-supplied bg-removed icons in
 ## assets/art/lobby-ui/ (real alpha, used as-is — no conversion):
-## soul-bead-orb.png, ad-play.png, recipe-flask.png,
-## gallery-book.png, launch-frame.png (v2 frame, 866x288).
+## recipe-flask.png, gallery-book.png, launch-frame.png (v2 frame,
+## 866x288).
 ## The map is full-bleed on the key-art clockwork background — no
 ## dark panel box behind the islands (removed 2026-11-26).
 ## PREVIEW PANEL (redesign 2026-11-26, concept art 2026-11-26):
@@ -99,19 +99,19 @@ const FONT_KR_BOLD: Font = preload("res://fonts/NotoSansKR-Bold.otf")
 # Explicit preload (not the global class name): a fresh class_name needs
 # the editor's global class cache to be rebuilt, and headless runs do
 # not reliably refresh it — the preload resolves either way.
-const AdService = preload("res://scripts/ad_service.gd")
-# Same reason as AdService above: the bare class name does not
-# reliably resolve in headless/standalone script checks.
 const SoundManager = preload("res://scripts/sound_manager.gd")
 # Shared settings panel (2026-11-26, ch. 33): one implementation for
 # the lobby and the battle — see scripts/settings_panel.gd.
 const SettingsPanel = preload("res://scripts/settings_panel.gd")
 
-## Tower illustration files (tower id -> art stem). All 39 playable
-## towers have illustrations now (2026-11-26 gallery redesign:
-## the 26 new ones were generated + converted by
-## tools/prep_gallery_art.py); every tower also has a black
-## silhouette (sil_<stem>.png) for its locked card.
+## Tower illustration files (tower id -> art stem). 39 of the 51
+## towers have illustrations (2026-11-26 gallery redesign: the 26
+## new ones were generated + converted by tools/prep_gallery_art.py);
+## every illustrated tower also has a black silhouette
+## (sil_<stem>.png) for its locked card. The 6 new towers from the
+## sheet patch (1-G/1-H/2-J/2-K/6-E/H-5) have no illustration yet —
+## their gallery cards show an empty image area until the
+## illustration round adds them (TOWER_ART entries + webp + sil).
 const TOWER_ART: Dictionary = {
 	"1-A": "t-rust", "1-B": "t-wood", "1-C": "t-crystal",
 	"1-D": "t-fire", "1-E": "t-frost", "1-F": "t-spark",
@@ -251,8 +251,6 @@ static func stage_gimmick_text(s: Dictionary) -> String:
 ## Converted UI art (user-supplied bg-removed icons, real alpha,
 ## used as-is — see assets/art/README.md).
 const UI_ART: Dictionary = {
-	"orb": "res://assets/art/lobby-ui/soul-bead-orb.png",
-	"ad": "res://assets/art/lobby-ui/ad-play.png",
 	"recipe": "res://assets/art/lobby-ui/recipe-flask.png",
 	"gallery": "res://assets/art/lobby-ui/gallery-book.png",
 	"settings_gear": "res://assets/art/lobby-ui/settings-gear-button.png",
@@ -541,8 +539,6 @@ var data: DataLoader = null
 # headless/standalone script checks, the node lookup always does.
 var _gs: Node = null
 
-var _beads_label: Label = null
-var _timer_label: Label = null
 var _message_label: Label = null
 var _locked_message_label: Label = null # locked-stage msg IN PLACE of the launch button (bug fix 2026-11-26)
 var _map_path: MapPath = null
@@ -560,12 +556,10 @@ var _preview_overlay_info: Label = null
 var _preview_name: Label = null
 var _preview_info: Label = null
 var _selected_stage: String = "stage-1"
-var _refresh_timer: float = 0.0
 # Polish round 2026-11-26: nodes the tests (and the hover/press
 # wiring) need by name, the click SFX, and the hover/press +
 # crossfade tween bookkeeping.
 var _logo: TextureRect = null
-var _beads_panel: PanelContainer = null
 var _icon_buttons: Array = [] # Control (whole-column click target) per top-right icon button
 var _launch_wrap: Control = null
 var _launch_button: Button = null
@@ -621,7 +615,6 @@ var _gallery_built: bool = false
 ## lobby alone is ~140; the gallery adds ~86) and matches the
 ## reference, which shows dark gears — not the map — behind the panel.
 var _lobby_content: Control = null
-var _ad_dialog: Control = null
 # Loading screen + async battle load (bug 2 fix, 2026-11-26): the
 # old _on_launch_pressed called change_scene_to_file synchronously,
 # and battle _ready() then built the whole 3D field (terrain,
@@ -642,7 +635,6 @@ const BATTLE_SCENE_PATH := "res://scenes/main.tscn"
 func _ready() -> void:
 	ThemeDB.fallback_font = FONT_KR
 	_gs = get_tree().root.get_node_or_null("GameState")
-	_gs.settle_beads()
 	# Own SoundManager instance (same pattern as battle.gd — it is
 	# not an autoload): the lobby's click SFX comes from here.
 	_sound = SoundManager.new()
@@ -664,19 +656,12 @@ func _ready() -> void:
 	_build_ui()
 	_build_recipe_overlay()
 	_build_gallery_overlay()
-	_build_ad_dialog()
 	_build_loading_overlay()
 	_build_settings_panel()
-	_refresh_beads()
 	_refresh_stage_rows()
 
 
 func _process(delta: float) -> void:
-	# The next-bead timer is minute-granular; refresh once a second.
-	_refresh_timer += delta
-	if _refresh_timer >= 1.0:
-		_refresh_timer = 0.0
-		_refresh_beads()
 	# Preview frame tracks the panel rect (a window resize moves
 	# the panel — the border frame is a root-level child, see
 	# _layout_preview_frame).
@@ -1511,39 +1496,13 @@ func _build_ui() -> void:
 	root.add_theme_constant_override("separation", 8)
 	margin.add_child(root)
 
-	# Top bar: Soul Beads (left), title (center), ad/recipe/gallery (right).
+	# Top bar: title (center), recipe/gallery/settings (right).
+	# NOTE (2026-11-30, Steam): the Soul Bead panel that used to sit
+	# at the left is gone with the beads — the title CenterContainer
+	# claims the freed space, so the logo stays centered.
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 16)
 	root.add_child(top)
-	var beads_panel := PanelContainer.new()
-	beads_panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 8))
-	beads_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	# Hover lift (polish round 2026-11-26): the beads panel is not
-	# a button, but it gets the same lift as the buttons.
-	_wire_hover(beads_panel)
-	_beads_panel = beads_panel
-	top.add_child(beads_panel)
-	var beads_row := HBoxContainer.new()
-	beads_row.add_theme_constant_override("separation", 10)
-	beads_panel.add_child(beads_row)
-	# Soul-bead orb image (converted art, replaces the drawn orb):
-	# the medallion is round, so a square TextureRect shows it whole.
-	var orb := TextureRect.new()
-	orb.texture = _load_texture(str(UI_ART["orb"]))
-	orb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	orb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	orb.custom_minimum_size = Vector2(44, 44)
-	orb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	beads_row.add_child(orb)
-	_beads_label = _make_label()
-	_beads_label.add_theme_font_override("font", FONT_KR_BOLD)
-	_beads_label.add_theme_font_size_override("font_size", 20)
-	_beads_label.add_theme_color_override("font_color", DesignTokens.SOUL)
-	beads_row.add_child(_beads_label)
-	_timer_label = _make_label()
-	_timer_label.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
-	_timer_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	beads_row.add_child(_timer_label)
 	# Game logo (user-supplied bg-removed art, 2026-11-26): the
 	# golden clockwork "태엽과 정령 / 융합 타워 디펜스" logo
 	# replaces the old text title — no duplicate title text, and
@@ -1551,9 +1510,8 @@ func _build_ui() -> void:
 	# image). Alpha-cropped to its content bbox (702x229, 3.07:1)
 	# and shown at 255x83 top-center (polish round 2026-11-26:
 	# shrunk ~15% from 300x98): prominent, but clear of the
-	# beads (left) and the icon buttons (right). The
-	# CenterContainer claims the middle space so the logo stays
-	# centered between them.
+	# icon buttons (right). The CenterContainer claims the
+	# middle space so the logo stays centered.
 	var title_center := CenterContainer.new()
 	title_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(title_center)
@@ -1565,14 +1523,13 @@ func _build_ui() -> void:
 	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_logo = logo
 	title_center.add_child(logo)
-	top.add_child(_make_icon_button(str(UI_ART["ad"]), AdService.ad_button_text(), _on_ad_button_pressed))
 	top.add_child(_make_icon_button(str(UI_ART["recipe"]), "조합식", _open_recipe_book))
 	top.add_child(_make_icon_button(str(UI_ART["gallery"]), "타워 도감", _open_gallery))
 	# Settings (2026-11-27, gear emblem): the user-supplied bg-removed
 	# gear medallion replaces the old plain text button — the emblem
 	# already has "설정" baked at its bottom, so the icon-button's own
 	# label is hidden (it still sizes the 56x97 column, aligned with
-	# the ad/recipe/gallery icons, and its text is the tooltip).
+	# the recipe/gallery icons, and its text is the tooltip).
 	# Same panel as the battle HUD.
 	_settings_button = _make_icon_button(str(UI_ART["settings_gear"]), "설정", _on_settings_pressed)
 	for ch in _settings_button.get_children():
@@ -2144,15 +2101,6 @@ func _refresh_preview() -> void:
 		_preview_overlay_info.text = "%d웨이브 · 입구 %d개\n%s" % [int(s.get("totalWaves", 10)), entrances, stage_gimmick_text(s)]
 
 
-func _refresh_beads() -> void:
-	var n: int = _gs.beads_now()
-	_beads_label.text = "영혼구슬 %d / 5" % n
-	if n >= 5:
-		_timer_label.text = "구슬 가득 참"
-	else:
-		_timer_label.text = "다음 구슬까지 약 %d분" % _gs.minutes_to_next_bead()
-
-
 # ---------------------------------------------------------------- stage select / launch
 
 func _on_row_gui_input(event: InputEvent, sid: String) -> void:
@@ -2208,8 +2156,7 @@ func _on_launch_pressed() -> void:
 	# A launch already in flight ignores further presses (the
 	# loading overlay covers the button once it shows, but this
 	# guard also makes a re-entrant / double press a no-op BEFORE
-	# launch_stage runs, so a second press can never deduct a
-	# second bead — bug 2 fix, 2026-11-26).
+	# launch_stage runs — bug 2 fix, 2026-11-26).
 	if _load_state == 1:
 		return
 	var sid: String = _selected_stage
@@ -2217,14 +2164,9 @@ func _on_launch_pressed() -> void:
 	if not _gs.is_stage_unlocked(n):
 		_show_message("이전 스테이지를 클리어해야 합니다")
 		return
-	if _gs.beads_now() < 1:
-		_show_message("영혼구슬이 부족합니다 (광고를 보거나 기다리세요)")
-		return
-	# Bead deduction + unlock checks are EXACTLY as before
-	# (launch_stage first); only the scene switch changed — the
-	# battle now loads asynchronously behind a loading screen
-	# (bug 2 fix, 2026-11-26) instead of freezing on a synchronous
-	# change_scene_to_file + battle _ready().
+	# NOTE (2026-11-30, Steam): stage attempts are unlimited now —
+	# the old Soul Bead gate ("영혼구슬이 부족합니다") is gone.
+	# launch_stage still checks unlock + built state.
 	if _gs.launch_stage(sid):
 		_start_battle_load()
 	else:
@@ -2386,67 +2328,6 @@ func _update_loading_progress(p: float) -> void:
 			_loading_pct_label.text = "전장을 불러오는 중입니다... %d%%" % int(p * 100.0)
 		else:
 			_loading_pct_label.text = "전장을 불러오는 중입니다"
-
-
-# ---------------------------------------------------------------- ad test dialog
-
-func _build_ad_dialog() -> void:
-	_ad_dialog = Control.new()
-	_ad_dialog.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_ad_dialog.visible = false
-	add_child(_ad_dialog)
-	var dim := ColorRect.new()
-	dim.color = Color(0, 0, 0, 0.6)
-	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_ad_dialog.add_child(dim)
-	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_ad_dialog.add_child(center)
-	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(560, 0)
-	panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE_RAISED, DesignTokens.BRASS, 1, 12))
-	center.add_child(panel)
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 16)
-	panel.add_child(vbox)
-	var title_l: Label = _make_label()
-	title_l.add_theme_font_override("font", FONT_KR_BOLD)
-	title_l.add_theme_font_size_override("font_size", 22)
-	title_l.text = AdService.test_dialog_title()
-	vbox.add_child(title_l)
-	var body_l: Label = _make_label()
-	body_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	body_l.text = AdService.test_dialog_body()
-	vbox.add_child(body_l)
-	var buttons := HBoxContainer.new()
-	buttons.add_theme_constant_override("separation", 12)
-	buttons.alignment = BoxContainer.ALIGNMENT_END
-	vbox.add_child(buttons)
-	var cancel_btn: Button = _make_button("닫기")
-	cancel_btn.pressed.connect(func() -> void: _ad_dialog.visible = false)
-	buttons.add_child(cancel_btn)
-	var confirm_btn: Button = _make_button("구슬 받기 (테스트)", true)
-	confirm_btn.pressed.connect(_on_ad_confirm)
-	buttons.add_child(confirm_btn)
-
-
-func _on_ad_button_pressed() -> void:
-	if AdService.real_ads_available():
-		# Real AdMob path (not wired yet — M3 mobile work).
-		return
-	_ad_dialog.visible = true
-
-
-func _on_ad_confirm() -> void:
-	_ad_dialog.visible = false
-	var before: int = _gs.beads_now()
-	_gs.grant_bead_ad()
-	_refresh_beads()
-	if _gs.beads_now() > before:
-		_show_message("테스트 광고: 영혼구슬 +1")
-	else:
-		_show_message("영혼구슬이 가득 찼습니다")
-
 
 # ---------------------------------------------------------------- recipe book overlay
 
@@ -2842,7 +2723,7 @@ func _recipe_name_label(text: String, color: Color, bold: bool) -> Label:
 ## cropped gear ornament on each corner (assets/art/gallery/
 ## gear-corner.png, ~120px, cut from launch-gears.png — the four
 ## corners rotate 0/90/180/270 so the gear teeth point outward).
-## Header: "타워 도감" in ETHER cyan + "해금 X / 39" count +
+## Header: "타워 도감" in ETHER cyan + "해금 X / 45" count +
 ## subtitle, gold "닫기" button top-right (primary _make_button).
 ## 5-column scrollable grid, same as before.
 const GALLERY_PANEL_SIZE := Vector2(1080, 640)
@@ -3068,9 +2949,11 @@ func _build_gallery_rows() -> void:
 ## show the illustration + gold name + "N티어 · 원소 · 역할".
 ## Locked cards show the black silhouette with metal chains
 ## draped across the TOP of the image area and a padlock centered
-## at the BOTTOM — and NO text at all, like the reference. All 39
-## towers have illustrations now, so there is no BenchPreview
-## branch here anymore (the recipe book still uses BenchPreview).
+## at the BOTTOM — and NO text at all, like the reference. 39 of
+## the 51 towers have illustrations; the 6 new towers show an empty
+## image area here until the illustration round adds them, so there
+## is no BenchPreview branch here anymore (the recipe book still
+## uses BenchPreview).
 func _build_gallery_card(tid: String) -> PanelContainer:
 	var tdef: Dictionary = data.tower(tid)
 	var unlocked: bool = _gs.obtained_towers.has(tid)

@@ -41,14 +41,10 @@ func _ready() -> void:
 		"recipes": _gs.discovered_recipes.duplicate(),
 		"obtained": _gs.obtained_towers.duplicate(),
 		"selected": _gs.selected_stage,
-		"beads": _gs.beads_now(),
-		"bead_at": _gs.bead_updated_at,
 	}
 	_gs.cleared_stages = []
 	_gs.checkpoint = {}
 	_gs.selected_stage = "stage-1"
-	_gs.beads = 5
-	_gs.bead_updated_at = 0
 	DirAccess.make_dir_recursive_absolute(OUT_DIR)
 	var tag: String = _tag()
 	var ok: bool = await _run(tag)
@@ -73,9 +69,11 @@ func _run(tag: String) -> bool:
 	await get_tree().process_frame
 	var b: Battle = _battle
 	# 3 towers on the field + a bench with several distinct stacks.
+	# 1-C is added twice so its card shows the ×2 stack badge.
 	b.debug_simulate()
 	for tid in ["1-B", "1-C", "1-D", "1-E", "2-A", "2-B", "3-A"]:
-		b.bench.append(b.data.tower(tid))
+		b._bench_add(b.data.tower(tid), 0)
+	b._bench_add(b.data.tower("1-C"), 0)
 	b._refresh_bench()
 	var ok: bool = true
 	# Shot 1: default HUD, wide framing.
@@ -172,7 +170,5 @@ func _restore() -> void:
 	_gs.discovered_recipes = (_snap["recipes"] as Dictionary).duplicate()
 	_gs.obtained_towers = (_snap["obtained"] as Dictionary).duplicate()
 	_gs.selected_stage = str(_snap["selected"])
-	_gs.beads = int(_snap["beads"])
-	_gs.bead_updated_at = int(_snap["bead_at"])
 	_gs.start_with_carryover = false
 	_gs.save_game()

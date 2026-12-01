@@ -9,12 +9,12 @@ extends Node
 ##  * a REAL click on the launch button shows the loading overlay
 ##    within 2 frames of the release (timed in ms from the press),
 ##    with the spinner + title + progress bar present,
-##  * the bead is deducted exactly once (5 -> 4) and the unlock
-##    checks still run (launch_stage first, then load),
+##  * the unlock checks still run (launch_stage first, then load),
+##    and launches cost no beads anymore (Steam, 2026-11-30),
 ##  * the threaded load completes and the battle scene becomes
 ##    current (timed in ms from the press),
-##  * a second launch press while loading is a no-op (no double bead
-##    deduction, no second request).
+##  * a second launch press while loading is a no-op (no second
+##    request).
 ## The Watcher is a direct child of the tree root (not part of this
 ## test's scene): the scene change frees the CURRENT scene, and
 ## root children that are not the current scene survive, so the
@@ -44,8 +44,6 @@ class Watcher:
 			gs.discovered_recipes = (_snap["recipes"] as Dictionary).duplicate()
 			gs.obtained_towers = (_snap["obtained"] as Dictionary).duplicate()
 			gs.selected_stage = str(_snap["selected"])
-			gs.beads = int(_snap["beads"])
-			gs.bead_updated_at = int(_snap["bead_at"])
 			gs.start_with_carryover = false
 			gs.save_game()
 		if _failures.is_empty():
@@ -67,14 +65,10 @@ class Watcher:
 			"recipes": gs.discovered_recipes.duplicate(),
 			"obtained": gs.obtained_towers.duplicate(),
 			"selected": gs.selected_stage,
-			"beads": gs.beads_now(),
-			"bead_at": gs.bead_updated_at,
 		}
 		gs.cleared_stages = []
 		gs.checkpoint = {}
 		gs.selected_stage = "stage-1"
-		gs.beads = 5
-		gs.bead_updated_at = 0
 		_lobby = load("res://scenes/lobby.tscn").instantiate()
 		get_tree().root.add_child(_lobby)
 		await get_tree().process_frame
@@ -122,17 +116,18 @@ class Watcher:
 		var t_visible: int = Time.get_ticks_msec() - _t_press
 		_check(overlay.visible, "loading overlay visible within 2 frames of the launch press (after %d ms)" % t_visible)
 		print("[launch] overlay visible after %d ms from press" % t_visible)
-		_check(int(gs.beads_now()) == 4, "bead deducted exactly once by launch (5 -> 4, got %d)" % int(gs.beads_now()))
+		# NOTE (2026-11-30, Steam): launches cost no beads anymore —
+		# assert the bead API itself is gone instead of a deduction.
+		_check(not gs.has_method("consume_bead"), "no bead consumption API anymore (consume_bead gone)")
 		_check(int(_lobby.get("_load_state")) == 1, "load state is 1 (loading) after the press")
 
 		# Second press WHILE LOADING (must happen now, not seconds
 		# later: the threaded load itself finishes in ~100ms, the
 		# long wall time is the synchronous battle _ready after
 		# it). Call the handler directly to prove the guard itself:
-		# no second bead, no restart.
+		# no restart.
 		_lobby.call("_on_launch_pressed")
 		await get_tree().process_frame
-		_check(int(gs.beads_now()) == 4, "second launch press while loading deducts no bead (still 4, got %d)" % int(gs.beads_now()))
 		_check(int(_lobby.get("_load_state")) == 1, "still loading after the second press (no restart)")
 
 		# Spinner must actually spin while loading: sample its

@@ -3,19 +3,14 @@ extends Node
 ## NOTE: no `class_name` here on purpose — the script IS the autoload
 ## registered as GameState in project.godot, and a class_name with the
 ## same name would hide/collide with the autoload singleton.
-## Soul Beads (regen 15 min each, max 5), stage unlocks, campaign
-## checkpoint (carryover to the next stage), discovered recipes.
+## Stage unlocks, campaign checkpoint (carryover to the next stage),
+## discovered recipes.
 ## Persisted as JSON in user://save.json. A corrupt or missing file
 ## falls back to defaults and never crashes.
 
 const SAVE_PATH := "user://save.json"
-const BEAD_MAX := 5
-const BEAD_REGEN_MINUTES := 15
-const BEAD_REGEN_SECONDS := 900 # 15 * 60
 
 var save_version: int = 1
-var beads: int = 5
-var bead_updated_at: int = 0 # unix seconds, last time the bead count was settled
 var cleared_stages: Array = [] # stage ids like "stage-1"
 var checkpoint: Dictionary = {} # empty = none; see set_checkpoint() for shape
 var discovered_recipes: Dictionary = {} # resultId -> true
@@ -64,8 +59,6 @@ func _ready() -> void:
 
 func load_save() -> void:
 	# Defaults first; a corrupt/missing file keeps them, never crashes.
-	beads = BEAD_MAX
-	bead_updated_at = 0
 	cleared_stages = []
 	checkpoint = {}
 	discovered_recipes = {}
@@ -85,8 +78,8 @@ func load_save() -> void:
 		return
 	var d: Dictionary = parsed
 	save_version = int(d.get("save_version", 1))
-	beads = clampi(int(d.get("beads", BEAD_MAX)), 0, BEAD_MAX)
-	bead_updated_at = int(d.get("bead_updated_at", 0))
+	# NOTE (2026-11-30, Steam): old saves may still carry "beads" /
+	# "bead_updated_at" fields — they are simply never read anymore.
 	cleared_stages = []
 	for s in d.get("cleared_stages", []):
 		cleared_stages.append(str(s))
@@ -120,11 +113,8 @@ func load_save() -> void:
 
 
 func save_game() -> void:
-	settle_beads()
 	var d: Dictionary = {
 		"save_version": save_version,
-		"beads": beads,
-		"bead_updated_at": bead_updated_at,
 		"cleared_stages": cleared_stages,
 		"checkpoint": checkpoint,
 		"discovered_recipes": discovered_recipes,
@@ -143,61 +133,6 @@ func save_game() -> void:
 		return
 	f.store_string(JSON.stringify(d))
 	f.close()
-
-
-## Regen 15 min per bead, max 5, from bead_updated_at.
-## Remainder time is kept (bead_updated_at advances only by whole beads).
-func settle_beads() -> void:
-	var now: int = int(Time.get_unix_time_from_system())
-	if beads >= BEAD_MAX:
-		bead_updated_at = now
-		return
-	if bead_updated_at <= 0:
-		# No anchor yet (fresh save): start the regen clock now.
-		bead_updated_at = now
-		return
-	var elapsed: int = now - bead_updated_at
-	if elapsed < BEAD_REGEN_SECONDS:
-		return
-	var gained: int = int(elapsed / BEAD_REGEN_SECONDS)
-	beads = mini(BEAD_MAX, beads + gained)
-	bead_updated_at += gained * BEAD_REGEN_SECONDS
-	if beads >= BEAD_MAX:
-		bead_updated_at = now
-
-
-func beads_now() -> int:
-	settle_beads()
-	return beads
-
-
-func minutes_to_next_bead() -> int:
-	settle_beads()
-	if beads >= BEAD_MAX:
-		return 0
-	var now: int = int(Time.get_unix_time_from_system())
-	var elapsed_min: int = int((now - bead_updated_at) / 60)
-	return BEAD_REGEN_MINUTES - (elapsed_min % BEAD_REGEN_MINUTES)
-
-
-func consume_bead() -> bool:
-	settle_beads()
-	if beads < 1:
-		return false
-	var was_full: bool = beads >= BEAD_MAX
-	beads -= 1
-	if was_full:
-		# The regen clock starts the moment we drop below max.
-		bead_updated_at = int(Time.get_unix_time_from_system())
-	save_game()
-	return true
-
-
-func grant_bead_ad() -> void:
-	settle_beads()
-	if beads < BEAD_MAX:
-		beads += 1
-		save_game()
 
 
 func stage_number(id: String) -> int:
@@ -225,10 +160,6 @@ func launch_stage(id: String) -> bool:
 	if not is_stage_unlocked(n):
 		return false
 	if not is_stage_built(id):
-		return false
-	if beads_now() < 1:
-		return false
-	if not consume_bead():
 		return false
 	selected_stage = id
 	start_with_carryover = false

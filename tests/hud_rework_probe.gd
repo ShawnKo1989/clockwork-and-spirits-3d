@@ -30,8 +30,6 @@ func _finish() -> void:
 		_gs.discovered_recipes = (_snap["recipes"] as Dictionary).duplicate()
 		_gs.obtained_towers = (_snap["obtained"] as Dictionary).duplicate()
 		_gs.selected_stage = str(_snap["selected"])
-		_gs.beads = int(_snap["beads"])
-		_gs.bead_updated_at = int(_snap["bead_at"])
 		_gs.start_with_carryover = false
 		_gs.save_game()
 	if _failures.is_empty():
@@ -50,14 +48,10 @@ func _ready() -> void:
 		"recipes": _gs.discovered_recipes.duplicate(),
 		"obtained": _gs.obtained_towers.duplicate(),
 		"selected": _gs.selected_stage,
-		"beads": _gs.beads_now(),
-		"bead_at": _gs.bead_updated_at,
 	}
 	_gs.cleared_stages = []
 	_gs.checkpoint = {}
 	_gs.selected_stage = "stage-1"
-	_gs.beads = 5
-	_gs.bead_updated_at = 0
 	var packed: PackedScene = load("res://scenes/main.tscn")
 	_check(packed != null, "main scene loads")
 	_battle = packed.instantiate()
@@ -109,6 +103,34 @@ func _run_checks() -> void:
 	_check(b._bench_bottom_panel.offset_top == -106.0, "bottom bar is 106px (got %.0f)" % b._bench_bottom_panel.offset_top)
 	_check(b._npc_shortcut_box.offset_top == -192.0 and b._npc_shortcut_box.offset_bottom == -114.0,
 		"NPC box sits just above the 106px bar (got %.0f/%.0f)" % [b._npc_shortcut_box.offset_top, b._npc_shortcut_box.offset_bottom])
+	# 2c. Bar backgrounds (2026-11-30, beads round — user screenshot):
+	# top and bottom bars share ONE background: dark navy + brass
+	# edge line + the same three gear ornaments on the field edge.
+	var top_sb: StyleBoxFlat = b._hud_top_panel.get_theme_stylebox("panel") as StyleBoxFlat
+	var bot_sb: StyleBoxFlat = b._bench_bottom_panel.get_theme_stylebox("panel") as StyleBoxFlat
+	_check(top_sb != null and bot_sb != null and top_sb.bg_color == DesignTokens.BG_DEEP and bot_sb.bg_color == DesignTokens.BG_DEEP,
+		"both bars use the dark navy background (BG_DEEP)")
+	_check(top_sb != null and bot_sb != null and top_sb.border_color == DesignTokens.BRASS and bot_sb.border_color == DesignTokens.BRASS,
+		"both bars have the brass edge line")
+	_check(top_sb == bot_sb, "both bars share the SAME stylebox instance")
+	var top_gears: Array = b._hud_top_panel.find_children("*", "TextureRect", true, false)
+	var bot_gears: Array = b._bench_bottom_panel.find_children("*", "TextureRect", true, false)
+	_check(top_gears.size() == 3, "top bar has 3 gear ornaments (got %d)" % top_gears.size())
+	_check(bot_gears.size() == 3, "bottom bar has 3 gear ornaments (got %d)" % bot_gears.size())
+	var gears_ok: bool = true
+	for g in top_gears + bot_gears:
+		var gr: TextureRect = g as TextureRect
+		if gr == null or not gr.top_level or gr.mouse_filter != Control.MOUSE_FILTER_IGNORE:
+			gears_ok = false
+	_check(gears_ok, "bar gears are top_level decoration (never eat clicks)")
+	# Bottom gears follow the bar edge when it expands.
+	b._bench_expand_button.pressed.emit()
+	var gears_moved: bool = true
+	for g in bot_gears:
+		if absf((g as TextureRect).offset_top - (-204.0 - 32.0)) > 0.5:
+			gears_moved = false
+	_check(gears_moved, "bottom gears move to the expanded bar edge")
+	b._bench_expand_button.pressed.emit()
 	# 3. Settings button: real Button, real "설정" text label, gear icon.
 	_check(b._settings_button != null and b._settings_button is Button, "settings button is a Button")
 	_check(str(b._settings_button.text) == "설정", "settings button text is 설정 (got '%s')" % str(b._settings_button.text))
@@ -151,19 +173,46 @@ func _run_checks() -> void:
 	b._refresh_bench()
 	var items: Array = []
 	for item in b._bench_box.get_children():
-		if item is VBoxContainer and not item.is_queued_for_deletion():
+		if item is PanelContainer and not item.is_queued_for_deletion():
 			items.append(item)
 	_check(items.size() == 2, "bench shows 2 stack items (got %d)" % items.size())
 	if items.size() == 2:
-		var art_child: Node = (items[0] as VBoxContainer).get_child(0)
-		_check(art_child is TextureRect and (art_child as TextureRect).texture != null, "1-A bench item is an illustration TextureRect")
-		var noart_child: Node = (items[1] as VBoxContainer).get_child(0)
-		_check(noart_child is BenchPreview, "1-G bench item keeps the small 3D preview (no art yet)")
+		# 1-A: mini gallery card — gold frame, illustration TextureRect
+		# (full art, fit/contain), name + "N티어 · 원소 · 역할" labels.
+		var card0: PanelContainer = items[0] as PanelContainer
+		var sb0: StyleBoxFlat = card0.get_theme_stylebox("panel") as StyleBoxFlat
+		_check(sb0 != null and sb0.border_color == DesignTokens.BRASS,
+			"bench card has the gallery gold frame")
+		var art0: TextureRect = null
+		var name0: String = ""
+		var sub0: String = ""
+		for n in card0.find_children("*", "TextureRect", true, false):
+			if (n as TextureRect).texture != null:
+				art0 = n as TextureRect
+		for lbl in card0.find_children("*", "Label", true, false):
+			var t: String = str((lbl as Label).text)
+			if t.contains("티어"):
+				sub0 = t
+			elif not t.begins_with("×"):
+				name0 = t
+		_check(art0 != null, "1-A bench card shows the illustration TextureRect")
+		_check(art0 != null and art0.stretch_mode == TextureRect.STRETCH_KEEP_ASPECT_CENTERED,
+			"bench illustration is fit/contain (whole artwork visible)")
+		_check(name0 == "녹슨 태엽", "bench card name is the tower name (got '%s')" % name0)
+		_check(sub0 == "1티어 · 물리 · 공격", "bench card tier/role line matches the gallery (got '%s')" % sub0)
+		_check(card0.find_children("*", "Button", true, false).is_empty(),
+			"bench card has no separate name button (name lives on the card)")
+		# 1-G: same card frame, small 3D preview instead of art.
+		var card1: PanelContainer = items[1] as PanelContainer
+		var pv1: BenchPreview = null
+		for n in card1.find_children("*", "BenchPreview", true, false):
+			pv1 = n as BenchPreview
+		_check(pv1 != null, "1-G bench card keeps the small 3D preview (no art yet)")
 		for item in items:
-			# HUD shrink 2026-11-30: item is 56px art + 2px gap + 34px
-			# compact name button = 92px, inside the 106px bar (94 inner).
-			_check((item as VBoxContainer).get_combined_minimum_size().y <= 94.0,
-				"bench item fits the 106px bar (min height %.0f)" % (item as VBoxContainer).get_combined_minimum_size().y)
+			# Mini card: 40 art + 2 + ~22 name + 2 + ~18 sub + 8
+			# frame margins = ~92px, inside the 106px bar (94 inner).
+			_check((item as PanelContainer).get_combined_minimum_size().y <= 94.0,
+				"bench card fits the 106px bar (min height %.0f)" % (item as PanelContainer).get_combined_minimum_size().y)
 	# 7. Floating combat text.
 	b._spawn_enemy("e-s1-tank")
 	await get_tree().process_frame

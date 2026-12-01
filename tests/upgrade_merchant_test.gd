@@ -154,8 +154,6 @@ func _ready() -> void:
 	_gs.checkpoint = {}
 	_gs.cleared_stages = []
 	_gs.selected_stage = "stage-1"
-	_gs.beads = 5
-	_gs.bead_updated_at = 0
 	_gs.set("start_with_carryover", false)
 	var packed: PackedScene = load("res://scenes/main.tscn")
 	_check(packed != null, "main scene loads")

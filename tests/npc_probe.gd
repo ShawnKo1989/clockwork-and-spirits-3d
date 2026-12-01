@@ -49,8 +49,6 @@ func _finish() -> void:
 		_gs.discovered_recipes = (_snap["recipes"] as Dictionary).duplicate()
 		_gs.obtained_towers = (_snap["obtained"] as Dictionary).duplicate()
 		_gs.selected_stage = str(_snap["selected"])
-		_gs.beads = int(_snap["beads"])
-		_gs.bead_updated_at = int(_snap["bead_at"])
 		_gs.start_with_carryover = false
 	if _failures.is_empty():
 		print("NPC_PROBE_OK")
@@ -72,16 +70,11 @@ func _ready() -> void:
 		"recipes": _gs.discovered_recipes.duplicate(),
 		"obtained": _gs.obtained_towers.duplicate(),
 		"selected": _gs.selected_stage,
-		"beads": _gs.beads_now(),
-		"bead_at": _gs.bead_updated_at,
 	}
 	_gs.cleared_stages = []
 	_gs.checkpoint = {}
 	_gs.discovered_recipes = {}
 	_gs.obtained_towers = {}
-	if _gs.beads_now() < 1:
-		_gs.beads = 5
-		_gs.bead_updated_at = int(Time.get_unix_time_from_system())
 	_stage_n = 1
 	_step = 1
 
@@ -215,11 +208,15 @@ func _check_tier_scaling(b: Battle) -> void:
 	_check(absf(Battle.tier_visual_scale(1) - 1.0) < 0.001, "tier scale T1 = 1.00")
 	_check(absf(Battle.tier_visual_scale(3) - 1.44) < 0.001, "tier scale T3 = 1.44")
 	_check(absf(Battle.tier_visual_scale(6) - 2.10) < 0.001, "tier scale T6 = 2.10")
-	# Real projectiles: T6 vs T1 streak scale.
+	# Real projectiles: T6 vs T1 streak scale. 6-B, not 6-A: 6-A
+	# (and 6-D) are chain towers since the 2026-11-30 sheet patch
+	# (chainTargets 4), so _fire_at takes the chain branch and never
+	# spawns a Projectile for them. 6-B is tier 6 with no chain, so
+	# it fires a real projectile with the same T6 streak scale.
 	b._spawn_enemy("e-s1-basic")
 	var enemy: Enemy = b.enemies[0]
 	var muzzle := Vector3(0, 1.0, 0)
-	b._fire_at(muzzle, enemy, b.data.tower("6-A"), 1.0)
+	b._fire_at(muzzle, enemy, b.data.tower("6-B"), 1.0)
 	var proj6: Projectile = null
 	var proj1: Projectile = null
 	for c in b.get_children():
@@ -234,7 +231,9 @@ func _check_tier_scaling(b: Battle) -> void:
 	if proj6 != null and proj1 != null:
 		var s6: float = (proj6.get("_mesh") as MeshInstance3D).scale.x
 		var s1: float = (proj1.get("_mesh") as MeshInstance3D).scale.x
-		_check(absf(s6 - 0.7 * 2.1) < 0.05, "T6 projectile streak x %.2f (expect 1.47)" % s6)
+		# 6-B is fire: base streak 0.9 (physical was 0.7), so the T6
+		# streak is 0.9 * 2.1 = 1.89 — same 2.1x tier scale.
+		_check(absf(s6 - 0.9 * 2.1) < 0.05, "T6 projectile streak x %.2f (expect 1.89)" % s6)
 		_check(absf(s1 - 0.7) < 0.05, "T1 projectile streak x %.2f (expect 0.70)" % s1)
 	# Hit bursts: T6 radius ~2.1x T1.
 	b._spawn_hit_effect(Vector3(0, 1, 0), Color(1, 0, 0), 0.55, "physical", 6)

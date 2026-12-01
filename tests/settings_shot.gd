@@ -35,8 +35,6 @@ func _ready() -> void:
 		"recipes": _gs.discovered_recipes.duplicate(),
 		"obtained": _gs.obtained_towers.duplicate(),
 		"selected": _gs.selected_stage,
-		"beads": _gs.beads_now(),
-		"bead_at": _gs.bead_updated_at,
 		"bgm_on": bool(_gs.bgm_on),
 		"sfx_on": bool(_gs.sfx_on),
 		"hp": bool(_gs.show_enemy_hp_bars),
@@ -44,8 +42,6 @@ func _ready() -> void:
 	_gs.cleared_stages = []
 	_gs.checkpoint = {}
 	_gs.selected_stage = "stage-1"
-	_gs.beads = 5
-	_gs.bead_updated_at = 0
 	_gs.set("bgm_on", true)
 	_gs.set("sfx_on", true)
 	_gs.set("show_enemy_hp_bars", true)
@@ -206,8 +202,6 @@ func _restore() -> void:
 	_gs.discovered_recipes = (_snap["recipes"] as Dictionary).duplicate()
 	_gs.obtained_towers = (_snap["obtained"] as Dictionary).duplicate()
 	_gs.selected_stage = str(_snap["selected"])
-	_gs.beads = int(_snap["beads"])
-	_gs.bead_updated_at = int(_snap["bead_at"])
 	_gs.set("bgm_on", bool(_snap["bgm_on"]))
 	_gs.set("sfx_on", bool(_snap["sfx_on"]))
 	_gs.set("show_enemy_hp_bars", bool(_snap["hp"]))

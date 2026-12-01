@@ -40,14 +40,10 @@ func _ready() -> void:
 		"recipes": _gs.discovered_recipes.duplicate(),
 		"obtained": _gs.obtained_towers.duplicate(),
 		"selected": _gs.selected_stage,
-		"beads": _gs.beads_now(),
-		"bead_at": _gs.bead_updated_at,
 	}
 	_gs.cleared_stages = []
 	_gs.checkpoint = {}
 	_gs.selected_stage = "stage-1"
-	_gs.beads = 5
-	_gs.bead_updated_at = 0
 	DirAccess.make_dir_recursive_absolute(OUT_DIR)
 
 	# Shot 1: the 6-discovered mix (revealed + unrevealed in one list).
@@ -225,7 +221,5 @@ func _restore() -> void:
 	_gs.discovered_recipes = (_snap["recipes"] as Dictionary).duplicate()
 	_gs.obtained_towers = (_snap["obtained"] as Dictionary).duplicate()
 	_gs.selected_stage = str(_snap["selected"])
-	_gs.beads = int(_snap["beads"])
-	_gs.bead_updated_at = int(_snap["bead_at"])
 	_gs.start_with_carryover = false
 	_gs.save_game()

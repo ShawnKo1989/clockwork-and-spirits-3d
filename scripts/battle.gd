@@ -153,7 +153,6 @@ var _merchant_bob_t: float = 0.0
 const MERCHANT_SLIDE_SECONDS: float = 1.2
 # --- M3: GameState autoload (null in bare headless runs) ---
 var _gs: Node = null
-var _bead_paid: bool = false # M3: the lobby consumed the bead for this attempt
 
 var selected_tower: Tower = null
 var placing_def: Dictionary = {}
@@ -255,12 +254,17 @@ var _well_button: Button = null
 var _merchant_button: Button = null
 var _npc_shortcut_box: VBoxContainer = null # holds the two NPC buttons; moves up when the bench expands
 var _bench_font: FontVariation = null # compact bench-name font (HUD shrink 2026-11-30, built in _build_hud)
+var _bench_font_bold: FontVariation = null # same leading trim, bold — bench mini-card names (2026-11-30)
+var _bench_font_sub: FontVariation = null # same leading trim, lighter — bench mini-card tier/role line (2026-11-30)
 var _quit_button: Button = null # back to lobby (attempt discarded)
 # Expandable bench (HUD rework 2026-11-30): collapsed = one row with
 # horizontal scroll (as before); expanded = 2 rows with vertical
 # scroll. _bench_box is a GridContainer in both modes (columns 999
 # = one row, 8 = two rows of 7-8) so _refresh_bench is unchanged.
 var _bench_bottom_panel: PanelContainer = null
+var _hud_top_panel: PanelContainer = null # top bar (bar-background checks + gear ornaments)
+var _bottom_bar_gears: Array = [] # bottom-bar gear ornaments (repositioned on expand/collapse)
+var _top_bar_gears: Array = [] # top-bar gear ornaments (repositioned once after layout)
 var _bench_expand_button: Button = null
 var _bench_expanded: bool = false
 var _bench_box: GridContainer = null
@@ -310,12 +314,6 @@ func _ready() -> void:
 	var stage_id: String = "stage-1"
 	if _gs != null:
 		stage_id = str(_gs.get("selected_stage") if _gs.get("selected_stage") != null else "stage-1")
-	# M3: the lobby consumes the bead at launch, so a battle entered
-	# from the lobby is already paid. A direct scene load (headless
-	# smoke test) pays at the first wave instead — see
-	# _on_start_wave_pressed.
-	if _gs != null:
-		_bead_paid = true
 	mana = int(data.balance.get("startManaStone", 90))
 	lives = int(data.balance.get("startLife", 20))
 	stage = data.stage(stage_id)
@@ -2811,6 +2809,117 @@ func _make_hud_label() -> Label:
 	return l
 
 
+## HUD bar background (2026-11-30, beads round — user's battle
+## screenshot): BOTH bars use EXACTLY the same background — the
+## gear-concept treatment from the photo, not a new style. Dark
+## near-black navy fill (BG_DEEP, like the screenshot's bars) +
+## 1px BRASS edge line + the same three brass gears straddling the
+## field-facing edge (left / center / right, 0° / 30° / 60°).
+## The gears are top_level children of the bar panel (verified by
+## tests/toplevel_probe: the container layout skips them, their
+## viewport-relative anchors hold, and they draw UNDER the bar
+## contents because they are added before the content box).
+## Layout unchanged: decoration only (mouse-filter IGNORE), hanging
+## 32px over the field like the screenshot. One shared stylebox
+## instance is assigned to both bars, so the two backgrounds are
+## literally the same resource.
+const BAR_GEAR_PATH := "res://assets/art/gallery/gear-corner.png"
+const BAR_GEAR_SIZE := 64.0
+
+
+func _hud_bar_stylebox() -> StyleBoxFlat:
+	return DesignTokens.stylebox(DesignTokens.BG_DEEP, DesignTokens.BRASS, 1, 0)
+
+
+func _add_bar_gears(panel: PanelContainer, top_bar: bool) -> void:
+	var tex: Texture2D = load(BAR_GEAR_PATH) as Texture2D
+	# [x anchor, x offset, rotation] — same arrangement on both bars.
+	# Corner gears sit half off the screen edge (like the screenshot's
+	# half-cropped corner gears) so they never cover the mana readout
+	# or the quit button; the center gear straddles the middle.
+	var spots: Array = [
+		[0.0, -20.0, 0.0],
+		[0.5, -32.0, PI / 6.0],
+		[1.0, -44.0, PI / 3.0],
+	]
+	for s in spots:
+		var g := TextureRect.new()
+		g.texture = tex
+		g.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		g.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		g.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		g.top_level = true
+		g.anchor_left = float(s[0])
+		g.anchor_right = float(s[0])
+		# Top bar: gear centered on y=40 (bar bottom edge).
+		# Bottom bar: centered on y=-106 from the viewport bottom
+		# (bar top edge). Viewport-relative: top_level anchors.
+		if top_bar:
+			g.anchor_top = 0.0
+			g.anchor_bottom = 0.0
+			# Centered on the bar's bottom edge; the exact edge is
+			# measured after layout (the bar is ~45px, not 40 — its
+			# content minimum pushes it past the 40px offset).
+			# _position_top_bar_gears() corrects this next frame.
+			g.offset_top = 40.0 - BAR_GEAR_SIZE * 0.5
+			g.offset_bottom = 40.0 + BAR_GEAR_SIZE * 0.5
+			_top_bar_gears.append(g)
+		else:
+			g.anchor_top = 1.0
+			g.anchor_bottom = 1.0
+			# Edge follows the bench bar height (106 collapsed /
+			# 204 expanded); _position_bottom_bar_gears() keeps it
+			# in sync when the bar grows — see _set_bench_expanded.
+			g.offset_top = -BENCH_BAR_COLLAPSED - BAR_GEAR_SIZE * 0.5
+			g.offset_bottom = -BENCH_BAR_COLLAPSED + BAR_GEAR_SIZE * 0.5
+			_bottom_bar_gears.append(g)
+		g.offset_left = float(s[1])
+		g.offset_right = float(s[1]) + BAR_GEAR_SIZE
+		g.pivot_offset = Vector2(BAR_GEAR_SIZE * 0.5, BAR_GEAR_SIZE * 0.5)
+		g.rotation = float(s[2])
+		panel.add_child(g)
+
+
+## Keep the bottom-bar gears straddling the bar's top edge when the
+## bench expands (204px) or collapses (106px). Called from
+## _set_bench_expanded.
+func _position_bottom_bar_gears() -> void:
+	var edge: float = BENCH_BAR_EXPANDED if _bench_expanded else BENCH_BAR_COLLAPSED
+	for g in _bottom_bar_gears:
+		if is_instance_valid(g):
+			(g as TextureRect).offset_top = -edge - BAR_GEAR_SIZE * 0.5
+			(g as TextureRect).offset_bottom = -edge + BAR_GEAR_SIZE * 0.5
+
+
+## Center the top-bar gears on the bar's REAL bottom edge (measured
+## after layout — the bar is ~45px tall, its content minimum pushes
+## it past the 40px offset). Called deferred from _build_hud.
+func _position_top_bar_gears() -> void:
+	if _hud_top_panel == null:
+		return
+	var edge: float = _hud_top_panel.size.y
+	for g in _top_bar_gears:
+		if is_instance_valid(g):
+			(g as TextureRect).offset_top = edge - BAR_GEAR_SIZE * 0.5
+			(g as TextureRect).offset_bottom = edge + BAR_GEAR_SIZE * 0.5
+
+
+## Bench mini gallery card frame (2026-11-30): same colors as the
+## gallery card (dark warm interior, 2px BRASS border, 6px radius),
+## tighter content margins (8/4) so the card fits the 106px bar.
+func _bench_card_stylebox() -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.10, 0.09, 0.08)
+	sb.border_color = DesignTokens.BRASS
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(6)
+	sb.content_margin_left = 8.0
+	sb.content_margin_right = 8.0
+	sb.content_margin_top = 4.0
+	sb.content_margin_bottom = 4.0
+	return sb
+
+
 func _build_hud() -> void:
 	var layer: CanvasLayer = CanvasLayer.new()
 	add_child(layer)
@@ -2826,14 +2935,34 @@ func _build_hud() -> void:
 		_bench_font.base_font = FONT_KR
 		_bench_font.spacing_top = -10
 		_bench_font.spacing_bottom = -10
+	if _bench_font_bold == null:
+		_bench_font_bold = FontVariation.new()
+		_bench_font_bold.base_font = FONT_KR_BOLD
+		# -7px leading (line 22px at 12px): the -10px trim used for
+		# the old name button overflowed the glyph extent and the
+		# name/sub lines collided in the render. 22px clears the
+		# ~19px true extent with margin, like the 14px button did.
+		_bench_font_bold.spacing_top = -7
+		_bench_font_bold.spacing_bottom = -7
+	if _bench_font_sub == null:
+		_bench_font_sub = FontVariation.new()
+		_bench_font_sub.base_font = FONT_KR
+		# -6px leading (line 18px at 10px) for the same reason.
+		_bench_font_sub.spacing_top = -6
+		_bench_font_sub.spacing_bottom = -6
 
-	# Top bar (guide ch. 9/10: surface panel, outline border).
-	# HUD shrink 2026-11-30: 44 -> 40px, separation 18 -> 16.
+	# Top bar — the SAME shared bar background as the bottom bar
+	# (2026-11-30, beads round): one stylebox instance + the same
+	# three gear ornaments. HUD shrink 2026-11-30: 44 -> 40px.
+	var bar_sb: StyleBoxFlat = _hud_bar_stylebox()
 	var top: PanelContainer = PanelContainer.new()
 	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	top.offset_bottom = 40
-	top.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 0))
+	top.add_theme_stylebox_override("panel", bar_sb)
 	layer.add_child(top)
+	_hud_top_panel = top
+	_add_bar_gears(top, true)
+	call_deferred("_position_top_bar_gears")
 	var top_box: HBoxContainer = HBoxContainer.new()
 	top_box.add_theme_constant_override("separation", 16)
 	top.add_child(top_box)
@@ -2870,7 +2999,7 @@ func _build_hud() -> void:
 	# in the 36px emblem was illegible, so the label carries it now.
 	_settings_button = _make_settings_button()
 	top_box.add_child(_settings_button)
-	# M3: quit to lobby (the attempt is discarded, no bead refund).
+	# M3: quit to lobby (the attempt is discarded).
 	_quit_button = _make_button("나가기", false, HUD_FONT_SIZE)
 	_quit_button.pressed.connect(_on_quit_pressed)
 	top_box.add_child(_quit_button)
@@ -2925,8 +3054,11 @@ func _build_hud() -> void:
 	var bottom: PanelContainer = PanelContainer.new()
 	bottom.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	bottom.offset_top = -BENCH_BAR_COLLAPSED
-	bottom.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 0))
+	# Bottom bar — the SAME shared bar background as the top bar
+	# (one stylebox instance, same gears). See _hud_bar_stylebox.
+	bottom.add_theme_stylebox_override("panel", bar_sb)
 	layer.add_child(bottom)
+	_add_bar_gears(bottom, false)
 	_bench_bottom_panel = bottom
 	var bottom_box: HBoxContainer = HBoxContainer.new()
 	bottom_box.add_theme_constant_override("separation", 9)
@@ -3350,6 +3482,7 @@ func _on_bench_expand_pressed() -> void:
 
 func _set_bench_expanded(expanded: bool) -> void:
 	_bench_expanded = expanded
+	_position_bottom_bar_gears()
 	if _bench_bottom_panel != null:
 		_bench_bottom_panel.offset_top = -BENCH_BAR_EXPANDED if expanded else -BENCH_BAR_COLLAPSED
 	if _bench_expand_button != null:
@@ -3493,50 +3626,103 @@ func _refresh_bench() -> void:
 	for i in range(bench.size()):
 		var tdef: Dictionary = bench[i]
 		var idx: int = i
-		# Bench item: tower illustration on top, name button below
-		# (HUD rework 2026-11-30 — the 3D model appears only once
-		# the tower is placed on the field). One item per STACK: a
-		# stack of N shows "×N" on its button (only when N > 1);
-		# clicking / placing takes ONE tower out. Towers without
-		# art (the 6 new ones) keep the small 3D preview for now —
-		# the art gap is an open item, not decided here.
-		var item := VBoxContainer.new()
-		item.add_theme_constant_override("separation", 2)
+		# Bench item: a MINI GALLERY CARD (2026-11-30, beads round —
+		# user request): the gallery card format as-is — gold frame +
+		# illustration + name + "N티어 · 원소 · 역할" — with only
+		# the ×N stack badge added. The old separate name button is
+		# gone; the card's own name text carries the name (no
+		# duplicates). The whole card is clickable (gui_input on the
+		# panel; every child is mouse-filter IGNORE) so click (info
+		# panel) / placing / selling all work exactly as before.
+		# The illustration is fit/contain (KEEP_ASPECT_CENTERED) —
+		# the full 600x600 artwork shows, nothing cropped.
+		# Towers without art (the 6 new ones) keep the small 3D
+		# preview inside the same card frame.
+		# Size: 40 art + 2 + ~22 name + 2 + ~18 sub + 8 frame
+		# margins = ~92px, inside the 106px bar (94 inner); two
+		# rows = 190px inside the expanded 204px bar (192 inner).
+		# The name/sub fonts use a LIGHT leading trim (-7/-6): the
+		# -10/-8 trim overflowed the glyph extent and the two lines
+		# collided in the render.
+		var item := PanelContainer.new()
+		item.add_theme_stylebox_override("panel", _bench_card_stylebox())
+		item.gui_input.connect(func(ev: InputEvent) -> void:
+			if ev is InputEventMouseButton and ev.pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+				_on_bench_pressed(idx))
+		var vbox := VBoxContainer.new()
+		vbox.add_theme_constant_override("separation", 2)
+		vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		item.add_child(vbox)
+		# Art area (near-black, like the gallery image area).
+		var img_box := Control.new()
+		img_box.custom_minimum_size = Vector2(64, 40)
+		img_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		vbox.add_child(img_box)
+		var img_bg := PanelContainer.new()
+		img_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+		img_bg.add_theme_stylebox_override("panel", DesignTokens.stylebox(Color(0.02, 0.02, 0.03), DesignTokens.BRASS_DARK, 1, 4))
+		img_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		img_box.add_child(img_bg)
 		var art_path: String = _tower_art_path(str(tdef.get("id", "")))
 		if not art_path.is_empty():
 			var art := TextureRect.new()
+			art.set_anchors_preset(Control.PRESET_FULL_RECT)
 			art.texture = load(art_path) as Texture2D
-			art.custom_minimum_size = Vector2(56, 56)
 			art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			art.gui_input.connect(func(ev: InputEvent) -> void:
-				if ev is InputEventMouseButton and ev.pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
-					_on_bench_pressed(idx))
-			item.add_child(art)
+			art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			img_box.add_child(art)
 		else:
 			var preview := BenchPreview.new()
-			preview.setup(tdef, Vector2i(56, 50))
-			preview.gui_input.connect(func(ev: InputEvent) -> void:
-				if ev is InputEventMouseButton and ev.pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
-					_on_bench_pressed(idx))
-			item.add_child(preview)
-		var label_text: String = str(tdef.get("name", "?"))
-		if _bench_enhance_at(i) > 0:
-			label_text += " 강화 +%d" % _bench_enhance_at(i)
+			preview.setup(tdef, Vector2i(64, 40))
+			preview.set_anchors_preset(Control.PRESET_CENTER)
+			preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			img_box.add_child(preview)
+		# ×N stack badge (only when N > 1), top-right over the art.
 		if _bench_count_at(i) > 1:
-			label_text += " ×%d" % _bench_count_at(i)
-		# HUD shrink 2026-11-30: 14px + the compact bench font
-		# (FontVariation, -10px leading) -> 34px button, so the whole
-		# item is 56+2+34 = 92px and fits the 106px bar (94 inner).
-		var b: Button = _make_button(label_text, false, HUD_FONT_SIZE)
-		if _bench_font != null:
-			b.add_theme_font_override("font", _bench_font)
-		# Bench button border reads the tower's tier color (ch. 11).
-		DesignTokens.style_button(b, DesignTokens.SURFACE,
-			DesignTokens.tier_color(int(tdef.get("tier", 1)), str(tdef.get("id", ""))),
-			DesignTokens.TEXT_PRIMARY, DesignTokens.SURFACE_RAISED, DesignTokens.BG_FIELD)
-		b.pressed.connect(func() -> void: _on_bench_pressed(idx))
-		item.add_child(b)
+			var badge := Label.new()
+			badge.text = "×%d" % _bench_count_at(i)
+			badge.add_theme_font_override("font", FONT_KR_BOLD)
+			badge.add_theme_font_size_override("font_size", 12)
+			badge.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
+			badge.add_theme_constant_override("outline_size", 4)
+			badge.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+			badge.anchor_left = 1.0
+			badge.anchor_right = 1.0
+			badge.offset_left = -34.0
+			badge.offset_right = -4.0
+			badge.offset_top = 1.0
+			badge.offset_bottom = 17.0
+			badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			img_box.add_child(badge)
+		# Name (gallery: 16px bold gold; mini card: 12px bold gold)
+		# + enhancement level, like the old name button did.
+		var name_text: String = str(tdef.get("name", "?"))
+		if _bench_enhance_at(i) > 0:
+			name_text += " 강화 +%d" % _bench_enhance_at(i)
+		var name_l := _make_label()
+		if _bench_font_bold != null:
+			name_l.add_theme_font_override("font", _bench_font_bold)
+		else:
+			name_l.add_theme_font_override("font", FONT_KR_BOLD)
+		name_l.add_theme_font_size_override("font_size", 12)
+		name_l.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
+		name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		name_l.text = name_text
+		vbox.add_child(name_l)
+		# Tier / element / role line, exactly like the gallery card.
+		var dt: String = str(LobbyScript.DAMAGE_TYPE_KR.get(str(tdef.get("damageType", "none")), "보조"))
+		var role: String = str(LobbyScript.ROLE_KR.get(str(tdef.get("role", "dealer")), "공격"))
+		var sub_l := _make_label()
+		if _bench_font_sub != null:
+			sub_l.add_theme_font_override("font", _bench_font_sub)
+		sub_l.add_theme_font_size_override("font_size", 10)
+		sub_l.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
+		sub_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		sub_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sub_l.text = "%d티어 · %s · %s" % [int(tdef.get("tier", 1)), dt, role]
+		vbox.add_child(sub_l)
 		_bench_box.add_child(item)
 	if bench.is_empty():
 		var hint: Label = _make_label()
@@ -4601,8 +4787,8 @@ func _on_well_bet(bet: int) -> void:
 ## ---- M3: quit to lobby ----
 
 func _on_quit_pressed() -> void:
-	# The attempt is discarded (no checkpoint write), beads are not
-	# refunded (GDD 9.4 / 12.2). Reset the speed scale first.
+	# The attempt is discarded (no checkpoint write). Reset the
+	# speed scale first.
 	_paused = false
 	Engine.time_scale = 1.0
 	get_tree().change_scene_to_file("res://scenes/lobby.tscn")
@@ -5562,15 +5748,6 @@ func _on_click(screen_pos: Vector2) -> void:
 func _on_start_wave_pressed() -> void:
 	if phase != "prep":
 		return
-	# M3: the FIRST wave of an attempt costs 1 Soul Bead (consumed
-	# when the lobby launched the stage — see _ready). If the bead
-	# was somehow not consumed (direct scene load), consume it now;
-	# with 0 beads the wave cannot start.
-	if not _bead_paid and _gs != null and _gs.has_method("consume_bead"):
-		if not bool(_gs.call("consume_bead")):
-			_show_message("영혼구슬이 부족합니다. 광고를 보고 충전하세요")
-			return
-		_bead_paid = true
 	var bonus: int = mini(8, 2 * int(prep_time_left / 5.0))
 	start_wave(bonus)
 

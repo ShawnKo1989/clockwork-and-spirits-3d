@@ -6,8 +6,9 @@ extends Node
 ## The fix (see Lobby._make_icon_button) makes the whole column —
 ## icon AND label — one invisible Button. This test pushes REAL
 ## InputEventMouseButton press+release at BOTH the icon center and
-## the label center of all three buttons (광고 / 조합식 / 타워 도감)
+## the label center of the icon buttons (조합식 / 타워 도감 / 설정)
 ## via Viewport.push_input and asserts the corresponding overlay opens.
+## NOTE (2026-11-30, Steam): the ad button is gone with the ads.
 ## NOTE: push_input defaults to GLOBAL (screen) coordinates, which
 ## the headless dummy display server does not map onto the canvas at
 ## all (mouse stays at 0,0, nothing fires) — the events must be
@@ -45,8 +46,6 @@ func _finish() -> void:
 		_gs.discovered_recipes = (_snap["recipes"] as Dictionary).duplicate()
 		_gs.obtained_towers = (_snap["obtained"] as Dictionary).duplicate()
 		_gs.selected_stage = str(_snap["selected"])
-		_gs.beads = int(_snap["beads"])
-		_gs.bead_updated_at = int(_snap["bead_at"])
 		_gs.start_with_carryover = false
 		_gs.save_game()
 	if _failures.is_empty():
@@ -69,14 +68,10 @@ func _ready() -> void:
 		"recipes": _gs.discovered_recipes.duplicate(),
 		"obtained": _gs.obtained_towers.duplicate(),
 		"selected": _gs.selected_stage,
-		"beads": _gs.beads_now(),
-		"bead_at": _gs.bead_updated_at,
 	}
 	_gs.cleared_stages = []
 	_gs.checkpoint = {}
 	_gs.selected_stage = "stage-1"
-	_gs.beads = 5
-	_gs.bead_updated_at = 0
 
 	var packed: PackedScene = load("res://scenes/lobby.tscn")
 	if packed == null:
@@ -92,8 +87,7 @@ func _ready() -> void:
 
 
 func _find_icon_button(tooltip_needle: String) -> Button:
-	# Substring match: the ad button's tooltip is the full
-	# AdService text ("광고 보고 구슬 +1 (웹 테스트용)"), not "광고".
+	# Substring match on the button tooltip text.
 	var icon_btns: Array = _lobby.get("_icon_buttons")
 	for root in icon_btns:
 		var b: Button = _find_button_in(root)
@@ -204,8 +198,6 @@ func _collect(node: Node, out: Array) -> void:
 
 func _overlay_for(tooltip: String) -> Control:
 	match tooltip:
-		"광고":
-			return _lobby.get("_ad_dialog")
 		"조합식":
 			return _lobby.get("_recipe_overlay")
 		"타워 도감":
@@ -222,7 +214,7 @@ func _run_click_checks() -> void:
 	# The click target must be the WHOLE column: the Button's rect
 	# must equal the root's rect (icon + label), not just the icon.
 	var icon_btns: Array = _lobby.get("_icon_buttons")
-	_check(icon_btns.size() == 4, "4 top-right icon buttons registered (got %d)" % icon_btns.size())
+	_check(icon_btns.size() == 3, "3 top-right icon buttons registered (got %d)" % icon_btns.size())
 	for root in icon_btns:
 		var b: Button = _find_button_in(root)
 		_check(b != null, "icon button has a Button child")
@@ -232,7 +224,7 @@ func _run_click_checks() -> void:
 			_check(btn_rect == root_rect, "Button covers the whole column for '%s' (btn %s vs root %s)" % [b.tooltip_text, str(btn_rect), str(root_rect)])
 			_check(b.get_index() == (root as Control).get_child_count() - 1, "Button is the topmost child for '%s' (draws above icon + label)" % b.tooltip_text)
 
-	for tooltip in ["광고", "조합식", "타워 도감", "설정"]:
+	for tooltip in ["조합식", "타워 도감", "설정"]:
 		var btn: Button = _find_icon_button(tooltip)
 		_check(btn != null, "%s icon button found" % tooltip)
 		if btn == null:
