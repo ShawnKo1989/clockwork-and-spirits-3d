@@ -13,6 +13,12 @@ extends Node3D
 ## enemy_wing.obj wings that flap in _process.
 
 signal died(enemy: Enemy)
+## Floating combat text (2026-11-30 HUD rework): emitted from
+## take_damage() for EVERY hit outcome — damage, crit, dodge, shield
+## absorb — so the battle can float the number/text above the mob.
+## amount = HP damage after shield (0 on dodge / full absorb);
+## absorbed = damage eaten by the shield pool (0 when no shield).
+signal damage_dealt(enemy: Enemy, amount: float, was_crit: bool, was_dodged: bool, absorbed: float)
 
 const TILE: float = 2.0
 # Korean boss-name label font (see tower.gd: Label3D null font = tofu).
@@ -669,6 +675,7 @@ func take_damage(amount: float, damage_type: String, attacker_def: Dictionary = 
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.randomize()
 	if allow_dodge and rng.randf() < float(def.get("dodgeChance", 0.0)):
+		damage_dealt.emit(self, 0.0, false, true, 0.0)
 		return 0.0 # dodged — no damage and no status effect
 	var dmg: float = amount
 	var reduction: float = float(def.get("armor", 0)) if damage_type == "physical" else float(def.get("magicResist", 0))
@@ -689,15 +696,19 @@ func take_damage(amount: float, damage_type: String, attacker_def: Dictionary = 
 	if _defense_down_time > 0.0:
 		dmg *= 1.25
 	# Crit.
+	var was_crit: bool = false
 	var crit_chance: float = float(attacker_def.get("critChance", 0.0))
 	if crit_chance > 0.0 and rng.randf() < crit_chance:
 		dmg *= 2.0
+		was_crit = true
 	# Shield absorbs first.
+	var absorbed: float = 0.0
 	if shield_pool > 0.0:
-		var absorbed: float = minf(shield_pool, dmg)
+		absorbed = minf(shield_pool, dmg)
 		shield_pool -= absorbed
 		dmg -= absorbed
 	hp -= dmg
+	damage_dealt.emit(self, dmg, was_crit, false, absorbed)
 	_flash_time = 0.12
 	_set_flash(true)
 	# Visual-only jolt: a brief sideways shove (perpendicular to the

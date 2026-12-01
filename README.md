@@ -622,7 +622,7 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   `tests/balance_curve_test.gd` (BALANCE_CURVE_OK). Settings panel
   (`scripts/settings_panel.gd`, one panel, two entry points: lobby
   gear-emblem button (56px, `assets/art/lobby-ui/settings-gear-button.png`)
-  + battle HUD gear-emblem button (36px)) with three persisted toggles
+  + battle HUD settings button (real Button: gear icon + "설정" text label)) with three persisted toggles
   — 배경음악, 효과음, 일반몹 체력바 표시 (default ON, boss bar never
   affected; old `muted` migrates to the two audio flags). Bench towers
   are sellable from the same info panel as field towers (flat +10
@@ -668,6 +668,27 @@ This is the 3D migration of the Flutter game at `../clockwork-and-spirits`
   Deferred to Phase 2 (code): splash/ground zones, summons, curse (1-H/2-K), time-stop (6-E), DoT (H-5),
   control/pushback resist + H-4 interaction, auto-active toggle, CDR, flight-special, status-stack cap,
   sheet-T4 promotion review (max 2). The other 38 sheet decisions (결-4–결-43 except 결-1/2/3/29) are still open — see GDD ch. 15.
+
+- **Battle HUD rework (2026-11-30, GDD ch. 33/39):** mute button removed (mute lives in the
+  settings panel only); settings is now a real Button — gear icon + a real "설정" text label
+  (the baked text in the 36px emblem was illegible); "속도 x1" cycle button replaced by
+  pause/play/fast-forward icon buttons (drawn glyphs, `scripts/hud_icons.gd` — the font has no
+  ▶ ⏸ ⏩; pause is new, `Engine.time_scale = 0`, active state reads gold); bottom-right
+  욕망의 우물 + 어둠의 상인 shortcut buttons (merchant greyed out until he is on the map,
+  shop opens on click only, never auto); floating combat text — damage numbers, gold crits,
+  blue 회피, teal 보호막 (`Enemy.damage_dealt` signal, caps 3/enemy + 24 total, ~0.9s);
+  expandable bench — 펼치기 ▲ grows the bar to 2 rows of 7 with vertical scroll, 접기 ▼ back
+  to one row (drag/click/sell still work); bench towers show their gallery illustrations
+  (39/51 have art — new 1-G/1-H/2-J/2-K/6-E/H-5 have none yet and keep the small 3D preview;
+  fallback undecided, see GDD ch. 15); top/bottom bars shrunk ~10% (top 44→40px, bottom
+  118→106px, HUD text 16→14px, bench art 64→56px). The 146px-bench-item overflow is fixed
+  (items now 92px: 56px art + 34px compact name button via a FontVariation that trims the
+  font's excess leading — Godot reports 48px line height for 16px NotoSansKR vs 23px real).
+  Verification: HUD_REWORK_PROBE_OK (46 checks, `tests/hud_rework_probe.gd`); smoke 4/6
+  (2 known flakes: draw-call estimate 204 once, lives RNG once); SETTINGS_BENCH_SELL_TEST_OK,
+  BENCH_STACK_TEST_OK, STAGE1_DECOR_PROBE_OK, M4_STAGES_OK; before/after renders
+  (`workspace/hud-rework/`, Xvfb 1280×720). Draw calls informational only: 146/146/150/147 →
+  109/109/113/110 (bench 3D previews became illustrations).
 
 - **Launch target change — mobile → Steam (PC) (2026-11-30):** the release target is now Steam, not mobile.
   Reason: draw calls after the sheet patch will not stay phone-manageable. The mobile <200 draw-call ceiling

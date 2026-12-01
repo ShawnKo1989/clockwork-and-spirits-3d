@@ -230,7 +230,12 @@ func _step_battle_settings() -> void:
 	add_child(_b)
 	# The battle must start unmuted from the migrated flags.
 	_check(not _b.sound.muted, "battle SoundManager starts unmuted from sfx_on=true")
-	_check_icon_button(_b._settings_button, "battle HUD settings gear button")
+	# HUD rework 2026-11-30: settings is a real Button — gear icon +
+	# a REAL "설정" text label (the old icon-only emblem is gone, and
+	# so is the HUD mute button; mute lives in the panel only).
+	_check(_b._settings_button != null and _b._settings_button is Button, "battle HUD settings button exists (Button)")
+	_check(str(_b._settings_button.text) == "설정", "battle settings button has a real 설정 text label (got '%s')" % str(_b._settings_button.text))
+	_check(_b._settings_button.icon != null, "battle settings button shows the gear icon")
 	_check(_b._settings_panel != null and not _b._settings_panel.visible,
 		"battle settings panel exists and starts hidden")
 	_b._on_settings_pressed()
@@ -242,22 +247,17 @@ func _step_battle_settings() -> void:
 		"battle settings panel covers the viewport (got %s)" % str(_b._settings_panel.size))
 	_check(str(_b._settings_panel._bgm_btn.text) == "켜짐" and str(_b._settings_panel._sfx_btn.text) == "켜짐" and str(_b._settings_panel._hp_btn.text) == "켜짐",
 		"all three toggles read 켜짐 from the flags (got %s/%s/%s)" % [str(_b._settings_panel._bgm_btn.text), str(_b._settings_panel._sfx_btn.text), str(_b._settings_panel._hp_btn.text)])
-	# SFX off: immediate silence + persisted.
+	# SFX off: immediate silence + persisted. (HUD rework 2026-11-30:
+	# the HUD mute button is gone — mute lives in the panel only, so
+	# there is no second button to follow the panel anymore.)
 	_b._settings_panel._on_sfx_pressed()
 	_check(_b.sound.muted, "SFX toggle off mutes the battle SoundManager at once")
 	_check(not bool(_gs.sfx_on), "SFX toggle off persists sfx_on=false")
-	_check(_b._mute_button.text == "🔇 음소거", "battle mute button follows the panel (got '%s')" % _b._mute_button.text)
 	_gs.load_save()
 	_check(not bool(_gs.sfx_on), "sfx_on=false survives a save/load re-read")
 	# SFX back on: sound returns at once.
 	_b._settings_panel._on_sfx_pressed()
 	_check(not _b.sound.muted and bool(_gs.sfx_on), "SFX toggle on unmutes at once and persists")
-	# The HUD mute button is the same flag, not a second copy.
-	_b._on_mute_pressed()
-	_check(_b.sound.muted and not bool(_gs.sfx_on), "HUD mute button flips the same sfx_on flag")
-	_check(str(_b._settings_panel._sfx_btn.text) == "꺼짐", "panel refreshes to 꺼짐 after the HUD mute button (got '%s')" % str(_b._settings_panel._sfx_btn.text))
-	_b._on_mute_pressed()
-	_check(not _b.sound.muted and bool(_gs.sfx_on), "HUD mute button flips sfx_on back on")
 	# BGM toggle in battle: persists (no BGM player here — the flag
 	# applies when back in the lobby) and does not crash.
 	_b._settings_panel._on_bgm_pressed()

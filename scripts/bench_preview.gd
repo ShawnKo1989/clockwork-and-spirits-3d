@@ -24,8 +24,11 @@ static func _get_silhouette_material() -> StandardMaterial3D:
 
 
 ## Spinning live preview (bench): the original behavior, unchanged.
-func setup(tdef: Dictionary) -> void:
-	_build_preview(tdef, SubViewport.UPDATE_ALWAYS, true)
+## `preview_size` is the viewport in pixels (default 96x84); the
+## bench uses 64x56 for towers without an illustration so every
+## bench item stays the same height as the illustration items.
+func setup(tdef: Dictionary, preview_size: Vector2i = Vector2i(96, 84)) -> void:
+	_build_preview(tdef, SubViewport.UPDATE_ALWAYS, true, preview_size)
 
 
 ## Static preview (recipe book, revealed result): one render, no spin.
@@ -45,11 +48,11 @@ func setup_silhouette(tdef: Dictionary) -> void:
 			(mesh_node as MeshInstance3D).material_override = mat
 
 
-func _build_preview(tdef: Dictionary, update_mode: int, spin: bool) -> void:
+func _build_preview(tdef: Dictionary, update_mode: int, spin: bool, preview_size: Vector2i = Vector2i(96, 84)) -> void:
 	_spin_enabled = spin
-	custom_minimum_size = Vector2(96, 84)
+	custom_minimum_size = Vector2(preview_size)
 	var vp := SubViewport.new()
-	vp.size = Vector2i(96, 84)
+	vp.size = preview_size
 	vp.own_world_3d = true
 	vp.transparent_bg = true
 	vp.render_target_update_mode = update_mode

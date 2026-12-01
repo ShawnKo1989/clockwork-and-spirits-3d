@@ -27,6 +27,13 @@ const FONT_KR_BOLD: Font = preload("res://fonts/NotoSansKR-Bold.otf")
 # the lobby and the battle — see scripts/settings_panel.gd. Preloaded
 # (not the bare class name) so headless runs resolve it reliably.
 const SettingsPanel = preload("res://scripts/settings_panel.gd")
+## Tower illustration map (tower id -> art stem): the single source of
+## truth lives in lobby.gd (TOWER_ART, gallery + recipe book). The
+## bench reads it through this preload (same pattern as SettingsPanel
+## above — the bare class name does not resolve reliably headless).
+## 39 of 51 towers have art; the 6 new towers (1-G/1-H/2-J/2-K/6-E/
+## H-5) and the 6 proposed ones do not (open item, see _tower_art_path).
+const LobbyScript = preload("res://scripts/lobby.gd")
 
 var data: DataLoader = null
 var sound: SoundManager = null
@@ -193,11 +200,15 @@ var proto_img_size: Vector2 = Vector2(1489.0, 551.0)
 var _proto_backdrop: MeshInstance3D = null
 
 var speed_level: int = 1
+var _paused: bool = false # pause = Engine.time_scale 0 (HUD rework 2026-11-30); restored on play/ff/quit
 var _press_pos: Vector2 = Vector2.ZERO
 var _pressing: bool = false
 var _dragging: bool = false
 var _message_timer: float = 0.0
 var _effects: Array = [] # {node, time_left, max_time, from_scale}
+var _floaters: Array = [] # floating combat text: {node, target, time_left, max_time, base_y, x_off}
+const FLOATER_MAX: int = 24 # global cap (same as _effects); plain damage numbers are skipped at the cap, dodge/crit/shield always show
+const FLOATER_PER_ENEMY_MAX: int = 3 # oldest popup on one enemy is freed first
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _butterflies: Array = [] # {center, radius, speed, phase, height, color}
 var _bfly_wing_l: MultiMesh = null
@@ -220,17 +231,39 @@ var _perf_label: Label = null
 var _boss_bar: ProgressBar = null
 var _summon_button: Button = null
 var _start_button: Button = null
-var _speed_button: Button = null
-var _mute_button: Button = null
+# Speed controls (HUD rework 2026-11-30): three drawn-icon buttons —
+# pause / play (x1) / fast-forward (x2/x3). The old "속도 x1" cycle
+# button and the mute button are gone (mute lives in the settings
+# panel only). Active button reads gold, idle reads primary.
+var _pause_btn: Control = null
+var _pause_icon: HudIcon = null
+var _play_btn: Control = null
+var _play_icon: HudIcon = null
+var _ff_btn: Control = null
+var _ff_icon: HudIcon = null
+var _speed_ui_state: String = "" # cached "pause"/"play"/"ff" so _sync_speed_buttons only redraws on change
 # Settings (2026-11-26, ch. 33): the SAME panel the lobby opens from
-# its gear button. Small gear-emblem button in the top bar, next to
-# the mute button — clear of the resource labels, boss bar and perf overlay.
-var _settings_button: Control = null
+# its gear button. Gear icon + a REAL "설정" text label (HUD rework
+# 2026-11-30: the baked text in the 36px emblem was illegible).
+var _settings_button: Button = null
 var _settings_panel: SettingsPanel = null
-# (No HUD buttons for merchant/well anymore — they are 3D objects in
-# the map; the player clicks/touches the well or the merchant himself.)
+# NPC shortcut buttons (HUD rework 2026-11-30): bottom-right, above
+# the bench bar. Well is always enabled; merchant is disabled until
+# the merchant is on the map. They only OPEN the panels on click —
+# never auto-open (same rule as clicking the 3D objects).
+var _well_button: Button = null
+var _merchant_button: Button = null
+var _npc_shortcut_box: VBoxContainer = null # holds the two NPC buttons; moves up when the bench expands
+var _bench_font: FontVariation = null # compact bench-name font (HUD shrink 2026-11-30, built in _build_hud)
 var _quit_button: Button = null # back to lobby (attempt discarded)
-var _bench_box: HBoxContainer = null
+# Expandable bench (HUD rework 2026-11-30): collapsed = one row with
+# horizontal scroll (as before); expanded = 2 rows with vertical
+# scroll. _bench_box is a GridContainer in both modes (columns 999
+# = one row, 8 = two rows of 7-8) so _refresh_bench is unchanged.
+var _bench_bottom_panel: PanelContainer = null
+var _bench_expand_button: Button = null
+var _bench_expanded: bool = false
+var _bench_box: GridContainer = null
 var _select_panel: PanelContainer = null
 var _select_name: Label = null
 var _select_stats: Label = null
@@ -408,7 +441,6 @@ func _ready() -> void:
 		_update_camera()
 		_build_prototype_backdrop()
 	_build_hud()
-	_sync_mute_button()
 	_update_hud()
 	# Bench stacks must render at load: without this, a campaign
 	# carryover bench stayed invisible until the first summon/place
@@ -2648,10 +2680,18 @@ func _clamp_camera() -> void:
 	cam_target.z = clampf(cam_target.z, -half_h, half_h)
 
 # ---------------------------------------------------------------- HUD
+## HUD text size (2026-11-30 shrink): the top/bottom bars use 14px
+## instead of the default 16 — ~12% smaller, still readable and
+## touch-friendly. Panels (selection / merchant / well / picker)
+## keep 16; only the always-visible bars shrink.
+const HUD_FONT_SIZE: int = 14
 
-func _make_button(text: String, primary: bool = false) -> Button:
+
+func _make_button(text: String, primary: bool = false, font_size: int = 16) -> Button:
 	var b: Button = Button.new()
 	b.add_theme_font_override("font", FONT_KR)
+	if font_size != 16:
+		b.add_theme_font_size_override("font_size", font_size)
 	if primary:
 		DesignTokens.style_button_primary(b)
 	else:
@@ -2701,6 +2741,60 @@ func _make_icon_button(tex_path: String, tooltip_text: String, on_pressed: Calla
 	return root
 
 
+## Drawn-icon button (HUD rework 2026-11-30, speed controls): the same
+## whole-icon click target as _make_icon_button, but the visual is a
+## HudIcon (procedurally drawn pause/play/ff glyph) instead of a
+## texture — the Korean font has no ▶ ⏸ ⏩ glyphs. The HudIcon node
+## is stored in the root's "icon" meta so _sync_speed_buttons can
+## recolor it for the active state. Active = brass icon + brass
+## outline; idle = primary icon, no outline.
+func _make_speed_button(kind: String, tooltip_text: String, on_pressed: Callable) -> Control:
+	var root := Control.new()
+	root.custom_minimum_size = Vector2(32, 32)
+	root.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var icon := HudIcon.new()
+	icon.set_kind(kind)
+	icon.set_anchors_preset(Control.PRESET_FULL_RECT)
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(icon)
+	root.set_meta("icon", icon)
+	var btn := Button.new()
+	var empty_sb := StyleBoxEmpty.new()
+	btn.add_theme_stylebox_override("normal", empty_sb)
+	btn.add_theme_stylebox_override("hover", empty_sb)
+	btn.add_theme_stylebox_override("pressed", empty_sb)
+	btn.add_theme_stylebox_override("focus", empty_sb)
+	btn.add_theme_stylebox_override("disabled", empty_sb)
+	btn.tooltip_text = tooltip_text
+	btn.focus_mode = Control.FOCUS_NONE
+	root.add_child(btn)
+	root.set_meta("button", btn)
+	btn.set_anchors_preset(Control.PRESET_FULL_RECT)
+	btn.pressed.connect(on_pressed)
+	btn.mouse_entered.connect(func() -> void: icon.modulate = Color(1.15, 1.12, 1.05))
+	btn.mouse_exited.connect(func() -> void: icon.modulate = Color.WHITE)
+	btn.button_down.connect(func() -> void: icon.modulate = Color(0.85, 0.85, 0.85))
+	btn.button_up.connect(func() -> void: icon.modulate = Color(1.15, 1.12, 1.05))
+	return root
+
+
+## Settings button (HUD rework 2026-11-30): the user-supplied gear
+## medallion as a Button icon + a REAL "설정" text label in the
+## button itself. The medallion's baked "설정" is illegible at 36px,
+## so the label — not the image — carries the word now. The icon is
+## small enough that the baked text reads as ornament, not text.
+func _make_settings_button() -> Button:
+	var b: Button = _make_button("설정", false, HUD_FONT_SIZE)
+	b.icon = load("res://assets/art/lobby-ui/settings-gear-button.png") as Texture2D
+	b.expand_icon = true
+	b.add_theme_font_override("font", FONT_KR_BOLD)
+	b.add_theme_font_size_override("font_size", HUD_FONT_SIZE)
+	b.custom_minimum_size = Vector2(94, 32)
+	b.tooltip_text = "설정"
+	b.pressed.connect(_on_settings_pressed)
+	return b
+
+
 func _make_label() -> Label:
 	var l: Label = Label.new()
 	l.add_theme_font_override("font", FONT_KR)
@@ -2709,25 +2803,39 @@ func _make_label() -> Label:
 
 
 ## Bold HUD number label (guide ch. 6: combat numbers min 14sp Bold).
+## HUD shrink 2026-11-30: 14px for the top-bar readouts.
 func _make_hud_label() -> Label:
 	var l: Label = _make_label()
 	l.add_theme_font_override("font", FONT_KR_BOLD)
-	l.add_theme_font_size_override("font_size", 16)
+	l.add_theme_font_size_override("font_size", HUD_FONT_SIZE)
 	return l
 
 
 func _build_hud() -> void:
 	var layer: CanvasLayer = CanvasLayer.new()
 	add_child(layer)
+	# Compact bench-name font (HUD shrink 2026-11-30): Godot reports
+	# a 48px line height for 16px NotoSansKR (FreeType says 23px —
+	# the extra leading is real in-game), so a plain 14px button is
+	# 54px tall and the bench item never fits the bar. A FontVariation
+	# with -10px top/bottom spacing trims the excess leading only:
+	# line 22px at 14px, still above the ~21px true glyph extent, so
+	# nothing clips. Verified in-scene (probe): 54px -> 34px.
+	if _bench_font == null:
+		_bench_font = FontVariation.new()
+		_bench_font.base_font = FONT_KR
+		_bench_font.spacing_top = -10
+		_bench_font.spacing_bottom = -10
 
 	# Top bar (guide ch. 9/10: surface panel, outline border).
+	# HUD shrink 2026-11-30: 44 -> 40px, separation 18 -> 16.
 	var top: PanelContainer = PanelContainer.new()
 	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	top.offset_bottom = 44
+	top.offset_bottom = 40
 	top.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 0))
 	layer.add_child(top)
 	var top_box: HBoxContainer = HBoxContainer.new()
-	top_box.add_theme_constant_override("separation", 18)
+	top_box.add_theme_constant_override("separation", 16)
 	top.add_child(top_box)
 	_mana_label = _make_hud_label()
 	_mana_label.add_theme_color_override("font_color", DesignTokens.MANA)
@@ -2745,31 +2853,35 @@ func _build_hud() -> void:
 	var spacer: Control = Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_box.add_child(spacer)
-	_speed_button = _make_button("속도 x1")
-	_speed_button.pressed.connect(_on_speed_pressed)
-	top_box.add_child(_speed_button)
-	_mute_button = _make_button("🔊 소리")
-	_mute_button.pressed.connect(_on_mute_pressed)
-	top_box.add_child(_mute_button)
-	# Settings (2026-11-27, gear emblem): the user-supplied bg-removed
-	# gear medallion replaces the old text button — the emblem already
-	# has "설정" baked at its bottom, so there is no extra text label.
-	# Same panel as the lobby gear button. The top bar is 44px tall
-	# with 6px stylebox margins, so a 40px icon overhangs its bottom
-	# edge by ~3px — 36px fits the slot (first render).
-	_settings_button = _make_icon_button("res://assets/art/lobby-ui/settings-gear-button.png", "설정", _on_settings_pressed, 36.0)
+	# Speed controls (HUD rework 2026-11-30): pause / play (x1) /
+	# fast-forward (x2/x3) as drawn icons — no font glyphs involved.
+	# Replaces the old "속도 x1" cycle button; pause is new.
+	_pause_btn = _make_speed_button("pause", "일시정지", _on_pause_pressed)
+	_pause_icon = _pause_btn.get_meta("icon") as HudIcon
+	top_box.add_child(_pause_btn)
+	_play_btn = _make_speed_button("play", "재생 (x1)", _on_play_pressed)
+	_play_icon = _play_btn.get_meta("icon") as HudIcon
+	top_box.add_child(_play_btn)
+	_ff_btn = _make_speed_button("ff", "빨리감기 (x2)", _on_ff_pressed)
+	_ff_icon = _ff_btn.get_meta("icon") as HudIcon
+	top_box.add_child(_ff_btn)
+	# Settings (HUD rework 2026-11-30): the gear emblem as the icon
+	# of a REAL button with a REAL "설정" text label — the baked text
+	# in the 36px emblem was illegible, so the label carries it now.
+	_settings_button = _make_settings_button()
 	top_box.add_child(_settings_button)
 	# M3: quit to lobby (the attempt is discarded, no bead refund).
-	_quit_button = _make_button("나가기")
+	_quit_button = _make_button("나가기", false, HUD_FONT_SIZE)
 	_quit_button.pressed.connect(_on_quit_pressed)
 	top_box.add_child(_quit_button)
 
 	# Boss HP bar (guide ch. 10.2/12: boss waves add a large HP bar
 	# under the HUD). Hidden unless a boss is alive on the field.
+	# HUD shrink 2026-11-30: follows the 40px top bar (was 46/54).
 	_boss_bar = ProgressBar.new()
 	_boss_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	_boss_bar.offset_top = 46
-	_boss_bar.offset_bottom = 54
+	_boss_bar.offset_top = 42
+	_boss_bar.offset_bottom = 50
 	_boss_bar.offset_left = 260
 	_boss_bar.offset_right = -260
 	_boss_bar.min_value = 0.0
@@ -2783,7 +2895,7 @@ func _build_hud() -> void:
 	# Message label.
 	_message_label = _make_label()
 	_message_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_message_label.position = Vector2(-300, 54)
+	_message_label.position = Vector2(-300, 50)
 	_message_label.size = Vector2(600, 30)
 	_message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	# NOTE: canvas font SHADOW costs ~1.5 draw calls per character in
@@ -2798,7 +2910,7 @@ func _build_hud() -> void:
 	_perf_label = _make_label()
 	_perf_label.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
 	_perf_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_perf_label.position = Vector2(-260, 54)
+	_perf_label.position = Vector2(-260, 50)
 	_perf_label.size = Vector2(250, 30)
 	_perf_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_perf_label.add_theme_constant_override("outline_size", 4)
@@ -2806,38 +2918,75 @@ func _build_hud() -> void:
 	layer.add_child(_perf_label)
 
 	# Bottom bar: summon / start wave / prep / bench.
-	# Height 118: room for the 84px 3D bench previews + name buttons.
+	# Height 106 (HUD shrink 2026-11-30, was 118): room for the 56px
+	# bench illustrations + compact name buttons (92px item vs 94px
+	# inner height — the old 84px previews + 60px buttons overflowed
+	# the bar by ~28px and the name buttons clipped off-screen).
 	var bottom: PanelContainer = PanelContainer.new()
 	bottom.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	bottom.offset_top = -118
+	bottom.offset_top = -BENCH_BAR_COLLAPSED
 	bottom.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE, DesignTokens.OUTLINE, 1, 0))
 	layer.add_child(bottom)
+	_bench_bottom_panel = bottom
 	var bottom_box: HBoxContainer = HBoxContainer.new()
-	bottom_box.add_theme_constant_override("separation", 10)
+	bottom_box.add_theme_constant_override("separation", 9)
 	bottom.add_child(bottom_box)
-	_summon_button = _make_button("소환 (30 마력석)")
+	_summon_button = _make_button("소환 (30 마력석)", false, HUD_FONT_SIZE)
 	_summon_button.pressed.connect(_on_summon_pressed)
 	bottom_box.add_child(_summon_button)
-	_start_button = _make_button("웨이브 시작", true) # primary: brass
+	_start_button = _make_button("웨이브 시작", true, HUD_FONT_SIZE) # primary: brass
 	_start_button.pressed.connect(_on_start_wave_pressed)
 	bottom_box.add_child(_start_button)
 	_prep_label = _make_label()
+	_prep_label.add_theme_font_size_override("font_size", HUD_FONT_SIZE)
 	bottom_box.add_child(_prep_label)
-	# Bench stacks live in a horizontal ScrollContainer (2026-11-26):
-	# stacking shrinks the bench, but 30+ towers can still mean many
-	# stacks — the scroll keeps every stack reachable and clickable
-	# instead of overflowing off the bottom bar. Wheel / drag / the
-	# scrollbar all scroll it; the bar only shows when it overflows.
+	# Bench expand toggle (HUD rework 2026-11-30): one button that
+	# grows the bench bar to 2 rows with vertical scroll. Collapsed
+	# it is the old one-row horizontal bench.
+	_bench_expand_button = _make_button("펼치기 ▲", false, HUD_FONT_SIZE)
+	_bench_expand_button.tooltip_text = "대기석 펼치기"
+	_bench_expand_button.pressed.connect(_on_bench_expand_pressed)
+	bottom_box.add_child(_bench_expand_button)
+	# Bench stacks live in a ScrollContainer (2026-11-26): stacking
+	# shrinks the bench, but 30+ towers can still mean many stacks —
+	# the scroll keeps every stack reachable and clickable instead of
+	# overflowing off the bottom bar. Wheel / drag / the scrollbar
+	# all scroll it; the bar only shows when it overflows.
+	# HUD rework 2026-11-30: the child is a GridContainer — columns
+	# 999 = one row (collapsed, horizontal scroll), 7 = two rows
+	# (expanded, vertical scroll). _refresh_bench just adds items.
 	_bench_scroll = ScrollContainer.new()
 	_bench_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	_bench_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_bench_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_bench_scroll.size_flags_vertical = Control.SIZE_FILL
-	_bench_scroll.custom_minimum_size = Vector2(120, 108)
+	_bench_scroll.custom_minimum_size = Vector2(120, 92)
 	bottom_box.add_child(_bench_scroll)
-	_bench_box = HBoxContainer.new()
-	_bench_box.add_theme_constant_override("separation", 6)
+	_bench_box = GridContainer.new()
+	_bench_box.columns = 999
+	_bench_box.add_theme_constant_override("h_separation", 6)
+	_bench_box.add_theme_constant_override("v_separation", 6)
 	_bench_scroll.add_child(_bench_box)
+
+	# NPC shortcut buttons (HUD rework 2026-11-30): bottom-right,
+	# just above the bench bar — the empty space in the user's
+	# screenshot. Well is always on; merchant is greyed out until
+	# the merchant is on the map (refreshed in _update_hud). They
+	# move up with the bench bar when it expands (_set_bench_expanded).
+	_npc_shortcut_box = VBoxContainer.new()
+	_npc_shortcut_box.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_npc_shortcut_box.offset_left = -172
+	_npc_shortcut_box.offset_right = -12
+	_npc_shortcut_box.offset_top = -BENCH_BAR_COLLAPSED - NPC_BOX_GAP - NPC_BOX_HEIGHT
+	_npc_shortcut_box.offset_bottom = -BENCH_BAR_COLLAPSED - NPC_BOX_GAP
+	_npc_shortcut_box.add_theme_constant_override("separation", 6)
+	layer.add_child(_npc_shortcut_box)
+	_well_button = _make_button("욕망의 우물", false, HUD_FONT_SIZE)
+	_well_button.pressed.connect(_on_well_button_pressed)
+	_npc_shortcut_box.add_child(_well_button)
+	_merchant_button = _make_button("어둠의 상인", false, HUD_FONT_SIZE)
+	_merchant_button.pressed.connect(_on_merchant_button_pressed)
+	_npc_shortcut_box.add_child(_merchant_button)
 
 	# Selection panel (right side, hidden until a tower is selected).
 	# Responsive: width follows the viewport (30%, clamped 320-460)
@@ -3095,19 +3244,146 @@ func _on_settings_pressed() -> void:
 
 func _on_settings_sfx_changed(on: bool) -> void:
 	sound.set_muted(not on)
-	_sync_mute_button()
 
 
 func _on_settings_hp_changed(_on: bool) -> void:
 	_apply_hp_bar_setting()
 
 
-## Mute-button label follows the live SFX state (also called at
-## _ready, so a persisted SFX-off shows "🔇 음소거" from the start).
-func _sync_mute_button() -> void:
-	if _mute_button == null or sound == null:
+## ---- Speed controls (HUD rework 2026-11-30) ----
+## Pause freezes the world via Engine.time_scale = 0 (no tree pause,
+## so the HUD buttons keep working; _process gets delta 0 and every
+## timer/combat tick freezes — there is no `/ delta` in the loop).
+## Play = x1, fast-forward cycles x2 <-> x3. The active button reads
+## gold; _sync_speed_buttons runs from _update_hud (cheap: only
+## redraws when the state string changes).
+func _on_pause_pressed() -> void:
+	if phase == "won" or phase == "lost":
 		return
-	_mute_button.text = "🔇 음소거" if sound.muted else "🔊 소리"
+	_paused = true
+	Engine.time_scale = 0.0
+	sound.play("click")
+	_sync_speed_buttons()
+
+
+func _on_play_pressed() -> void:
+	_paused = false
+	speed_level = 1
+	Engine.time_scale = 1.0
+	sound.play("click")
+	_sync_speed_buttons()
+
+
+func _on_ff_pressed() -> void:
+	_paused = false
+	speed_level = 2 if speed_level < 2 else (3 if speed_level == 2 else 2)
+	Engine.time_scale = float(speed_level)
+	sound.play("click")
+	_sync_speed_buttons()
+
+
+func _sync_speed_buttons() -> void:
+	var state: String = "pause" if _paused else ("play" if speed_level <= 1 else "ff")
+	if state == _speed_ui_state:
+		return
+	_speed_ui_state = state
+	for data in [
+		{"icon": _pause_icon, "active": state == "pause"},
+		{"icon": _play_icon, "active": state == "play"},
+		{"icon": _ff_icon, "active": state == "ff"},
+	]:
+		var icon: HudIcon = data["icon"] as HudIcon
+		if icon != null:
+			icon.set_icon_color(DesignTokens.BRASS_LIGHT if bool(data["active"]) else DesignTokens.TEXT_PRIMARY)
+	if _ff_btn != null:
+		var ff_btn: Button = _ff_btn.get_meta("button") as Button
+		if ff_btn != null:
+			ff_btn.tooltip_text = "빨리감기 (x%d)" % speed_level
+
+
+## ---- NPC shortcut buttons (HUD rework 2026-11-30) ----
+## Same behavior as clicking the 3D objects (_on_click): toggle the
+## panel, cancel placement, click sound on open. The well is always
+## usable (prep + combat); the merchant button is disabled unless
+## the merchant is on the map, and _show_merchant_panel guards too.
+func _on_well_button_pressed() -> void:
+	if phase != "prep" and phase != "fighting":
+		return
+	_cancel_placing()
+	if _well_panel != null:
+		_well_panel.visible = not _well_panel.visible
+		if _well_panel.visible:
+			sound.play("click")
+
+
+func _on_merchant_button_pressed() -> void:
+	if not merchant_available:
+		return
+	_cancel_placing()
+	if _merchant_panel != null:
+		if _merchant_panel.visible:
+			_merchant_panel.visible = false
+		else:
+			_show_merchant_panel()
+			if _merchant_panel.visible:
+				sound.play("click")
+
+
+## ---- Expandable bench (HUD rework 2026-11-30) ----
+## Collapsed: bar 106px, one row, horizontal scroll (the old layout).
+## Expanded: bar 204px, two rows of 7, vertical scroll. The NPC
+## shortcut buttons move up by the same 98px so the bar never covers
+## them. GridContainer reflows on its own — no bench rebuild needed.
+## (HUD shrink 2026-11-30: 118/214 -> 106/204.)
+const BENCH_BAR_COLLAPSED: float = 106.0
+const BENCH_BAR_EXPANDED: float = 204.0
+## NPC shortcut box geometry (HUD shrink 2026-11-30): two 36px
+## buttons + 6px separation = 78px tall, 8px above the bench bar.
+const NPC_BOX_HEIGHT: float = 78.0
+const NPC_BOX_GAP: float = 8.0
+
+
+func _on_bench_expand_pressed() -> void:
+	_set_bench_expanded(not _bench_expanded)
+	sound.play("click")
+
+
+func _set_bench_expanded(expanded: bool) -> void:
+	_bench_expanded = expanded
+	if _bench_bottom_panel != null:
+		_bench_bottom_panel.offset_top = -BENCH_BAR_EXPANDED if expanded else -BENCH_BAR_COLLAPSED
+	if _bench_expand_button != null:
+		_bench_expand_button.text = "접기 ▼" if expanded else "펼치기 ▲"
+		_bench_expand_button.tooltip_text = "대기석 접기" if expanded else "대기석 펼치기"
+	if _bench_scroll != null:
+		if expanded:
+			_bench_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+			_bench_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+			_bench_scroll.scroll_horizontal = 0
+		else:
+			_bench_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+			_bench_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+			_bench_scroll.scroll_vertical = 0
+	if _bench_box != null:
+		_bench_box.columns = 7 if expanded else 999
+	if _npc_shortcut_box != null:
+		# Keep the NPC buttons just above the bench bar in both modes.
+		var bar: float = BENCH_BAR_EXPANDED if expanded else BENCH_BAR_COLLAPSED
+		_npc_shortcut_box.offset_top = -bar - NPC_BOX_GAP - NPC_BOX_HEIGHT
+		_npc_shortcut_box.offset_bottom = -bar - NPC_BOX_GAP
+	# Side controls keep their collapsed height when the bar grows:
+	# otherwise summon / start / expand stretch to the full 204px
+	# and look broken. SHRINK_CENTER + a 106px minimum keeps them
+	# exactly as tall as in the collapsed bar, centered vertically.
+	for c in [_summon_button, _start_button, _bench_expand_button, _prep_label]:
+		if c == null:
+			continue
+		if expanded:
+			c.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			c.custom_minimum_size = Vector2(c.custom_minimum_size.x, BENCH_BAR_COLLAPSED)
+		else:
+			c.size_flags_vertical = Control.SIZE_FILL
+			c.custom_minimum_size = Vector2(c.custom_minimum_size.x, 0)
 
 
 ## HP-bar toggle, read live from GameState (default ON when there
@@ -3189,6 +3465,14 @@ func _update_hud() -> void:
 	_summon_button.disabled = mana < int(data.balance.get("summonCost", 30)) or phase == "won" or phase == "lost"
 	_start_button.disabled = phase != "prep"
 	_start_button.text = "웨이브 시작" if phase == "prep" else ("전투 중" if phase == "fighting" else "—")
+	# NPC shortcut buttons (HUD rework 2026-11-30): the merchant button
+	# is greyed out until the merchant is on the map; the well is
+	# always usable. _update_hud runs every frame in prep/fighting,
+	# so the merchant button lights up the moment he arrives.
+	if _merchant_button != null:
+		_merchant_button.disabled = not merchant_available
+	# Speed buttons: active state follows pause / speed_level.
+	_sync_speed_buttons()
 	# M2: active button cooldown (selection panel, 6-tier / hidden only).
 	if _active_button != null and selected_tower != null and is_instance_valid(selected_tower):
 		var left: float = _active_remaining(selected_tower.instance_id)
@@ -3209,24 +3493,44 @@ func _refresh_bench() -> void:
 	for i in range(bench.size()):
 		var tdef: Dictionary = bench[i]
 		var idx: int = i
-		# Bench item: live 3D model preview on top, name button below.
-		# The model is the identity — same builder as the field tower.
-		# One item per STACK: a stack of N shows "×N" on its button
-		# (only when N > 1); clicking / placing takes ONE tower out.
+		# Bench item: tower illustration on top, name button below
+		# (HUD rework 2026-11-30 — the 3D model appears only once
+		# the tower is placed on the field). One item per STACK: a
+		# stack of N shows "×N" on its button (only when N > 1);
+		# clicking / placing takes ONE tower out. Towers without
+		# art (the 6 new ones) keep the small 3D preview for now —
+		# the art gap is an open item, not decided here.
 		var item := VBoxContainer.new()
 		item.add_theme_constant_override("separation", 2)
-		var preview := BenchPreview.new()
-		preview.setup(tdef)
-		preview.gui_input.connect(func(ev: InputEvent) -> void:
-			if ev is InputEventMouseButton and ev.pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
-				_on_bench_pressed(idx))
-		item.add_child(preview)
+		var art_path: String = _tower_art_path(str(tdef.get("id", "")))
+		if not art_path.is_empty():
+			var art := TextureRect.new()
+			art.texture = load(art_path) as Texture2D
+			art.custom_minimum_size = Vector2(56, 56)
+			art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			art.gui_input.connect(func(ev: InputEvent) -> void:
+				if ev is InputEventMouseButton and ev.pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+					_on_bench_pressed(idx))
+			item.add_child(art)
+		else:
+			var preview := BenchPreview.new()
+			preview.setup(tdef, Vector2i(56, 50))
+			preview.gui_input.connect(func(ev: InputEvent) -> void:
+				if ev is InputEventMouseButton and ev.pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+					_on_bench_pressed(idx))
+			item.add_child(preview)
 		var label_text: String = str(tdef.get("name", "?"))
 		if _bench_enhance_at(i) > 0:
 			label_text += " 강화 +%d" % _bench_enhance_at(i)
 		if _bench_count_at(i) > 1:
 			label_text += " ×%d" % _bench_count_at(i)
-		var b: Button = _make_button(label_text)
+		# HUD shrink 2026-11-30: 14px + the compact bench font
+		# (FontVariation, -10px leading) -> 34px button, so the whole
+		# item is 56+2+34 = 92px and fits the 106px bar (94 inner).
+		var b: Button = _make_button(label_text, false, HUD_FONT_SIZE)
+		if _bench_font != null:
+			b.add_theme_font_override("font", _bench_font)
 		# Bench button border reads the tower's tier color (ch. 11).
 		DesignTokens.style_button(b, DesignTokens.SURFACE,
 			DesignTokens.tier_color(int(tdef.get("tier", 1)), str(tdef.get("id", ""))),
@@ -3343,6 +3647,7 @@ func _process(delta: float) -> void:
 		_perf_label.text = "FPS %d | 드로우콜 %d" % [fps, calls]
 	if phase == "won" or phase == "lost":
 		_tick_effects(delta)
+		_tick_floaters(delta)
 		return
 	if _message_timer > 0.0:
 		_message_timer -= delta
@@ -3360,6 +3665,7 @@ func _process(delta: float) -> void:
 		if spawn_events.is_empty() and enemies.is_empty():
 			_wave_cleared()
 	_tick_effects(delta)
+	_tick_floaters(delta)
 
 
 func _tick_effects(delta: float) -> void:
@@ -3389,6 +3695,109 @@ func _tick_effects(delta: float) -> void:
 			_effects.remove_at(i)
 
 
+## ---- Floating combat text (HUD rework 2026-11-30) ----
+## Enemy.damage_dealt (enemy.gd) reports every hit outcome; this
+## floats the number/text above the mob for ~0.9s, then it is gone.
+## Popups are battle children (NOT enemy children) so a killing blow
+## still shows: the popup follows its target while alive, then keeps
+## rising from the last position. Label3D with the Korean bold font
+## (boss-label pattern) + no_depth_test so it reads over the mob.
+## What shows (all real events from take_damage):
+##   damage number (white; crit = gold + bigger), "회피" (dodge,
+##   blue), "보호막" (shield absorbed everything, teal).
+## Deliberately NOT shown: DoT ticks and charmed-enemy hits (they
+## bypass take_damage and would spam every frame), and "면역/저항" —
+## no such roll exists in code (slowResist only weakens the slow
+## factor; controlResist is Phase 2, not implemented), so there is
+## no trigger to connect. Caps: 3 per enemy, 24 total; at the cap
+## plain damage numbers are skipped, dodge/crit/shield always show.
+func _on_enemy_damage_dealt(enemy: Enemy, amount: float, was_crit: bool, was_dodged: bool, absorbed: float) -> void:
+	if was_dodged:
+		_spawn_floater(enemy, "회피", DesignTokens.INFO, false)
+	elif absorbed > 0.0 and amount <= 0.0:
+		_spawn_floater(enemy, "보호막", DesignTokens.ETHER, false)
+	elif amount > 0.0:
+		_spawn_floater(enemy, "%d" % int(round(amount)), DesignTokens.ATTR_SPARK if was_crit else DesignTokens.TEXT_PRIMARY, was_crit)
+
+
+func _spawn_floater(enemy: Enemy, text: String, color: Color, big: bool) -> void:
+	if not is_instance_valid(enemy):
+		return
+	if _floaters.size() >= FLOATER_MAX and not big and text != "회피" and text != "보호막":
+		return # at cap: skip plain damage numbers, keep reactions
+	# Per-enemy cap: drop the oldest popup on this enemy first.
+	var mine: int = 0
+	for f in _floaters:
+		if is_instance_valid(f["node"]) and (f["target"] as Enemy) == enemy:
+			mine += 1
+	if mine >= FLOATER_PER_ENEMY_MAX:
+		for i in range(_floaters.size()):
+			if is_instance_valid(_floaters[i]["node"]) and (_floaters[i]["target"] as Enemy) == enemy:
+				(_floaters[i]["node"] as Node).queue_free()
+				_floaters.remove_at(i)
+				break
+	var label := Label3D.new()
+	label.font = FONT_KR_BOLD
+	label.text = text
+	label.font_size = 88 if big else 64
+	label.pixel_size = 0.013 if big else 0.011
+	label.modulate = Color(color, 1.0)
+	label.outline_size = 10
+	label.outline_modulate = Color(0, 0, 0, 0.85)
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.no_depth_test = true
+	var x_off: float = _rng.randf_range(-0.4, 0.4)
+	label.position = enemy.global_position + Vector3(x_off, 2.0, 0)
+	add_child(label)
+	_floaters.append({
+		"node": label, "target": enemy, "time_left": 0.9, "max_time": 0.9,
+		"base_y": label.position.y, "x_off": x_off,
+	})
+
+
+func _tick_floaters(delta: float) -> void:
+	for i in range(_floaters.size() - 1, -1, -1):
+		var f: Dictionary = _floaters[i]
+		var node: Label3D = f["node"] as Label3D
+		if not is_instance_valid(node):
+			_floaters.remove_at(i)
+			continue
+		f["time_left"] = float(f["time_left"]) - delta
+		var frac: float = clampf(float(f["time_left"]) / float(f["max_time"]), 0.0, 1.0)
+		var risen: float = (1.0 - frac) * 1.0
+		var target: Enemy = f["target"] as Enemy
+		if is_instance_valid(target) and target.alive:
+			# Follow the mob (it walks) and rise above it.
+			node.position = target.global_position + Vector3(float(f.get("x_off", 0.0)), 2.0 + risen, 0)
+		else:
+			# Target dead/gone: keep rising from the last spot.
+			var pos: Vector3 = node.position
+			pos.y = float(f["base_y"]) + risen
+			node.position = pos
+		var c: Color = node.modulate
+		c.a = clampf(frac / 0.33, 0.0, 1.0)
+		node.modulate = c
+		if float(f["time_left"]) <= 0.0:
+			node.queue_free()
+			_floaters.remove_at(i)
+
+
+## Tower illustration path (HUD rework 2026-11-30, bench): the
+## gallery/recipe art for a tower id, or "" when it has none. The
+## map lives in lobby.gd (TOWER_ART) — 39 of 51 towers have art;
+## the 6 new towers (1-G/1-H/2-J/2-K/6-E/H-5) and the 6 proposed
+## ones do not. Callers keep the 3D preview for those (no behavior
+## change) — the art gap is an open item, not decided here.
+func _tower_art_path(tower_id: String) -> String:
+	var stem: String = str(LobbyScript.TOWER_ART.get(tower_id, ""))
+	if stem.is_empty():
+		return ""
+	var path: String = "res://assets/art/towers/%s.webp" % stem
+	if not ResourceLoader.exists(path):
+		return ""
+	return path
+
+
 func _tick_spawns(delta: float) -> void:
 	spawn_timer += delta
 	while not spawn_events.is_empty() and float(spawn_events[0]["time"]) <= spawn_timer:
@@ -3416,6 +3825,7 @@ func _spawn_enemy(enemy_id: String, path_idx: int = 0) -> void:
 	enemy.slow_seconds = float(data.balance.get("slowSeconds", 2.0))
 	enemy.stun_seconds = float(data.balance.get("stunSeconds", 1.0))
 	enemy.died.connect(_on_enemy_died)
+	enemy.damage_dealt.connect(_on_enemy_damage_dealt)
 	add_child(enemy)
 	enemy.position = wpts[0]
 	enemies.append(enemy)
@@ -4193,6 +4603,7 @@ func _on_well_bet(bet: int) -> void:
 func _on_quit_pressed() -> void:
 	# The attempt is discarded (no checkpoint write), beads are not
 	# refunded (GDD 9.4 / 12.2). Reset the speed scale first.
+	_paused = false
 	Engine.time_scale = 1.0
 	get_tree().change_scene_to_file("res://scenes/lobby.tscn")
 
@@ -5146,32 +5557,6 @@ func _on_click(screen_pos: Vector2) -> void:
 		_merchant_panel.visible = false
 	if _well_panel != null:
 		_well_panel.visible = false
-
-
-func _on_speed_pressed() -> void:
-	speed_level = speed_level % 3 + 1
-	Engine.time_scale = float(speed_level)
-	_speed_button.text = "속도 x%d" % speed_level
-
-
-func _on_mute_pressed() -> void:
-	# Quick SFX toggle (ch. 33): flips GameState.sfx_on only — never
-	# the old single `muted`, which is now a computed mirror (both
-	# audio flags off), so writing it would clobber the BGM flag too.
-	# The settings panel (if open) refreshes to match.
-	var on: bool = true
-	if _gs != null:
-		# NOTE (upgrade-merchant worker, 2026-11-26): `_gs.sfx_on`
-		# does not compile on the Node-typed `_gs` — read with
-		# _gs.get() (same value, no behavior change). Settings
-		# worker to confirm.
-		on = not bool(_gs.get("sfx_on"))
-		_gs.set("sfx_on", on)
-		_gs.call("save_game")
-	sound.set_muted(not on)
-	_sync_mute_button()
-	if _settings_panel != null:
-		_settings_panel.refresh_from_state()
 
 
 func _on_start_wave_pressed() -> void:
