@@ -31,8 +31,9 @@ const SettingsPanel = preload("res://scripts/settings_panel.gd")
 ## truth lives in lobby.gd (TOWER_ART, gallery + recipe book). The
 ## bench reads it through this preload (same pattern as SettingsPanel
 ## above — the bare class name does not resolve reliably headless).
-## 39 of 51 towers have art; the 6 new towers (1-G/1-H/2-J/2-K/6-E/
-## H-5) and the 6 proposed ones do not (open item, see _tower_art_path).
+## 45 of 51 towers have art (2026-11-30: the 6 sheet-patch towers
+## 1-G/1-H/2-J/2-K/6-E/H-5 got illustrations); only the 6 proposed
+## ones do not (open item, see _tower_art_path).
 const LobbyScript = preload("res://scripts/lobby.gd")
 
 var data: DataLoader = null
@@ -2835,8 +2836,10 @@ func _add_bar_gears(panel: PanelContainer, top_bar: bool) -> void:
 	var tex: Texture2D = load(BAR_GEAR_PATH) as Texture2D
 	# [x anchor, x offset, rotation] — same arrangement on both bars.
 	# Corner gears sit half off the screen edge (like the screenshot's
-	# half-cropped corner gears) so they never cover the mana readout
-	# or the quit button; the center gear straddles the middle.
+	# half-cropped corner gears). NOTE: the left gear still spans
+	# x -20..+44 over the bar, so the mana readout is kept clear by
+	# the gear-clearance spacer at the start of the top_box, not by
+	# the gear offset; the center gear straddles the middle.
 	var spots: Array = [
 		[0.0, -20.0, 0.0],
 		[0.5, -32.0, PI / 6.0],
@@ -2966,6 +2969,16 @@ func _build_hud() -> void:
 	var top_box: HBoxContainer = HBoxContainer.new()
 	top_box.add_theme_constant_override("separation", 16)
 	top.add_child(top_box)
+	# Gear-clearance spacer (illustration round 2026-11-30): the
+	# left corner gear spans x -20..+44 over the bar, so without
+	# this it covers "마력" of the mana readout ("석 15" in the
+	# beads-round render). 32px + the 12px stylebox margin + 16px
+	# separation puts the readout at x=60, 16px clear of the gear
+	# edge. Top-bar only: the shared bar stylebox (and the bottom
+	# bar) is untouched, and the gears stay symmetric.
+	var gear_clear: Control = Control.new()
+	gear_clear.custom_minimum_size = Vector2(32, 1)
+	top_box.add_child(gear_clear)
 	_mana_label = _make_hud_label()
 	_mana_label.add_theme_color_override("font_color", DesignTokens.MANA)
 	_ether_label = _make_hud_label()
@@ -3970,10 +3983,10 @@ func _tick_floaters(delta: float) -> void:
 
 ## Tower illustration path (HUD rework 2026-11-30, bench): the
 ## gallery/recipe art for a tower id, or "" when it has none. The
-## map lives in lobby.gd (TOWER_ART) — 39 of 51 towers have art;
-## the 6 new towers (1-G/1-H/2-J/2-K/6-E/H-5) and the 6 proposed
-## ones do not. Callers keep the 3D preview for those (no behavior
-## change) — the art gap is an open item, not decided here.
+## map lives in lobby.gd (TOWER_ART) — 45 of 51 towers have art;
+## only the 6 proposed ones do not. Callers keep the 3D preview for
+## those (no behavior change) — the art gap is an open item, not
+## decided here.
 func _tower_art_path(tower_id: String) -> String:
 	var stem: String = str(LobbyScript.TOWER_ART.get(tower_id, ""))
 	if stem.is_empty():

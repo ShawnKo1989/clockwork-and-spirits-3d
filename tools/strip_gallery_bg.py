@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Strip pure-black backgrounds from the 39 gallery tower illustrations.
+"""Strip pure-black backgrounds from the 45 gallery tower illustrations.
 
 Method (edge-connected flood fill + feathered alpha)
 ---------------------------------------------------
@@ -58,7 +58,7 @@ untouched and flag it instead of recoloring anything.
 Run:  python3 tools/strip_gallery_bg.py
 Then:  ~/godot/godot --headless --path . --import
 Backups of the black-background originals:
-  ~/workspace/gallery-art/orig-black-bg/t-*.webp (39 files, copied before
+  ~/workspace/gallery-art/orig-black-bg/t-*.webp (45 files, copied before
   the first run; the script refuses to run if that backup is incomplete).
 """
 import glob
@@ -86,7 +86,8 @@ QUALITY = 88
 METHOD = 6
 
 # Per-stem threshold overrides (stem -> threshold). Empty: T=16 works
-# for all 39 (verified visually 2026-11-26). Add an entry here instead
+# for all 45 (verified visually 2026-11-26 for the first 39; the new 6
+# from 2026-11-30 are checked in tools/strip_gallery_bg_report.txt).
 # of changing the global threshold if a future tower needs it.
 OVERRIDES = {}
 
@@ -180,8 +181,8 @@ def process(path: str, threshold: int) -> dict:
 def main() -> int:
     files = sorted(glob.glob(os.path.join(TOWERS_DIR, "t-*.webp")))
     print("found %d t-*.webp files" % len(files))
-    if len(files) != 39:
-        print("ERROR: expected 39, refusing to run")
+    if len(files) != 45:
+        print("ERROR: expected 45, refusing to run")
         return 1
     backed = set(os.path.basename(p) for p in
                  glob.glob(os.path.join(BACKUP_DIR, "t-*.webp")))
@@ -191,7 +192,7 @@ def main() -> int:
         print("ERROR: backup incomplete in %s, missing: %s"
               % (BACKUP_DIR, missing))
         return 1
-    print("backup OK: 39 files in %s" % BACKUP_DIR)
+    print("backup OK: 45 files in %s" % BACKUP_DIR)
     print("threshold=%d feather=%.0fpx quality=%d method=%d scipy=%s"
           % (THRESHOLD, FEATHER_PX, QUALITY, METHOD, HAVE_SCIPY))
     lines = []

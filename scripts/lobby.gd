@@ -104,20 +104,23 @@ const SoundManager = preload("res://scripts/sound_manager.gd")
 # the lobby and the battle — see scripts/settings_panel.gd.
 const SettingsPanel = preload("res://scripts/settings_panel.gd")
 
-## Tower illustration files (tower id -> art stem). 39 of the 51
+## Tower illustration files (tower id -> art stem). 45 of the 51
 ## towers have illustrations (2026-11-26 gallery redesign: the 26
-## new ones were generated + converted by tools/prep_gallery_art.py);
+## new ones were generated + converted by tools/prep_gallery_art.py;
+## the 6 sheet-patch towers were added 2026-11-30 the same way);
 ## every illustrated tower also has a black silhouette
-## (sil_<stem>.png) for its locked card. The 6 new towers from the
-## sheet patch (1-G/1-H/2-J/2-K/6-E/H-5) have no illustration yet —
-## their gallery cards show an empty image area until the
-## illustration round adds them (TOWER_ART entries + webp + sil).
+## (sil_<stem>.png) for its locked card. The 6 proposal towers
+## (3-G/3-H/4-G/4-H/5-E/5-F) have no illustration yet — their
+## gallery cards show an empty image area until the illustration
+## round adds them (TOWER_ART entries + webp + sil).
 const TOWER_ART: Dictionary = {
 	"1-A": "t-rust", "1-B": "t-wood", "1-C": "t-crystal",
 	"1-D": "t-fire", "1-E": "t-frost", "1-F": "t-spark",
+	"1-G": "t-steelcog", "1-H": "t-shadow",
 	"2-A": "t-cannon", "2-B": "t-flamespray", "2-C": "t-coolspray",
 	"2-D": "t-guardian", "2-E": "t-mace", "2-F": "t-magma",
 	"2-G": "t-amplifier", "2-H": "t-freezecrystal", "2-I": "t-rod",
+	"2-J": "t-gearcrusher", "2-K": "t-abyssaltar",
 	"3-A": "t-ballista", "3-B": "t-furnace", "3-C": "t-snowtower",
 	"3-D": "t-golem", "3-E": "t-obelisk", "3-F": "t-stele",
 	"4-A": "t-crusher", "4-B": "t-ifrit", "4-C": "t-zeroguardian",
@@ -125,7 +128,9 @@ const TOWER_ART: Dictionary = {
 	"5-A": "t-omega", "5-B": "t-ra", "5-C": "t-skadi",
 	"5-D": "t-akashic",
 	"6-A": "t-asgard", "6-B": "t-surtr", "6-C": "t-jormun", "6-D": "t-deus",
+	"6-E": "t-chronos",
 	"H-1": "t-scrap", "H-2": "t-doll", "H-3": "t-chimera", "H-4": "t-rift",
+	"H-5": "t-belphegor",
 }
 const DAMAGE_TYPE_KR: Dictionary = {
 	"physical": "물리", "fire": "화염", "frost": "서리",
@@ -2949,9 +2954,10 @@ func _build_gallery_rows() -> void:
 ## show the illustration + gold name + "N티어 · 원소 · 역할".
 ## Locked cards show the black silhouette with metal chains
 ## draped across the TOP of the image area and a padlock centered
-## at the BOTTOM — and NO text at all, like the reference. 39 of
-## the 51 towers have illustrations; the 6 new towers show an empty
-## image area here until the illustration round adds them, so there
+## at the BOTTOM — and NO text at all, like the reference. 45 of
+## the 51 towers have illustrations (the 6 sheet-patch towers were
+## added 2026-11-30); the 6 proposal towers still show an empty
+## image area here until their illustration round adds them, so there
 ## is no BenchPreview branch here anymore (the recipe book still
 ## uses BenchPreview).
 func _build_gallery_card(tid: String) -> PanelContainer:

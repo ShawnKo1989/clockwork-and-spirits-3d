@@ -31,6 +31,9 @@ NEW_STEMS = [
     "crusher", "ifrit", "zeroguardian", "executor", "judge", "valkyrie",
     "omega", "ra", "skadi", "akashic", "scrap", "chimera",
 ]
+# New 6 from the 2026-11-30 sheet patch (45 -> 51 towers).
+# NEW6_ONLY=1 runs only this list (no re-encode of the old 39).
+NEW6_STEMS = ["steelcog", "shadow", "gearcrusher", "abyssaltar", "chronos", "belphegor"]
 OLD_STEMS = [
     "rust", "wood", "crystal", "fire", "frost", "spark", "cannon",
     "asgard", "surtr", "jormun", "deus", "doll", "rift",
@@ -54,6 +57,32 @@ def alpha_crop(rgba: Image.Image, thresh: int = 8) -> Image.Image:
 def main() -> int:
     os.makedirs(TOWERS_DIR, exist_ok=True)
     os.makedirs(GALLERY_DIR, exist_ok=True)
+    if os.environ.get("NEW6_ONLY") == "1":
+        print("== new 6 illustrations -> 600x600 webp (NEW6_ONLY) ==")
+        for stem in NEW6_STEMS:
+            src = os.path.join(SRC_DIR, "t-%s.png" % stem)
+            if not os.path.exists(src):
+                print("MISSING", src)
+                return 1
+            im = Image.open(src).convert("RGB")
+            corner = np.array(im.resize((20, 20)))
+            print("t-%s: %s corner_max=%d" % (stem, im.size, int(corner.max())))
+            if im.size != (600, 600):
+                im = im.resize((600, 600), Image.LANCZOS)
+            im.save(os.path.join(TOWERS_DIR, "t-%s.webp" % stem),
+                    "WEBP", quality=85, method=6)
+            # silhouette: black where the tower mass is
+            arr = np.array(im).astype(int)
+            mask = arr.max(axis=2) > 40
+            m = Image.fromarray((mask * 255).astype(np.uint8))
+            m = m.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.MaxFilter(3))
+            m = m.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.MinFilter(3))
+            sil = Image.new("RGBA", (600, 600), (0, 0, 0, 0))
+            black = Image.new("RGBA", (600, 600), (0, 0, 0, 255))
+            sil.paste(black, (0, 0), m)
+            sil.save(os.path.join(TOWERS_DIR, "sil_t-%s.png" % stem))
+        print("PIPELINE_OK")
+        return 0
     print("== new 26 illustrations -> 600x600 webp ==")
     for stem in NEW_STEMS:
         src = os.path.join(SRC_DIR, "t-%s.png" % stem)
