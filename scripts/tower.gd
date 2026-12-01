@@ -312,6 +312,8 @@ func _build_model() -> void:
 	add_child(_select_ring)
 
 	# Name label above the tower (small, subtle — no tier text badges).
+	# Grade-colored (2026-11-30 rarity grades): the name reads in the
+	# tower's grade color, like the gallery / bench cards.
 	# FIX ROUND 2026-11-26: labels of adjacent towers overlapped
 	# ("녹슨 태엽" / "고대 목각" stacked) — the old 64/0.012 type was
 	# ~3.5 units wide against 2.0 slot spacing. Smaller type (48 /
@@ -322,7 +324,8 @@ func _build_model() -> void:
 	_label.text = str(def.get("name", ""))
 	_label.font_size = 48
 	_label.pixel_size = 0.009
-	_label.modulate = Color(0.949, 0.937, 0.902, 0.9) # textPrimary
+	var _gc: Color = DesignTokens.grade_color_for(def)
+	_label.modulate = Color(_gc.r, _gc.g, _gc.b, 0.9)
 	_label.outline_size = 8
 	_label.outline_modulate = Color(0, 0, 0, 0.9)
 	var stagger: float = 0.55 if (slot.x + slot.y) % 2 != 0 else 0.0

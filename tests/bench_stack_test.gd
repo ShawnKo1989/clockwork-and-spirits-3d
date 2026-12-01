@@ -88,7 +88,7 @@ func _bench_card_texts(b: Battle) -> Array:
 				var t: String = str((lbl as Label).text)
 				if t.begins_with("×"):
 					badge_text = t
-				elif t.contains("티어"):
+				elif t.contains(" · "):
 					continue
 				else:
 					name_text = t

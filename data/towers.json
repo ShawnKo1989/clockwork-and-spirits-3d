@@ -1,6 +1,6 @@
 {
- "version": 3,
- "note": "Sheet patch Phase 1 (2026-11-30, direction B): ADOPT 19 tower swaps per patch-plan §2-4 with decision-29(a) crit-x2.0 re-fit; 6 new towers 1-G/1-H/2-J/2-K/6-E/H-5 (sheet IDs remapped — game 1-D is taken; sheet 7-E is game tier 6). 6-D keeps damageType \"none\" + auras while gaining sheet 7-D attack numbers (fires on attackSpeed>0, aura gate unchanged). Pending Phase 2: curse, zones/splash, summons, time-stop, per-tower DoT. Towers with status \"proposed\" (3-G, 3-H, 4-G, 4-H, 5-E, 5-F) are [제안] and excluded from summon/fusion until confirmed.",
+ "version": 4,
+ "note": "Sheet patch Phase 1 (2026-11-30, direction B): ADOPT 19 tower swaps per patch-plan §2-4 with decision-29(a) crit-x2.0 re-fit; 6 new towers 1-G/1-H/2-J/2-K/6-E/H-5 (sheet IDs remapped — game 1-D is taken; sheet 7-E is game tier 6). 6-D keeps damageType \"none\" + auras while gaining sheet 7-D attack numbers (fires on attackSpeed>0, aura gate unchanged). Pending Phase 2: curse, zones/splash, summons, time-stop, per-tower DoT. Towers with status \"proposed\" (3-G, 3-H, 4-G, 4-H, 5-E, 5-F) are [제안] and excluded from summon/fusion until confirmed. Phase 2 (2026-12-01): splash/zone/summon/resist fields per patch-plan §2-4 + grade field (커먼~에픽); 5-D resourcePerWave deleted per 결-12; H-5 maxHpPct + 6-E timeStop are active-only.",
  "towers": [
   {
    "id": "1-A",
@@ -19,7 +19,8 @@
    ],
    "statusEffects": [],
    "color": "#8E99A4",
-   "critChance": 0.092
+   "critChance": 0.092,
+   "grade": "커먼"
   },
   {
    "id": "1-B",
@@ -39,7 +40,8 @@
    ],
    "statusEffects": [],
    "color": "#8E99A4",
-   "critChance": 0.064
+   "critChance": 0.064,
+   "grade": "커먼"
   },
   {
    "id": "1-C",
@@ -59,7 +61,9 @@
    ],
    "statusEffects": [],
    "color": "#A78BFA",
-   "buffAttackSpeed": 0.15
+   "buffAttackSpeed": 0.15,
+   "auraRadius": 2.0,
+   "grade": "커먼"
   },
   {
    "id": "1-D",
@@ -80,7 +84,14 @@
    "statusEffects": [
     "burn"
    ],
-   "color": "#FF7A29"
+   "color": "#FF7A29",
+   "zoneDps": 2.5,
+   "zoneSeconds": 2.5,
+   "zoneRadius": 1.6,
+   "burnDps": 2.7,
+   "burnSeconds": 3.0,
+   "burnMaxStacks": 3,
+   "grade": "커먼"
   },
   {
    "id": "1-E",
@@ -102,7 +113,10 @@
     "slow"
    ],
    "color": "#6EC6FF",
-   "critChance": 0.075
+   "critChance": 0.075,
+   "slowPct": 11.8,
+   "slowSeconds": 2.0,
+   "grade": "커먼"
   },
   {
    "id": "1-F",
@@ -123,7 +137,8 @@
    "statusEffects": [],
    "color": "#FFD83D",
    "chainTargets": 2,
-   "critChance": 0.089
+   "critChance": 0.089,
+   "grade": "커먼"
   },
   {
    "id": "1-G",
@@ -144,7 +159,9 @@
    "statusEffects": [],
    "color": "#8E99A4",
    "critChance": 0.071,
-   "chainTargets": 2
+   "chainTargets": 2,
+   "splashRadius": 1.8,
+   "grade": "커먼"
   },
   {
    "id": "1-H",
@@ -164,7 +181,10 @@
    ],
    "statusEffects": [],
    "color": "#A78BFA",
-   "critChance": 0.068
+   "critChance": 0.068,
+   "curseTakenDamageUp": 4.8,
+   "curseSeconds": 3.0,
+   "grade": "커먼"
   },
   {
    "id": "2-A",
@@ -184,7 +204,8 @@
    ],
    "statusEffects": [],
    "color": "#C47A3D",
-   "critChance": 0.141
+   "critChance": 0.141,
+   "grade": "노말"
   },
   {
    "id": "2-B",
@@ -205,7 +226,14 @@
    "statusEffects": [
     "burn"
    ],
-   "color": "#FF7A29"
+   "color": "#FF7A29",
+   "zoneDps": 6.8,
+   "zoneSeconds": 2.5,
+   "zoneRadius": 2.2,
+   "burnDps": 6.8,
+   "burnSeconds": 3.0,
+   "burnMaxStacks": 4,
+   "grade": "노말"
   },
   {
    "id": "2-C",
@@ -227,7 +255,13 @@
    "statusEffects": [
     "slow"
    ],
-   "color": "#6EC6FF"
+   "color": "#6EC6FF",
+   "zoneDps": 10.4,
+   "zoneSeconds": 2.0,
+   "zoneRadius": 2.2,
+   "slowPct": 15,
+   "slowSeconds": 2.0,
+   "grade": "노말"
   },
   {
    "id": "2-D",
@@ -248,7 +282,8 @@
    ],
    "statusEffects": [],
    "color": "#C47A3D",
-   "critChance": 0.092
+   "critChance": 0.092,
+   "grade": "노말"
   },
   {
    "id": "2-E",
@@ -272,7 +307,9 @@
    ],
    "color": "#FFD83D",
    "stunChance": 0.16,
-   "critChance": 0.106
+   "critChance": 0.106,
+   "stunSeconds": 0.35,
+   "grade": "노말"
   },
   {
    "id": "2-F",
@@ -294,7 +331,14 @@
    "statusEffects": [
     "burn"
    ],
-   "color": "#FF7A29"
+   "color": "#FF7A29",
+   "zoneDps": 6.9,
+   "zoneSeconds": 3.0,
+   "zoneRadius": 1.8,
+   "burnDps": 6.9,
+   "burnSeconds": 3.0,
+   "burnMaxStacks": 1,
+   "grade": "노말"
   },
   {
    "id": "2-G",
@@ -314,7 +358,9 @@
    ],
    "statusEffects": [],
    "color": "#A78BFA",
-   "buffDamage": 0.25
+   "buffDamage": 0.25,
+   "auraRadius": 2.5,
+   "grade": "노말"
   },
   {
    "id": "2-H",
@@ -336,7 +382,11 @@
     "defenseDown"
    ],
    "color": "#6EC6FF",
-   "critChance": 0.099
+   "critChance": 0.099,
+   "splashRadius": 2.5,
+   "defenseDownPct": 7.1,
+   "defenseDownSeconds": 3.0,
+   "grade": "노말"
   },
   {
    "id": "2-I",
@@ -357,7 +407,8 @@
    "statusEffects": [],
    "color": "#FFD83D",
    "chainTargets": 4,
-   "critChance": 0.138
+   "critChance": 0.138,
+   "grade": "노말"
   },
   {
    "id": "2-J",
@@ -380,7 +431,11 @@
    ],
    "color": "#C47A3D",
    "critChance": 0.113,
-   "chainTargets": 3
+   "chainTargets": 3,
+   "splashRadius": 1.8,
+   "defenseDownPct": 8,
+   "defenseDownSeconds": 3.0,
+   "grade": "노말"
   },
   {
    "id": "2-K",
@@ -400,7 +455,12 @@
    ],
    "statusEffects": [],
    "color": "#A78BFA",
-   "buffAttackSpeed": 0.056
+   "buffAttackSpeed": 0.056,
+   "splashRadius": 2.2,
+   "curseTakenDamageUp": 5.8,
+   "auraRadius": 3.0,
+   "curseSeconds": 3.0,
+   "grade": "노말"
   },
   {
    "id": "3-A",
@@ -422,7 +482,8 @@
    "statusEffects": [],
    "color": "#C47A3D",
    "critChance": 0.339,
-   "chainTargets": 2
+   "chainTargets": 2,
+   "grade": "레어"
   },
   {
    "id": "3-B",
@@ -443,7 +504,15 @@
    "statusEffects": [
     "burn"
    ],
-   "color": "#FF7A29"
+   "color": "#FF7A29",
+   "splashRadius": 2.4,
+   "zoneDps": 26.0,
+   "zoneSeconds": 3.5,
+   "zoneRadius": 2.4,
+   "burnDps": 26.0,
+   "burnSeconds": 3.5,
+   "burnMaxStacks": 1,
+   "grade": "레어"
   },
   {
    "id": "3-C",
@@ -463,9 +532,18 @@
     "aoe"
    ],
    "statusEffects": [
-    "slow"
+    "slow",
+    "stun"
    ],
-   "color": "#6EC6FF"
+   "color": "#6EC6FF",
+   "zoneDps": 40.0,
+   "zoneSeconds": 2.5,
+   "zoneRadius": 2.6,
+   "slowPct": 24.4,
+   "stunSeconds": 0.8,
+   "slowSeconds": 2.0,
+   "stunChance": 0.122,
+   "grade": "레어"
   },
   {
    "id": "3-D",
@@ -490,7 +568,12 @@
    "color": "#FFD83D",
    "chainTargets": 4,
    "stunChance": 0.24,
-   "critChance": 0.169
+   "critChance": 0.169,
+   "splashRadius": 2.2,
+   "stunSeconds": 0.5,
+   "slowPct": 20,
+   "slowSeconds": 2.0,
+   "grade": "레어"
   },
   {
    "id": "3-E",
@@ -511,7 +594,9 @@
    "statusEffects": [],
    "color": "#A78BFA",
    "buffAttackSpeed": 0.25,
-   "buffDamage": 0.2
+   "buffDamage": 0.2,
+   "auraRadius": 3.0,
+   "grade": "레어"
   },
   {
    "id": "3-F",
@@ -533,7 +618,14 @@
     "slow"
    ],
    "color": "#6EC6FF",
-   "activeSkill": "영혼 추격병 소환"
+   "activeSkill": "영혼 추격병 소환",
+   "summonDamage": 48,
+   "summonDurationSeconds": 6,
+   "summonCooldownSeconds": 10.2,
+   "summonMax": 2,
+   "slowPct": 21.5,
+   "slowSeconds": 2.0,
+   "grade": "레어"
   },
   {
    "id": "3-G",
@@ -557,7 +649,8 @@
    ],
    "color": "#FF7A29",
    "status": "proposed",
-   "activeSkill": "증기 폭발 + 넉백"
+   "activeSkill": "증기 폭발 + 넉백",
+   "grade": "레어"
   },
   {
    "id": "3-H",
@@ -581,7 +674,8 @@
    ],
    "color": "#FFD83D",
    "status": "proposed",
-   "activeSkill": "회오리 끌어모음"
+   "activeSkill": "회오리 끌어모음",
+   "grade": "레어"
   },
   {
    "id": "4-A",
@@ -602,7 +696,12 @@
    "statusEffects": [],
    "color": "#C47A3D",
    "critChance": 0.348,
-   "chainTargets": 3
+   "chainTargets": 3,
+   "maxHpPct": 3.9,
+   "bossMaxHpPct": 1.95,
+   "defenseDownPct": 25,
+   "defenseDownSeconds": 3.0,
+   "grade": "슈페리어"
   },
   {
    "id": "4-B",
@@ -623,7 +722,16 @@
    "statusEffects": [
     "burn"
    ],
-   "color": "#FF7A29"
+   "color": "#FF7A29",
+   "splashRadius": 2.8,
+   "zoneDps": 186.9,
+   "zoneSeconds": 3.5,
+   "zoneRadius": 2.8,
+   "auraRadius": 4.0,
+   "burnDps": 186.9,
+   "burnSeconds": 3.5,
+   "burnMaxStacks": 1,
+   "grade": "슈페리어"
   },
   {
    "id": "4-C",
@@ -643,9 +751,18 @@
     "aoe"
    ],
    "statusEffects": [
-    "slow"
+    "slow",
+    "stun"
    ],
-   "color": "#6EC6FF"
+   "color": "#6EC6FF",
+   "zoneDps": 106.8,
+   "zoneSeconds": 3.0,
+   "zoneRadius": 3.0,
+   "slowPct": 42,
+   "stunSeconds": 1.2,
+   "slowSeconds": 2.0,
+   "stunChance": 0.255,
+   "grade": "슈페리어"
   },
   {
    "id": "4-D",
@@ -664,7 +781,11 @@
     "rapid"
    ],
    "statusEffects": [],
-   "color": "#C47A3D"
+   "color": "#C47A3D",
+   "selfAccelPct": 3,
+   "selfAccelMax": 60,
+   "auraRadius": 4.0,
+   "grade": "슈페리어"
   },
   {
    "id": "4-E",
@@ -685,7 +806,11 @@
     "defenseDown"
    ],
    "color": "#A78BFA",
-   "critChance": 0.323
+   "critChance": 0.323,
+   "splashRadius": 3.0,
+   "defenseDownPct": 25.2,
+   "defenseDownSeconds": 3.0,
+   "grade": "슈페리어"
   },
   {
    "id": "4-F",
@@ -708,7 +833,12 @@
    ],
    "color": "#FFD83D",
    "stunChance": 0.2,
-   "activeSkill": "심판의 망령 소환"
+   "activeSkill": "심판의 망령 소환",
+   "summonDurationSeconds": 7,
+   "summonCooldownSeconds": 9.0,
+   "summonMax": 2,
+   "stunSeconds": 0.75,
+   "grade": "슈페리어"
   },
   {
    "id": "4-G",
@@ -732,7 +862,8 @@
    ],
    "color": "#FF7A29",
    "status": "proposed",
-   "activeSkill": "전방위 증기 폭발"
+   "activeSkill": "전방위 증기 폭발",
+   "grade": "슈페리어"
   },
   {
    "id": "4-H",
@@ -755,7 +886,8 @@
    "color": "#FFD83D",
    "chainTargets": 5,
    "status": "proposed",
-   "activeSkill": "낙뢰 소나기"
+   "activeSkill": "낙뢰 소나기",
+   "grade": "슈페리어"
   },
   {
    "id": "5-A",
@@ -775,7 +907,10 @@
     "siege"
    ],
    "statusEffects": [],
-   "color": "#C47A3D"
+   "color": "#C47A3D",
+   "defenseDownPct": 36.2,
+   "defenseDownSeconds": 3.0,
+   "grade": "유니크"
   },
   {
    "id": "5-B",
@@ -796,7 +931,15 @@
    "statusEffects": [
     "burn"
    ],
-   "color": "#FF7A29"
+   "color": "#FF7A29",
+   "zoneDps": 426.4,
+   "zoneSeconds": 3.5,
+   "curseTakenDamageUp": 23.5,
+   "burnMaxStacks": 5,
+   "burnDps": 426.4,
+   "burnSeconds": 3.5,
+   "curseSeconds": 3.0,
+   "grade": "유니크"
   },
   {
    "id": "5-C",
@@ -816,9 +959,17 @@
     "aoe"
    ],
    "statusEffects": [
-    "slow"
+    "slow",
+    "stun"
    ],
-   "color": "#6EC6FF"
+   "color": "#6EC6FF",
+   "zoneDps": 266.5,
+   "zoneSeconds": 3.5,
+   "slowPct": 57.1,
+   "stunSeconds": 1.5,
+   "slowSeconds": 2.0,
+   "stunChance": 0.362,
+   "grade": "유니크"
   },
   {
    "id": "5-D",
@@ -838,7 +989,9 @@
    "statusEffects": [],
    "color": "#A78BFA",
    "buffAttackSpeed": 0.4,
-   "buffDamage": 0.35
+   "buffDamage": 0.35,
+   "auraRadius": 5.0,
+   "grade": "유니크"
   },
   {
    "id": "5-E",
@@ -862,7 +1015,8 @@
    ],
    "color": "#FFD83D",
    "status": "proposed",
-   "activeSkill": "기후 폭발"
+   "activeSkill": "기후 폭발",
+   "grade": "유니크"
   },
   {
    "id": "5-F",
@@ -885,7 +1039,8 @@
    "color": "#FFD83D",
    "stunChance": 0.25,
    "status": "proposed",
-   "activeSkill": "정령 기사단 소환"
+   "activeSkill": "정령 기사단 소환",
+   "grade": "유니크"
   },
   {
    "id": "6-A",
@@ -915,7 +1070,11 @@
     "placeholder": true
    },
    "critChance": 0.5,
-   "chainTargets": 4
+   "chainTargets": 4,
+   "defenseDownPct": 30,
+   "auraRadius": 5.0,
+   "defenseDownSeconds": 3.0,
+   "grade": "에픽"
   },
   {
    "id": "6-B",
@@ -946,7 +1105,15 @@
     "burnSeconds": 5,
     "burnDps": 20,
     "placeholder": true
-   }
+   },
+   "zoneDps": 922.2,
+   "zoneSeconds": 4.0,
+   "defenseDownPct": 100,
+   "defenseDownSeconds": 8,
+   "burnDps": 922.2,
+   "burnSeconds": 4.0,
+   "burnMaxStacks": 1,
+   "grade": "에픽"
   },
   {
    "id": "6-C",
@@ -977,7 +1144,14 @@
     "freezeSeconds": 3,
     "slowSeconds": 5,
     "placeholder": true
-   }
+   },
+   "zoneDps": 537.9,
+   "zoneSeconds": 4.0,
+   "slowPct": 70,
+   "stunSeconds": 1.8,
+   "executeHpPct": 15,
+   "slowSeconds": 2.0,
+   "grade": "에픽"
   },
   {
    "id": "6-D",
@@ -1009,7 +1183,11 @@
     "placeholder": true
    },
    "critChance": 0.5,
-   "chainTargets": 4
+   "chainTargets": 4,
+   "curseTakenDamageUp": 20,
+   "auraRadius": 5.0,
+   "curseSeconds": 3.0,
+   "grade": "에픽"
   },
   {
    "id": "6-E",
@@ -1029,7 +1207,15 @@
    ],
    "statusEffects": [],
    "color": "#A78BFA",
-   "activeSkill": "타임 루프"
+   "activeSkill": "타임 루프",
+   "slowAuraPct": 60,
+   "grade": "에픽",
+   "active": {
+    "kind": "timeStop",
+    "name": "타임 루프",
+    "cooldownSeconds": 45,
+    "timeStopSeconds": 1.5
+   }
   },
   {
    "id": "H-1",
@@ -1058,7 +1244,10 @@
     "placeholder": true
    },
    "critChance": 0.267,
-   "chainTargets": 2
+   "chainTargets": 2,
+   "killResourceEvery": 10,
+   "killResourceAmount": 4,
+   "grade": "레어"
   },
   {
    "id": "H-2",
@@ -1087,7 +1276,11 @@
     "cooldownSeconds": 45,
     "durationSeconds": 5,
     "placeholder": true
-   }
+   },
+   "splashRadius": 2.5,
+   "curseTakenDamageUp": 17.2,
+   "curseSeconds": 4.5,
+   "grade": "레어"
   },
   {
    "id": "H-3",
@@ -1120,7 +1313,14 @@
     "freezeSeconds": 2,
     "slowSeconds": 3,
     "placeholder": true
-   }
+   },
+   "zoneDps": 885.0,
+   "zoneSeconds": 3.0,
+   "zoneRadius": 2.8,
+   "burnDps": 885.0,
+   "burnSeconds": 3.0,
+   "burnMaxStacks": 1,
+   "grade": "슈페리어"
   },
   {
    "id": "H-4",
@@ -1149,7 +1349,13 @@
     "cooldownSeconds": 45,
     "pushbackFraction": 0.25,
     "placeholder": true
-   }
+   },
+   "splashRadius": 3.5,
+   "slowPct": 53,
+   "defenseDownPct": 28.5,
+   "slowSeconds": 2.0,
+   "defenseDownSeconds": 3.0,
+   "grade": "레전더리"
   },
   {
    "id": "H-5",
@@ -1168,7 +1374,18 @@
    ],
    "statusEffects": [],
    "color": "#A78BFA",
-   "activeSkill": "어비스 커널"
+   "activeSkill": "어비스 커널",
+   "zoneDps": 1475.0,
+   "zoneSeconds": 4.0,
+   "curseTakenDamageUp": 50,
+   "curseSeconds": 3.0,
+   "grade": "에픽",
+   "active": {
+    "kind": "abyssKernel",
+    "name": "어비스 커널",
+    "cooldownSeconds": 45,
+    "maxHpPct": 0.08
+   }
   }
  ]
 }

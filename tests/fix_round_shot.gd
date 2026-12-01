@@ -91,7 +91,7 @@ func _run(tag: String) -> bool:
 			var sub_l: Label = null
 			for lbl in card.find_children("*", "Label", true, false):
 				var t: String = str((lbl as Label).text)
-				if t.contains("티어"):
+				if t.contains(" · "):
 					sub_l = lbl as Label
 				elif not t.begins_with("×"):
 					name_l = lbl as Label

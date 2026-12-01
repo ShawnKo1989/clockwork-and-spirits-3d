@@ -51,6 +51,23 @@ const TIER_5 := Color(0.310, 0.847, 0.784) # #4FD8C8 ether teal
 const TIER_6 := Color(0.780, 0.573, 1.000) # #C792FF mythic violet
 const TIER_HIDDEN := Color(1.000, 0.365, 0.478) # #FF5D7A forbidden crimson
 
+# ---- rarity grades (2026-11-30, user-approved; original planning doc) ----
+# Display grade names replace "N티어" everywhere a tower's grade is
+# shown (gallery, bench, recipe book, field name label, info panel).
+# Game tiers map: 1 커먼 / 2 노말 / 3 레어 / 4 슈페리어 / 5 유니크 /
+# 6 에픽 (game T6 towers were originally 7-tier, so they read 에픽;
+# 레전더리 belongs to H-4 only). Hidden by 체급: H-1/H-2 레어,
+# H-3 슈페리어, H-4 레전더리, H-5 에픽. The per-tower grade lives
+# in data/towers.json ("grade" field); the helpers below only fall
+# back to the tier map when the field is missing.
+const GRADE_COMMON := Color(0.753, 0.753, 0.753) # #C0C0C0
+const GRADE_NORMAL := Color(0.494, 0.851, 0.341) # #7ED957
+const GRADE_RARE := Color(0.290, 0.565, 0.886) # #4A90E2
+const GRADE_SUPERIOR := Color(0.216, 0.784, 0.839) # #37C8D6
+const GRADE_UNIQUE := Color(1.000, 0.843, 0.000) # #FFD700
+const GRADE_LEGENDARY := Color(1.000, 0.549, 0.000) # #FF8C00
+const GRADE_EPIC := Color(0.655, 0.545, 0.980) # #A78BFA
+
 # ---- meaning colors (ch. 5) ----
 const SUCCESS := Color(0.243, 0.812, 0.431) # #3ECF6E
 const WARNING := Color(1.000, 0.690, 0.125) # #FFB020
@@ -174,6 +191,63 @@ static func tier_color(tier: int, tower_id: String = "") -> Color:
 			return TIER_5
 		_:
 			return TIER_6
+
+
+## Rarity grade font color by grade name (see GRADE_* above).
+static func grade_color(grade: String) -> Color:
+	match grade:
+		"커먼":
+			return GRADE_COMMON
+		"노말":
+			return GRADE_NORMAL
+		"레어":
+			return GRADE_RARE
+		"슈페리어":
+			return GRADE_SUPERIOR
+		"유니크":
+			return GRADE_UNIQUE
+		"레전더리":
+			return GRADE_LEGENDARY
+		"에픽":
+			return GRADE_EPIC
+		_:
+			return TEXT_PRIMARY
+
+
+## Display grade name for a tower def: the data "grade" field when
+## present (canonical), else the tier map with the hidden override.
+static func grade_name(tdef: Dictionary) -> String:
+	var g: String = str(tdef.get("grade", "")).strip_edges()
+	if g != "":
+		return g
+	var tid: String = str(tdef.get("id", ""))
+	match tid:
+		"H-1", "H-2":
+			return "레어"
+		"H-3":
+			return "슈페리어"
+		"H-4":
+			return "레전더리"
+		"H-5":
+			return "에픽"
+	match int(tdef.get("tier", 1)):
+		1:
+			return "커먼"
+		2:
+			return "노말"
+		3:
+			return "레어"
+		4:
+			return "슈페리어"
+		5:
+			return "유니크"
+		_:
+			return "에픽"
+
+
+## Grade font color for a tower def (grade name -> color).
+static func grade_color_for(tdef: Dictionary) -> Color:
+	return grade_color(grade_name(tdef))
 
 
 ## Element color from damage type (ch. 5 attribute tokens).

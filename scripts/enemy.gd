@@ -36,11 +36,17 @@ var path_total: float = 0.0
 var alive: bool = true
 var reached_core: bool = false
 
-var _burn_time: float = 0.0
-var _burn_dps: float = 0.0
+var _burn_time: float = 0.0 # summary: longest remaining burn stack time
+var _burn_dps: float = 0.0 # summary: total burn DPS across stacks
+var _burn_stacks: Array = [] # Array[Dictionary] {dps, time} — Phase 2 burn stacks (결-36)
 var _slow_time: float = 0.0
+var _slow_pct: float = 0.5 # current slow strength (fraction); per-tower slowPct overrides (Phase 2)
 var _stun_time: float = 0.0
 var _defense_down_time: float = 0.0
+var _defense_down_pct: float = 0.25 # current taken-damage bonus (fraction); per-tower defenseDownPct overrides (Phase 2)
+var _curse_time: float = 0.0
+var _curse_pct: float = 0.0 # taken-damage-up fraction (Phase 2 curse)
+var _time_stop_time: float = 0.0 # 6-E time stop: movement frozen, NOT reduced by controlResist
 var _charm_time: float = 0.0 # H-2 Dollmaker: charmed, does not move, attacks others
 var _charm_dps: float = 0.0 # 10% of max HP per second (set by Battle)
 var charmed: bool = false
@@ -530,10 +536,12 @@ func set_hp_bar_visible(v: bool) -> void:
 
 func speed_now() -> float:
 	# Flutter WaveService.scaledSpeed + CombatService.slowFactorAfterResist:
-	# slow resist moves the 0.5 slow factor toward 1.0 (never to 0 speed).
+	# slow resist moves the slow factor toward 1.0 (never to 0 speed).
 	var s: float = base_speed * TILE * speed_scale
+	if _time_stop_time > 0.0:
+		return 0.0 # 6-E time stop freezes movement outright
 	if _slow_time > 0.0:
-		s *= 1.0 - 0.5 * (1.0 - float(def.get("slowResist", 0.0)))
+		s *= 1.0 - _slow_pct * (1.0 - float(def.get("slowResist", 0.0)))
 	if _stun_time > 0.0:
 		s = 0.0
 	return s
@@ -562,17 +570,54 @@ func heal(amount: float) -> void:
 		hp = minf(max_hp, hp + amount)
 
 
-func apply_burn(dps: float, seconds: float) -> void:
-	_burn_time = seconds
-	_burn_dps = dps
+## Phase 2 burn stacks (결-36, plan §3-2 rule 11b): under the cap a new
+## stack is added; at the cap the shortest-lived stack is refreshed
+## (duration + strength overwritten by the latest application, per
+## rule 11a). max_stacks 1 = single stack, refresh on re-apply.
+func apply_burn(dps: float, seconds: float, max_stacks: int = 1) -> void:
+	if max_stacks <= 1:
+		_burn_stacks = [{"dps": dps, "time": seconds}]
+	else:
+		if _burn_stacks.size() < max_stacks:
+			_burn_stacks.append({"dps": dps, "time": seconds})
+		else:
+			var shortest: int = 0
+			for i in range(_burn_stacks.size()):
+				if float(_burn_stacks[i]["time"]) < float(_burn_stacks[shortest]["time"]):
+					shortest = i
+			_burn_stacks[shortest] = {"dps": dps, "time": seconds}
+	_sync_burn_summary()
 
 
-func apply_slow(seconds: float) -> void:
-	_slow_time = seconds
+func _sync_burn_summary() -> void:
+	_burn_dps = 0.0
+	_burn_time = 0.0
+	for st in _burn_stacks:
+		_burn_dps += float(st["dps"])
+		_burn_time = maxf(_burn_time, float(st["time"]))
+
+
+func apply_slow(seconds: float, pct: float = 0.5) -> void:
+	# controlResist reduces DURATION (결-34); slowResist reduces
+	# STRENGTH in speed_now — the two are separate by design.
+	_slow_time = seconds * (1.0 - float(def.get("controlResist", 0.0)))
+	_slow_pct = pct
 
 
 func apply_stun(seconds: float) -> void:
-	_stun_time = seconds
+	_stun_time = seconds * (1.0 - float(def.get("controlResist", 0.0)))
+
+
+## Phase 2 curse: taken-damage-up debuff (1-H/2-K/H-2/H-5/5-B/6-D).
+func apply_curse(pct: float, seconds: float) -> void:
+	_curse_pct = pct
+	_curse_time = seconds
+
+
+## 6-E time stop: movement frozen; not a stun, so controlResist
+## does not reduce it.
+func apply_time_stop(seconds: float) -> void:
+	_time_stop_time = maxf(_time_stop_time, seconds)
 
 
 func apply_charm(seconds: float, dps: float) -> void:
@@ -585,16 +630,29 @@ func _process(delta: float) -> void:
 	if not alive:
 		return
 	# Status timers.
-	if _burn_time > 0.0:
-		_burn_time -= delta
-		hp -= _burn_dps * delta
-		if hp <= 0.0:
-			_die()
-			return
+	if not _burn_stacks.is_empty():
+		var total_dps: float = 0.0
+		for i in range(_burn_stacks.size() - 1, -1, -1):
+			var st: Dictionary = _burn_stacks[i]
+			st["time"] = float(st["time"]) - delta
+			if float(st["time"]) <= 0.0:
+				_burn_stacks.remove_at(i)
+			else:
+				total_dps += float(st["dps"])
+		if total_dps > 0.0:
+			hp -= total_dps * delta
+			if hp <= 0.0:
+				_die()
+				return
+		_sync_burn_summary()
 	if _slow_time > 0.0:
 		_slow_time -= delta
 	if _stun_time > 0.0:
 		_stun_time -= delta
+	if _curse_time > 0.0:
+		_curse_time -= delta
+	if _time_stop_time > 0.0:
+		_time_stop_time -= delta
 	if _charm_time > 0.0:
 		_charm_time -= delta
 	charmed = _charm_time > 0.0
@@ -694,7 +752,9 @@ func take_damage(amount: float, damage_type: String, attacker_def: Dictionary = 
 	if dmg < 1.0:
 		dmg = 1.0
 	if _defense_down_time > 0.0:
-		dmg *= 1.25
+		dmg *= 1.0 + _defense_down_pct
+	if _curse_time > 0.0:
+		dmg *= 1.0 + _curse_pct
 	# Crit.
 	var was_crit: bool = false
 	var crit_chance: float = float(attacker_def.get("critChance", 0.0))
@@ -711,6 +771,13 @@ func take_damage(amount: float, damage_type: String, attacker_def: Dictionary = 
 	damage_dealt.emit(self, dmg, was_crit, false, absorbed)
 	_flash_time = 0.12
 	_set_flash(true)
+	# Phase 2 max-HP% damage (4-A): direct HP damage, ignores shield.
+	if hp > 0.0:
+		var mhp_pct: float = float(attacker_def.get("maxHpPct", 0.0))
+		if bool(def.get("isBoss", false)):
+			mhp_pct = float(attacker_def.get("bossMaxHpPct", mhp_pct))
+		if mhp_pct > 0.0:
+			hp -= max_hp * mhp_pct / 100.0
 	# Visual-only jolt: a brief sideways shove (perpendicular to the
 	# facing direction, random side). Path progress is untouched.
 	if hp > 0.0:
@@ -718,20 +785,31 @@ func take_damage(amount: float, damage_type: String, attacker_def: Dictionary = 
 		var side_sign: float = 1.0 if rng.randf() < 0.5 else -1.0
 		_jolt = perp * 0.22 * side_sign
 		_jolt_time = 0.12
-	# Status effects from the attacker's tower (balance values; slow
-	# resist affects the slow FACTOR in speed_now, never a resist
-	# chance — Flutter applies slow unconditionally).
+	# Status effects from the attacker's tower (Phase 2: per-tower
+	# values from towers.json override the balance globals; a field's
+	# presence alone triggers its effect, so towers whose sheet row
+	# gives a value but no statusEffects entry still apply it).
+	# Slow resist affects the slow FACTOR in speed_now, never a
+	# resist chance — Flutter applies slow unconditionally.
 	var effects: Array = attacker_def.get("statusEffects", [])
-	if "burn" in effects:
-		_burn_time = burn_seconds
-		_burn_dps = burn_dps
-	if "slow" in effects:
-		_slow_time = slow_seconds
+	if "burn" in effects or float(attacker_def.get("burnDps", 0.0)) > 0.0:
+		apply_burn(float(attacker_def.get("burnDps", burn_dps)), float(attacker_def.get("burnSeconds", burn_seconds)), int(attacker_def.get("burnMaxStacks", 1)))
+	if "slow" in effects or float(attacker_def.get("slowPct", 0.0)) > 0.0:
+		apply_slow(float(attacker_def.get("slowSeconds", slow_seconds)), float(attacker_def.get("slowPct", 50.0)) / 100.0)
 	if "stun" in effects:
 		if rng.randf() < float(attacker_def.get("stunChance", 0.15)):
-			_stun_time = stun_seconds
-	if "defenseDown" in effects:
-		_defense_down_time = 3.0
+			apply_stun(float(attacker_def.get("stunSeconds", stun_seconds)))
+	if "defenseDown" in effects or float(attacker_def.get("defenseDownPct", 0.0)) > 0.0:
+		# No per-tower value = legacy behavior (x1.25, 3s).
+		_defense_down_pct = float(attacker_def.get("defenseDownPct", 25.0)) / 100.0
+		_defense_down_time = float(attacker_def.get("defenseDownSeconds", 3.0))
+	if float(attacker_def.get("curseTakenDamageUp", 0.0)) > 0.0:
+		apply_curse(float(attacker_def.get("curseTakenDamageUp", 0.0)) / 100.0, float(attacker_def.get("curseSeconds", 3.0)))
+	# Phase 2 execute (6-C): non-boss only, checked after the hit.
+	if hp > 0.0 and not bool(def.get("isBoss", false)):
+		var ex_pct: float = float(attacker_def.get("executeHpPct", 0.0))
+		if ex_pct > 0.0 and hp <= max_hp * ex_pct / 100.0:
+			hp = 0.0
 	if hp <= 0.0:
 		_die()
 	return dmg

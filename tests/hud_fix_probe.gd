@@ -79,7 +79,7 @@ func _card_texts(card: PanelContainer) -> Dictionary:
 			out["art"] = n as TextureRect
 	for lbl in card.find_children("*", "Label", true, false):
 		var t: String = str((lbl as Label).text)
-		if t.contains("티어"):
+		if t.contains(" · "):
 			out["sub"] = t
 			out["sub_size"] = (lbl as Label).get_theme_font_size("font_size")
 		elif not t.begins_with("×"):

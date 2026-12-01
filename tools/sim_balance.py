@@ -24,6 +24,27 @@ Mirrors the real combat math in scripts/battle.gd + scripts/enemy.gd:
     t=10 s and again on cooldown. 6-A dummy towers are EXCLUDED
     (headroom, not baseline). H-1/H-2/H-4 actives excluded (bench /
     charm / pushback all help the player; conservative to omit).
+  * Phase 2 mechanics (patch-plan §2-4/§3-2/§4-3; all gated on the
+    tower/enemy field being present -- absent field = old behavior):
+    splash (linear 100%->50% falloff, no dodge, ground only), ground
+    zones (refresh on attack, no dodge, ground only, per-mob cap =
+    max zoneMaxStacks of overlapping zones), summons (burst-fill to
+    summonMax on cooldown, 1.0/s, summonDamage through take_damage),
+    curse (taken damage x(1+curseTakenDamageUp), refresh), per-tower
+    defenseDownPct (x(1+pct); auraRadius = aura on all mobs in radius,
+    else on hit), per-tower burn/slow/stun (stack cap = refresh-only
+    at cap; slow strength slowPct mitigated by slowResist;
+    controlResist scales stun/freeze/slow durations), max-HP%
+    bonus damage (boss uses bossMaxHpPct else maxHpPct/2), execute
+    (non-boss HP <= executeHpPct x max HP = instant kill), self-accel
+    (+selfAccelPct per shot, cap +selfAccelMax, reset each wave),
+    time stop (6-E active: enemy movement frozen timeStopSeconds),
+    slow aura (6-E: move speed x(1-slowAuraPct) in slowAuraRadius),
+    kill resources (H-1: floor(credited kills / killResourceEvery) x
+    killResourceAmount, reported only -- NOT added to economy),
+    resourcePerWave reported only. H-4 pushback is NOT modeled
+    (pushbackResist read but unused -- sim has no pushback).
+    Approximations are marked PHASE2-APPROX in comments below.
   * NO tier-upgrade merchant levels: the simulation baseline assumes
     zero upgrades (balance must be winnable without any purchase).
 
@@ -229,7 +250,10 @@ class Mob:
     __slots__ = ("def_", "path_idx", "distance", "path_total", "max_hp", "hp_max",
                  "hp", "shield", "spawn_time", "burn_t", "burn_dps", "slow_t",
                  "stun_t", "def_down", "alive", "leaked", "speed_scale",
-                 "dmg_taken", "leak_time")
+                 "dmg_taken", "leak_time",
+                 # Phase 2 state (defaults = pre-Phase-2 behavior).
+                 "burn_stacks", "burn_src", "slow_pct",
+                 "curse_t", "curse_pct", "def_down_pct", "def_down_pct_t")
 
     def __init__(self, data, enemy_id, wave, path_idx, hp_mult, distance=0.0):
         e = data.enemies[enemy_id]
@@ -253,11 +277,23 @@ class Mob:
         self.speed_scale = 1.0 + (wave - 1) * data.speed_per_wave
         self.dmg_taken = 0.0
         self.leak_time = None
+        self.burn_stacks = 0
+        self.burn_src = None  # tower def dict that applied the burn (kill credit)
+        self.slow_pct = 0.5  # pre-Phase-2 global slow strength (balance.json slowFactor)
+        self.curse_t = 0.0
+        self.curse_pct = 0.0
+        self.def_down_pct = 0.0
+        self.def_down_pct_t = 0.0
+
+    def control_resist(self):
+        return float(self.def_.get("controlResist", 0.0))
 
     def speed_now(self):
         s = float(self.def_.get("moveSpeed", 1.0)) * TILE * self.speed_scale
         if self.slow_t > 0.0:
-            s *= 1.0 - 0.5 * (1.0 - float(self.def_.get("slowResist", 0.0)))
+            # Phase 2: slow strength is per-tower slowPct (default 0.5),
+            # mitigated by slowResist exactly as before.
+            s *= 1.0 - self.slow_pct * (1.0 - float(self.def_.get("slowResist", 0.0)))
         if self.stun_t > 0.0:
             s = 0.0
         return s
@@ -265,7 +301,10 @@ class Mob:
 
 class Tower:
     __slots__ = ("def_", "enhance", "path_idx", "cell", "pos", "range_u",
-                 "cooldown", "aura_as", "aura_dmg")
+                 "cooldown", "aura_as", "aura_dmg",
+                 # Phase 2 state.
+                 "accel", "zone_pos", "zone_until", "zone_dps",
+                 "zone_radius", "zone_max_stacks", "minions", "next_spawn")
 
     def __init__(self, data, tower_id, enhance, path_idx, cell, pos, range_u):
         self.def_ = data.towers[tower_id]
@@ -277,6 +316,14 @@ class Tower:
         self.cooldown = 0.0
         self.aura_as = 1.0
         self.aura_dmg = 1.0
+        self.accel = 0.0  # self-accel bonus (fraction), reset each wave
+        self.zone_pos = None  # (x, z) of this tower's ground zone, if any
+        self.zone_until = -1.0
+        self.zone_dps = 0.0
+        self.zone_radius = 0.0
+        self.zone_max_stacks = 0  # 0 = uncapped
+        self.minions = []  # [{"until": float, "next_atk": float}]
+        self.next_spawn = 0.0
 
 
 def _cell_center(stage, cx, cy):
@@ -399,7 +446,15 @@ def simulate(data, stage_id, wave, field, seed=7, hp_mult=1.0, use_actives=True,
         for t in towers:
             a = t.def_.get("active", {})
             if a:
-                actives.append({"tower": t, "kind": str(a.get("kind", "")),
+                kind = str(a.get("kind", ""))
+                # Phase 2: 6-E time stop. The game-code kind name is not
+                # fixed yet, so accept any of the plausible kind names
+                # plus a tower/active-level timeStopSeconds field.
+                if (kind in ("timeStop", "timeFreeze", "chronoStop")
+                        or "timeStopSeconds" in a
+                        or "timeStopSeconds" in t.def_):
+                    kind = "timeStop"
+                actives.append({"tower": t, "kind": kind,
                                 "cd": float(a.get("cooldownSeconds", 45)), "next": 10.0,
                                 "def": a})
     mobs = []
@@ -412,11 +467,19 @@ def simulate(data, stage_id, wave, field, seed=7, hp_mult=1.0, use_actives=True,
     boss_spawned = any(bool(data.enemies[ev["enemyId"]].get("isBoss", False)) for ev in spawns)
     boss_killed = False
     atk_buff_until = -1.0
+    time_stop_until = -1.0  # Phase 2: 6-E time stop freezes enemy movement
     total_hp = sum(data.eff_hp(ev["enemyId"], wave) for ev in spawns) * hp_mult
+    # Phase 2: credited kills per tower id (for H-1 kill resources) and
+    # summon stats per tower id. Informational only, never economy.
+    kill_credit = defaultdict(int)
+    summon_stats = defaultdict(lambda: {"spawned": 0, "attacks": 0, "dmg": 0})
+    # Phase 2: towers carrying a slow aura (6-E). Empty in current data.
+    slow_aura_towers = [tw for tw in towers if "slowAuraPct" in tw.def_]
 
     def mob_pos(m):
         cells = path_centers[m.path_idx]
         d = min(m.distance, m.path_total - 1e-6)
+        d = max(0.0, d) # distance never goes negative in the game
         j = int(d / TILE)
         j = min(j, len(cells) - 1)
         if j + 1 >= len(cells):
@@ -425,13 +488,36 @@ def simulate(data, stage_id, wave, field, seed=7, hp_mult=1.0, use_actives=True,
         return (cells[j][0] + (cells[j + 1][0] - cells[j][0]) * f,
                 cells[j][1] + (cells[j + 1][1] - cells[j][1]) * f)
 
-    def apply_hit(mob, tdef, base_dmg, chained, allow_dodge=True):
-        """Mirror enemy.gd take_damage. Returns effective damage dealt."""
+    def maybe_execute(mob, tdef):
+        """Phase 2 execute: non-boss mob whose HP fell to
+        executeHpPct x max HP dies instantly. Returns True if executed."""
+        if tdef is None or mob.def_.get("isBoss", False) or not mob.alive:
+            return False
+        pct = float(tdef.get("executeHpPct", 0.0))
+        if pct > 0.0 and mob.hp <= pct / 100.0 * mob.hp_max:
+            kill(mob, credit=tdef)
+            return True
+        return False
+
+    def apply_hit(mob, tdef, base_dmg, chained, allow_dodge=True,
+                  apply_status=True, maxhp_bonus=True):
+        """Mirror enemy.gd take_damage. Returns effective damage dealt.
+        Phase 2 additions (all gated on the field being present):
+        curse x(1+curseTakenDamageUp), per-tower defenseDownPct
+        x(1+pct), max-HP% bonus damage, per-tower burn/slow/stun,
+        execute. With no Phase 2 fields the math (and the RNG draw
+        order) is identical to before."""
         nonlocal dmg_dealt
         if not mob.alive:
             return 0.0
         d = mob.def_
         if allow_dodge and rng.random() < float(d.get("dodgeChance", 0.0)):
+            return 0.0
+        if base_dmg <= 0.0:
+            # Zero-damage hit (e.g. a pure zone tower's trigger shot):
+            # no direct damage, but status effects still apply.
+            if apply_status:
+                _apply_status(mob, tdef)
             return 0.0
         dtype = str(tdef.get("damageType", "physical"))
         dmg = base_dmg * (0.5 if chained else 1.0)
@@ -444,8 +530,26 @@ def simulate(data, stage_id, wave, field, seed=7, hp_mult=1.0, use_actives=True,
         dmg = max(dmg, 1.0)
         if mob.def_down > 0.0:
             dmg *= 1.25
+        if mob.def_down_pct_t > 0.0 and mob.def_down_pct > 0.0:
+            dmg *= 1.0 + mob.def_down_pct
+        if mob.curse_t > 0.0 and mob.curse_pct > 0.0:
+            dmg *= 1.0 + mob.curse_pct
         if rng.random() < float(tdef.get("critChance", 0.0)):
             dmg *= 2.0
+        if maxhp_bonus:
+            # Phase 2 max-HP% bonus: added after crit, before shield.
+            # PHASE2-APPROX: flat add-on (no armor/resist on the bonus
+            # itself); reference is hp_max (base HP, shield excluded).
+            if mob.def_.get("isBoss", False):
+                pct = float(tdef.get("bossMaxHpPct",
+                                     float(tdef.get("maxHpPct", 0.0)) / 2.0))
+            else:
+                pct = float(tdef.get("maxHpPct", 0.0))
+            if pct > 0.0:
+                # Pct fields are 0-100 numbers in towers.json (3.9, not
+                # 0.039) — divide by 100. (Sim-extension unit fix,
+                # 2026-12-01: the un-divided form added 390% max HP.)
+                dmg += mob.hp_max * pct / 100.0
         dealt = min(dmg, mob.shield + mob.hp)
         mob.dmg_taken += dealt
         if mob.shield > 0.0:
@@ -454,20 +558,68 @@ def simulate(data, stage_id, wave, field, seed=7, hp_mult=1.0, use_actives=True,
             dmg -= absorbed
         mob.hp -= dmg
         dmg_dealt += dealt
-        for eff in tdef.get("statusEffects", []):
-            if eff == "burn":
-                mob.burn_t = data.burn_seconds
-                mob.burn_dps = data.burn_dps
-            elif eff == "slow":
-                mob.slow_t = data.slow_seconds
-            elif eff == "stun":
-                if rng.random() < float(tdef.get("stunChance", 0.15)):
-                    mob.stun_t = data.stun_seconds
-            elif eff == "defenseDown":
-                mob.def_down = 3.0
+        if apply_status:
+            _apply_status(mob, tdef)
         if mob.hp <= 0.0:
-            kill(mob)
+            kill(mob, credit=tdef)
+        else:
+            maybe_execute(mob, tdef)
         return dealt
+
+    def _apply_status(mob, tdef):
+        """Phase 2 status application for one hit. Field values win
+        over the global defaults; a bare statusEffects entry keeps the
+        old global values. Refresh = overwrite timer (and strength,
+        per patch-plan rule 11a). No RNG draws here except the stun
+        roll, which is drawn exactly as before when no new fields."""
+        cr = mob.control_resist()
+        fx = tdef.get("statusEffects", [])
+        if "burnDps" in tdef:
+            # Per-tower burn: stack model, cap = hitting tower's
+            # burnMaxStacks; at cap only the timer refreshes
+            # (patch-plan rule 11b default policy).
+            # PHASE2-APPROX: stacks are per-mob (not per-source); the
+            # cap applied is the hitting tower's burnMaxStacks.
+            dps = float(tdef.get("burnDps"))
+            secs = float(tdef.get("burnSeconds", data.burn_seconds))
+            mx = int(tdef.get("burnMaxStacks", 1))
+            if mob.burn_stacks < mx:
+                mob.burn_stacks += 1
+                mob.burn_dps += dps
+            mob.burn_t = secs
+            mob.burn_src = tdef
+        elif "burn" in fx:
+            # Legacy global burn: overwrite strength + refresh timer,
+            # exactly as before (patch-plan rule 11a: "세기는 최신
+            # 적용값으로 덮어씀"). Kept separate so the pre-Phase-2
+            # baseline is bit-identical when no burn fields exist.
+            mob.burn_t = data.burn_seconds
+            mob.burn_dps = data.burn_dps
+            mob.burn_stacks = 1
+            mob.burn_src = tdef
+        if "slowPct" in tdef or "slow" in fx:
+            # slowPct is a 0-100 number in towers.json (11.8, not
+            # 0.118); the 0.5 default is the old global fraction.
+            pct = float(tdef.get("slowPct", 50.0)) / 100.0
+            secs = float(tdef.get("slowSeconds", data.slow_seconds))
+            mob.slow_t = secs * (1.0 - cr)
+            mob.slow_pct = pct
+        if "stun" in fx or "stunSeconds" in tdef:
+            if rng.random() < float(tdef.get("stunChance", 0.15)):
+                secs = float(tdef.get("stunSeconds", data.stun_seconds))
+                mob.stun_t = secs * (1.0 - cr)
+        if "defenseDown" in fx:
+            mob.def_down = 3.0
+        if "defenseDownPct" in tdef:
+            # Aura-type towers (auraRadius set) apply via the aura
+            # sweep below, not on hit; direct towers apply on hit.
+            if "auraRadius" not in tdef:
+                # Pct fields are 0-100 numbers in towers.json.
+                mob.def_down_pct = float(tdef.get("defenseDownPct", 0.0)) / 100.0
+                mob.def_down_pct_t = float(tdef.get("defenseDownSeconds", 3.0))
+        if "curseTakenDamageUp" in tdef:
+            mob.curse_pct = float(tdef.get("curseTakenDamageUp", 0.0)) / 100.0
+            mob.curse_t = float(tdef.get("curseSeconds", 3.0))
 
     def damage_all(amount, dtype, burn_dps=0.0, burn_s=0.0, stun_s=0.0, slow_s=0.0):
         for m in list(mobs):
@@ -476,20 +628,30 @@ def simulate(data, stage_id, wave, field, seed=7, hp_mult=1.0, use_actives=True,
             apply_hit(m, {"damageType": dtype, "statusEffects": []}, amount, False,
                       allow_dodge=False)
             if m.alive:
+                cr = m.control_resist()
                 if burn_s > 0.0:
                     m.burn_t = burn_s
                     m.burn_dps = burn_dps
+                    m.burn_stacks = 1
+                    m.burn_src = None
                 if stun_s > 0.0:
-                    m.stun_t = stun_s
+                    m.stun_t = stun_s * (1.0 - cr)
                 if slow_s > 0.0:
-                    m.slow_t = slow_s
+                    m.slow_t = slow_s * (1.0 - cr)
+                    m.slow_pct = 0.5
 
-    def kill(mob):
+    def kill(mob, credit=None):
         nonlocal kills, boss_killed
         if not mob.alive:
             return
         mob.alive = False
         kills += 1
+        if credit is not None:
+            # Phase 2: attribute the kill to the damaging tower so
+            # H-1 kill resources can be counted (informational only).
+            cid = credit.get("id")
+            if cid is not None and "killResourceEvery" in credit:
+                kill_credit[cid] += 1
         if mob.def_.get("isBoss", False):
             boss_killed = True
         # split trait: 2 x e-s1-basic at the same spot (non-boss only).
@@ -526,8 +688,18 @@ def simulate(data, stage_id, wave, field, seed=7, hp_mult=1.0, use_actives=True,
                                float(ad.get("burnDps", 20)), float(ad.get("burnSeconds", 5)))
                 elif kind == "freeze":
                     for m in alive:
-                        m.stun_t = float(ad.get("freezeSeconds", 3))
-                        m.slow_t = float(ad.get("freezeSeconds", 3)) + float(ad.get("slowSeconds", 5))
+                        cr = m.control_resist()
+                        m.stun_t = float(ad.get("freezeSeconds", 3)) * (1.0 - cr)
+                        m.slow_t = (float(ad.get("freezeSeconds", 3))
+                                    + float(ad.get("slowSeconds", 5))) * (1.0 - cr)
+                        m.slow_pct = 0.5
+                elif kind == "timeStop":
+                    # Phase 2 (6-E): whole-field time stop -- enemies
+                    # stop moving for timeStopSeconds. Towers, DoTs and
+                    # spawns keep running (movement freeze only).
+                    dur = float(ad.get("timeStopSeconds",
+                                       a["tower"].def_.get("timeStopSeconds", 1.5)))
+                    time_stop_until = t + dur
                 elif kind == "timeWarp":
                     atk_buff_until = t + float(ad.get("durationSeconds", 10))
                     for tw in towers:
@@ -560,9 +732,12 @@ def simulate(data, stage_id, wave, field, seed=7, hp_mult=1.0, use_actives=True,
                     best, best_prog = m, m.distance
             if best is None:
                 continue
-            spd_mul = tw.aura_as * (2.0 if t < atk_buff_until else 1.0)
+            # Phase 2 self-accel: +selfAccelPct per shot, cap +selfAccelMax.
+            spd_mul = (tw.aura_as * (2.0 if t < atk_buff_until else 1.0)
+                       * (1.0 + tw.accel))
             tw.cooldown = 1.0 / (atk * spd_mul)
             dmg_mult = tw.aura_dmg * (1.0 + 0.10 * tw.enhance)
+            base_dmg = float(tw.def_.get("damage", 0)) * dmg_mult
             chain = int(tw.def_.get("chainTargets", 0))
             if chain > 0:
                 hits = [best]
@@ -581,10 +756,151 @@ def simulate(data, stage_id, wave, field, seed=7, hp_mult=1.0, use_actives=True,
                 cands.sort(key=lambda cm: cm[0])
                 hits += [m for _, m in cands[:chain - 1]]
                 for i, h in enumerate(hits):
-                    apply_hit(h, tw.def_, float(tw.def_.get("damage", 0)) * dmg_mult,
-                              chained=(i > 0))
+                    apply_hit(h, tw.def_, base_dmg, chained=(i > 0))
             else:
-                apply_hit(best, tw.def_, float(tw.def_.get("damage", 0)) * dmg_mult, False)
+                apply_hit(best, tw.def_, base_dmg, False)
+            if "selfAccelPct" in tw.def_:
+                # Pct fields are 0-100 numbers (+3% per shot, cap +60%).
+                tw.accel = min(tw.accel + float(tw.def_.get("selfAccelPct", 0.0)) / 100.0,
+                               float(tw.def_.get("selfAccelMax", 0.0)) / 100.0)
+            if "zoneDps" in tw.def_:
+                # Phase 2 ground zone: created/refreshed at the impact
+                # point on every attack (task assumption).
+                # PHASE2-APPROX: zone dps scales with the same aura +
+                # enhance multiplier as direct damage.
+                tw.zone_pos = mob_pos(best)
+                tw.zone_until = t + float(tw.def_.get("zoneSeconds", 0.0))
+                tw.zone_dps = float(tw.def_.get("zoneDps", 0.0)) * dmg_mult
+                tw.zone_radius = float(tw.def_.get("zoneRadius", 0.0)) * TILE
+                tw.zone_max_stacks = int(tw.def_.get("zoneMaxStacks", 0))
+            if "splashRadius" in tw.def_ and base_dmg > 0.0:
+                # Phase 2 splash (dec-26): linear 100% -> 50% falloff,
+                # no dodge, ground only. Primary target excluded (it
+                # already took the full hit); chained hits do not
+                # re-splash. Splash applies no status effects and no
+                # max-HP% bonus (secondary damage).
+                sr = float(tw.def_.get("splashRadius", 0.0)) * TILE
+                if sr > 0.0:
+                    bx, bz = mob_pos(best)
+                    for m in alive:
+                        if m is best or not m.alive:
+                            continue
+                        if m.def_.get("flying", False):
+                            continue
+                        px, pz = mob_pos(m)
+                        dist = math.hypot(px - bx, pz - bz)
+                        if dist <= sr:
+                            fall = 1.0 - 0.5 * (dist / sr)
+                            apply_hit(m, tw.def_, base_dmg * fall, False,
+                                      allow_dodge=False, apply_status=False,
+                                      maxhp_bonus=False)
+        # Phase 2 summons: burst-fill to summonMax whenever the
+        # cooldown is ready; each minion lives summonDurationSeconds
+        # and attacks at 1.0/s through the take_damage pipeline.
+        # PHASE2-APPROX: burst-fill (all missing minions spawn at
+        # once when the cooldown elapses); minions chase anywhere on
+        # the field (no tower-range limit) and hit the furthest-along
+        # mob, reuse the tower's flying rule, get aura+enhance damage
+        # scaling, and apply no status effects (no summonSlow field
+        # in the contract). Spawn is cooldown-driven, even with no
+        # mobs yet.
+        for tw in towers:
+            if "summonDamage" not in tw.def_:
+                continue
+            smax = int(tw.def_.get("summonMax", 2))
+            sdur = float(tw.def_.get("summonDurationSeconds", 6.0))
+            scd = float(tw.def_.get("summonCooldownSeconds", 12.0))
+            tw.minions = [mn for mn in tw.minions if mn["until"] > t]
+            if len(tw.minions) < smax and t >= tw.next_spawn:
+                for _ in range(smax - len(tw.minions)):
+                    tw.minions.append({"until": t + sdur, "next_atk": t})
+                    summon_stats[tw.def_["id"]]["spawned"] += 1
+                tw.next_spawn = t + scd
+            if not tw.minions or not alive:
+                continue
+            tags = tw.def_.get("tags", [])
+            can_fly = not ("melee" in tags or "ground" in tags)
+            sdmg_mult = tw.aura_dmg * (1.0 + 0.10 * tw.enhance)
+            sdef = {"id": tw.def_["id"],
+                    "damageType": str(tw.def_.get("damageType", "physical")),
+                    "critChance": float(tw.def_.get("critChance", 0.0)),
+                    "statusEffects": []}
+            # PHASE2-APPROX: chasers MOVE to their prey (patch-plan:
+            # "다음 가까운 적 자동 추적"), so they are NOT limited
+            # to the summoner's tower range -- a range-locked model
+            # makes summons worthless whenever greedy placement puts
+            # the summoner off-path. Target = furthest-along mob
+            # anywhere (tower convention); chaser travel time is not
+            # modeled (assumed to reach the target within its life).
+            for mn in tw.minions:
+                if mn["next_atk"] > t:
+                    continue
+                best, best_prog = None, -1.0
+                for m in alive:
+                    if not m.alive:
+                        continue
+                    if m.def_.get("flying", False) and not can_fly:
+                        continue
+                    if m.def_.get("stealth", False) and (t % 6.0) < 2.0:
+                        continue
+                    if m.distance > best_prog:
+                        best, best_prog = m, m.distance
+                if best is None:
+                    mn["next_atk"] = t + 0.5
+                    continue
+                dealt = apply_hit(best, sdef,
+                                  float(tw.def_.get("summonDamage", 0.0)) * sdmg_mult,
+                                  False)
+                summon_stats[tw.def_["id"]]["attacks"] += 1
+                summon_stats[tw.def_["id"]]["dmg"] += dealt
+                mn["next_atk"] = t + 1.0
+        # Phase 2 aura defense-down: towers with auraRadius refresh
+        # the debuff on every mob in radius each tick.
+        for tw in towers:
+            if "auraRadius" not in tw.def_ or "defenseDownPct" not in tw.def_:
+                continue
+            tags = tw.def_.get("tags", [])
+            can_fly = not ("melee" in tags or "ground" in tags)
+            ar = float(tw.def_.get("auraRadius", 0.0)) * TILE
+            pct = float(tw.def_.get("defenseDownPct", 0.0)) / 100.0
+            secs = float(tw.def_.get("defenseDownSeconds", 3.0))
+            for m in alive:
+                if m.def_.get("flying", False) and not can_fly:
+                    continue
+                px, pz = mob_pos(m)
+                if math.hypot(px - tw.pos[0], pz - tw.pos[1]) <= ar:
+                    m.def_down_pct = pct
+                    m.def_down_pct_t = secs
+        # Phase 2 ground-zone ticks: direct HP damage (like burn --
+        # no dodge, no armor/resist/shield), ground only.
+        # PHASE2-APPROX: a mob's overlapping zones are capped at the
+        # largest zoneMaxStacks stated among them (0/unstated = no
+        # cap); highest-dps zones win the cap.
+        live_zones = [tw for tw in towers
+                      if tw.zone_pos is not None and t < tw.zone_until
+                      and tw.zone_dps > 0.0]
+        if live_zones:
+            for m in list(mobs):
+                if not m.alive or m.def_.get("flying", False):
+                    continue
+                px, pz = mob_pos(m)
+                overlapping = [tw for tw in live_zones
+                               if math.hypot(px - tw.zone_pos[0], pz - tw.zone_pos[1])
+                               <= tw.zone_radius]
+                if not overlapping:
+                    continue
+                caps = [o.zone_max_stacks for o in overlapping if o.zone_max_stacks > 0]
+                if caps:
+                    overlapping.sort(key=lambda o: o.zone_dps, reverse=True)
+                    overlapping = overlapping[:max(caps)]
+                for tw in overlapping:
+                    if not m.alive:
+                        break
+                    m.hp -= tw.zone_dps * DT
+                    if m.hp <= 0.0:
+                        kill(m, credit=tw.def_)
+                    else:
+                        maybe_execute(m, tw.def_)
         # mobs step
         heal_rate = sum(float(m.def_.get("healPerSec", 0.0)) for m in alive)
         for m in list(mobs):
@@ -593,8 +909,14 @@ def simulate(data, stage_id, wave, field, seed=7, hp_mult=1.0, use_actives=True,
             if m.burn_t > 0.0:
                 m.burn_t -= DT
                 m.hp -= m.burn_dps * DT
+                if m.burn_t <= 0.0:
+                    m.burn_dps = 0.0
+                    m.burn_stacks = 0
                 if m.hp <= 0.0:
-                    kill(m)
+                    kill(m, credit=m.burn_src)
+                    continue
+                maybe_execute(m, m.burn_src)
+                if not m.alive:
                     continue
             if m.slow_t > 0.0:
                 m.slow_t -= DT
@@ -602,12 +924,35 @@ def simulate(data, stage_id, wave, field, seed=7, hp_mult=1.0, use_actives=True,
                 m.stun_t -= DT
             if m.def_down > 0.0:
                 m.def_down -= DT
+            if m.curse_t > 0.0:
+                m.curse_t -= DT
+                if m.curse_t <= 0.0:
+                    m.curse_pct = 0.0
+            if m.def_down_pct_t > 0.0:
+                m.def_down_pct_t -= DT
+                if m.def_down_pct_t <= 0.0:
+                    m.def_down_pct = 0.0
             regen = float(m.def_.get("regenPerSec", 0.0))
             if regen > 0.0:
                 m.hp = min(m.hp_max, m.hp + regen * m.max_hp * DT)
             if heal_rate > 0.0:
                 m.hp = min(m.hp_max, m.hp + heal_rate * DT)
-            m.distance += m.speed_now() * DT
+            if t < time_stop_until:
+                # Phase 2 (6-E): time stop freezes enemy movement.
+                pass
+            else:
+                spd = m.speed_now()
+                if slow_aura_towers:
+                    # Phase 2 (6-E): slow aura -- move speed
+                    # x(1-slowAuraPct) while in radius. Multiplies
+                    # with the slow-status factor; no resist applies.
+                    px, pz = mob_pos(m)
+                    for tw in slow_aura_towers:
+                        ar = float(tw.def_.get("slowAuraRadius", 0.0)) * TILE
+                        if math.hypot(px - tw.pos[0], pz - tw.pos[1]) <= ar:
+                            # slowAuraPct is a 0-100 number (60, not 0.6).
+                            spd *= 1.0 - float(tw.def_.get("slowAuraPct", 0.0)) / 100.0
+                m.distance += spd * DT
             if m.distance >= m.path_total:
                 m.alive = False
                 m.leaked = True
@@ -632,6 +977,24 @@ def simulate(data, stage_id, wave, field, seed=7, hp_mult=1.0, use_actives=True,
         "field_dps": round(field_raw_dps(data, field)),
         "towers": len(field),
     }
+    # Phase 2 informational outputs (only when the mechanics exist in
+    # the field; never added to the economy or the clear verdict).
+    kill_resources = {}
+    for tid, cnt in kill_credit.items():
+        tdef = data.towers[tid]
+        every = int(tdef.get("killResourceEvery", 0))
+        if every > 0:
+            kill_resources[tid] = (cnt // every) * int(tdef.get("killResourceAmount", 0))
+    if kill_resources:
+        r["kill_resources"] = kill_resources
+        r["kill_resource_kills"] = {tid: kill_credit[tid] for tid in kill_resources}
+    rpw = sum(float(data.towers[tid].get("resourcePerWave", 0.0)) for tid, _ in field)
+    if rpw > 0.0:
+        r["resource_per_wave"] = rpw
+    if summon_stats:
+        r["summons"] = {tid: {"spawned": s["spawned"], "attacks": s["attacks"],
+                              "dmg": round(s["dmg"])}
+                        for tid, s in sorted(summon_stats.items())}
     if trace:
         r["trace"] = {
             "towers": [{"id": tw.def_["id"], "path": tw.path_idx, "cell": tw.cell,

@@ -2586,7 +2586,7 @@ func _build_recipe_rows() -> void:
 					hbox.add_child(_make_symbol_label("+"))
 				first_slot = false
 				hbox.add_child(_recipe_art(str(ing.get("towerId", "")), false))
-				hbox.add_child(_recipe_name_tex(str(ing.get("towerId", "")), str(ing_def.get("name", "")), DesignTokens.TEXT_PRIMARY, false))
+				hbox.add_child(_recipe_name_tex(str(ing.get("towerId", "")), str(ing_def.get("name", "")), DesignTokens.grade_color_for(ing_def), false))
 		hbox.add_child(_make_symbol_label("="))
 		# Reveal rule (hard): the result is shown ONLY if the
 		# player fused it themselves — hidden towers included.
@@ -2594,7 +2594,7 @@ func _build_recipe_rows() -> void:
 		# illustration, no stats.
 		if _gs.discovered_recipes.has(result_id):
 			hbox.add_child(_recipe_art(result_id, false))
-			hbox.add_child(_recipe_name_tex(result_id, str(result_def.get("name", result_id)), DesignTokens.BRASS_LIGHT, true))
+			hbox.add_child(_recipe_name_tex(result_id, str(result_def.get("name", result_id)), DesignTokens.grade_color_for(result_def), true))
 		else:
 			hbox.add_child(_recipe_art(result_id, true))
 			hbox.add_child(_recipe_name_tex("", "???", DesignTokens.TEXT_SECONDARY, true))
@@ -2951,7 +2951,7 @@ func _build_gallery_rows() -> void:
 ## Gemini_Generated_Image_mx4hq6mx4hq6mx4h.jpg): gold-framed card
 ## (dark interior, 2px BRASS border, 6px radius) over a near-black
 ## image area so the pure-black-bg art blends in. Unlocked cards
-## show the illustration + gold name + "N티어 · 원소 · 역할".
+## show the illustration + grade-colored name + "등급 · 원소 · 역할".
 ## Locked cards show the black silhouette with metal chains
 ## draped across the TOP of the image area and a padlock centered
 ## at the BOTTOM — and NO text at all, like the reference. 45 of
@@ -3041,10 +3041,11 @@ func _build_gallery_card(tid: String) -> PanelContainer:
 	vbox.add_child(sub_l)
 	if unlocked:
 		name_l.text = str(tdef.get("name", tid))
-		name_l.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
+		name_l.add_theme_color_override("font_color", DesignTokens.grade_color_for(tdef))
 		var dt: String = str(DAMAGE_TYPE_KR.get(str(tdef.get("damageType", "none")), "보조"))
 		var role: String = str(ROLE_KR.get(str(tdef.get("role", "dealer")), "공격"))
-		sub_l.text = "%d티어 · %s · %s" % [int(tdef.get("tier", 1)), dt, role]
+		sub_l.text = "%s · %s · %s" % [DesignTokens.grade_name(tdef), dt, role]
+		sub_l.add_theme_color_override("font_color", DesignTokens.grade_color_for(tdef))
 	else:
 		# Reference shows NO text on locked cards — leave both
 		# labels empty (they keep their height so unlocked and

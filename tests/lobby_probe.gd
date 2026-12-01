@@ -926,10 +926,10 @@ func _run_gallery_checks(lobby: Control) -> void:
 		if is_unlocked:
 			unlocked_seen += 1
 			_check(art_path.ends_with(".webp") and not art_path.contains("sil_"), "gallery: unlocked card %s shows its illustration (got %s)" % [tid, art_path])
-			_check(name_l != null and str(name_l.text) != "" and str(name_l.text) != "???", "gallery: unlocked card %s shows its gold name (got '%s')" % [tid, str(name_l.text if name_l != null else "none")])
+			_check(name_l != null and str(name_l.text) != "" and str(name_l.text) != "???", "gallery: unlocked card %s shows its name (got '%s')" % [tid, str(name_l.text if name_l != null else "none")])
 			if name_l != null:
-				_check(name_l.get_theme_color("font_color") == DesignTokens.BRASS_LIGHT, "gallery: unlocked card %s name is BRASS_LIGHT gold" % tid)
-			_check(sub_l != null and str(sub_l.text).contains("티어"), "gallery: unlocked card %s shows 'N티어 · 원소 · 역할' (got '%s')" % [tid, str(sub_l.text if sub_l != null else "none")])
+				_check(name_l.get_theme_color("font_color") == DesignTokens.grade_color_for(lobby.data.tower(tid)), "gallery: unlocked card %s name is its grade color (%s)" % [tid, DesignTokens.grade_name(lobby.data.tower(tid))])
+			_check(sub_l != null and str(sub_l.text).begins_with(DesignTokens.grade_name(lobby.data.tower(tid)) + " · "), "gallery: unlocked card %s shows '등급 · 원소 · 역할' (got '%s')" % [tid, str(sub_l.text if sub_l != null else "none")])
 			_check(p.find_child("Chain", true, false) == null, "gallery: unlocked card %s has NO chain overlay" % tid)
 			_check(p.find_child("Padlock", true, false) == null, "gallery: unlocked card %s has NO padlock overlay" % tid)
 		else:

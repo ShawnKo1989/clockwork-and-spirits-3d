@@ -94,6 +94,18 @@ var _dummy_mesh: Mesh = null
 var _dummy_glow_mesh: Mesh = null
 var _dummy_mm_node: MultiMeshInstance3D = null
 var _dummy_glow_mm_node: MultiMeshInstance3D = null
+# --- Phase 2 (2026-12-01): splash / zones / summons / auras / resources ---
+var _zones: Array = [] # Array[Dictionary] {node, center, radius, whole_field, dps, time_left, tower_def}
+var _chasers: Array = [] # Array[Dictionary] {node, tower_key, tower_def, target, time_left, attack_cd}
+var _summon_cooldowns: Dictionary = {} # tower instance_id -> wave_time when the next summon is allowed
+var _self_accel: Dictionary = {} # tower instance_id -> self-accel stacks (4-D; reset each wave)
+var _kill_resource: Dictionary = {} # tower id -> direct-kill count toward killResourceEvery (H-1)
+var _curse_pulse: Dictionary = {} # tower instance_id -> next aura-curse pulse wave_time (2-K)
+# --- Battle recipe book (2026-11-30, user request) ---
+var _recipe_panel: Control = null # recipe-book popup (조합식 button in the select panel)
+var _recipe_vbox: VBoxContainer = null
+var _recipe_built: bool = false
+var _recipe_row_bar_texture: Texture2D = null
 # --- M2: Dark Merchant / Well of Desire ---
 var merchant_threshold: int = 4
 var merchant_available: bool = false
@@ -3185,6 +3197,11 @@ func _build_hud() -> void:
 	_fusion_box = VBoxContainer.new()
 	_fusion_box.add_theme_constant_override("separation", 6)
 	sel_box.add_child(_fusion_box)
+	# 조합식 button (2026-11-30, user request): recipes are hidden
+	# from the tower panel — this opens the recipe book on demand.
+	var recipe_btn: Button = _make_button("조합식", true)
+	recipe_btn.pressed.connect(_open_battle_recipe_book)
+	sel_box.add_child(recipe_btn)
 	# M2: active button — only for towers that have an active (6-tier
 	# and hidden); its label/cooldown are refreshed in _update_hud.
 	_active_button = _make_button("액티브", true)
@@ -3260,6 +3277,9 @@ func _build_hud() -> void:
 	# Settings panel (2026-11-26, ch. 33): same panel as the lobby —
 	# built last in the HUD layer so it draws above the popups.
 	_build_settings_panel(layer)
+	# Battle recipe book (2026-11-30): same popup pattern as the
+	# merchant / well — built last so it draws above everything.
+	_build_recipe_book_panel(layer)
 
 
 ## ---- M2 popups ----
@@ -3285,6 +3305,150 @@ func _popup_panel(layer: CanvasLayer, title_text: String) -> Dictionary:
 	title.text = title_text
 	box.add_child(title)
 	return {"root": root, "box": box}
+
+
+## ---- Battle recipe book (2026-11-30, user request) ----
+## The tower panel no longer shows recipes inline; this popup shows
+## the same 43 recipes as the lobby book, with the same reveal rule
+## (only self-fused results are revealed, the rest silhouette +
+## "???"). Row layout mirrors lobby.gd _build_recipe_rows (same bar
+## texture, art size, name textures, grade colors).
+func _build_recipe_book_panel(layer: CanvasLayer) -> void:
+	var built: Dictionary = _popup_panel(layer, "조합식")
+	_recipe_panel = built["root"]
+	var box: VBoxContainer = built["box"]
+	var info: Label = _make_label()
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.text = "직접 융합해본 조합만 공개됩니다 — 나머지는 실루엣으로 표시됩니다"
+	box.add_child(info)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	scroll.custom_minimum_size = Vector2(1000, 460)
+	box.add_child(scroll)
+	_recipe_vbox = VBoxContainer.new()
+	_recipe_vbox.add_theme_constant_override("separation", 8)
+	_recipe_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_recipe_vbox)
+	var close_btn: Button = _make_button("닫기")
+	close_btn.pressed.connect(func() -> void: _recipe_panel.visible = false)
+	box.add_child(close_btn)
+
+
+func _open_battle_recipe_book() -> void:
+	if _recipe_panel == null:
+		return
+	_recipe_panel.visible = true
+	if not _recipe_built:
+		_build_battle_recipe_rows()
+		_recipe_built = true
+
+
+func _build_battle_recipe_rows() -> void:
+	if _recipe_row_bar_texture == null:
+		_recipe_row_bar_texture = load("res://assets/art/recipe/recipe-row-bar.png") as Texture2D
+	for r in data.recipes:
+		var result_id: String = str(r.get("resultId", ""))
+		var result_def: Dictionary = data.tower(result_id)
+		if str(result_def.get("status", "")) == "proposed":
+			continue
+		var row := Control.new()
+		row.custom_minimum_size = Vector2(0, 86)
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var bar := TextureRect.new()
+		bar.texture = _recipe_row_bar_texture
+		bar.set_anchors_preset(Control.PRESET_FULL_RECT)
+		bar.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		bar.stretch_mode = TextureRect.STRETCH_SCALE
+		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(bar)
+		var hbox := HBoxContainer.new()
+		hbox.set_anchors_preset(Control.PRESET_FULL_RECT)
+		hbox.offset_left = 26.0
+		hbox.offset_right = -26.0
+		hbox.add_theme_constant_override("separation", 8)
+		hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.add_child(hbox)
+		var first_slot: bool = true
+		for ing in r.get("ingredients", []):
+			var ing_def: Dictionary = data.tower(str(ing.get("towerId", "")))
+			if ing_def.is_empty():
+				continue
+			var count: int = int(ing.get("count", 1))
+			for i in range(count):
+				if not first_slot:
+					hbox.add_child(_battle_recipe_symbol("+"))
+				first_slot = false
+				hbox.add_child(_battle_recipe_art(str(ing.get("towerId", "")), false))
+				hbox.add_child(_battle_recipe_name_tex(str(ing.get("towerId", "")), str(ing_def.get("name", "")), DesignTokens.grade_color_for(ing_def), false))
+		hbox.add_child(_battle_recipe_symbol("="))
+		# Reveal rule (hard): the result is shown ONLY if the player
+		# fused it themselves — otherwise silhouette + "???" only.
+		if discovered_recipes.has(result_id):
+			hbox.add_child(_battle_recipe_art(result_id, false))
+			hbox.add_child(_battle_recipe_name_tex(result_id, str(result_def.get("name", result_id)), DesignTokens.grade_color_for(result_def), true))
+		else:
+			hbox.add_child(_battle_recipe_art(result_id, true))
+			hbox.add_child(_battle_recipe_name_tex("", "???", DesignTokens.TEXT_SECONDARY, true))
+		_recipe_vbox.add_child(row)
+
+
+func _battle_recipe_art(tid: String, silhouette: bool) -> TextureRect:
+	var art_stem: String = str(LobbyScript.TOWER_ART.get(tid, ""))
+	var tex_path: String = ""
+	if art_stem != "":
+		if silhouette:
+			tex_path = "res://assets/art/towers/sil_%s.png" % art_stem
+		else:
+			tex_path = "res://assets/art/towers/%s.webp" % art_stem
+	var art := TextureRect.new()
+	if tex_path != "" and ResourceLoader.exists(tex_path):
+		art.texture = load(tex_path) as Texture2D
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	art.custom_minimum_size = Vector2(72, 72)
+	art.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return art
+
+
+## One tower name in a recipe row, as a pre-rendered texture (same
+## assets as the lobby book). White text tinted with modulate — the
+## tower's grade color for ingredients / revealed results, grey for
+## "???". Falls back to a Label if the texture file is missing.
+func _battle_recipe_name_tex(tid: String, text: String, color: Color, bold: bool) -> Control:
+	var stem: String = tid.to_lower() if tid != "" else "unknown"
+	var suffix: String = "-b" if bold else ""
+	var tex_path: String = "res://assets/art/recipe/names/n-%s%s.png" % [stem, suffix]
+	if ResourceLoader.exists(tex_path):
+		var tex: Texture2D = load(tex_path) as Texture2D
+		var tr := TextureRect.new()
+		tr.texture = tex
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tr.custom_minimum_size = tex.get_size() * 0.5
+		tr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		tr.modulate = color
+		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		return tr
+	var l: Label = _make_label()
+	if bold:
+		l.add_theme_font_override("font", FONT_KR_BOLD)
+	l.add_theme_font_size_override("font_size", 18)
+	l.add_theme_color_override("font_color", color)
+	l.text = text
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	return l
+
+
+func _battle_recipe_symbol(text: String) -> Label:
+	var l: Label = _make_label()
+	l.add_theme_font_override("font", FONT_KR_BOLD)
+	l.add_theme_font_size_override("font_size", 24)
+	l.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
+	l.text = text
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	return l
 
 
 func _build_merchant_panel(layer: CanvasLayer) -> void:
@@ -3709,7 +3873,7 @@ func _refresh_bench() -> void:
 		var idx: int = i
 		# Bench item: a MINI GALLERY CARD (2026-11-30, beads round —
 		# user request): the gallery card format as-is — gold frame +
-		# illustration + name + "N티어 · 원소 · 역할" — with only
+		# illustration + name + "등급 · 원소 · 역할" — with only
 		# the ×N stack badge added. The old separate name button is
 		# gone; the card's own name text carries the name (no
 		# duplicates). The whole card is clickable (gui_input on the
@@ -3784,8 +3948,8 @@ func _refresh_bench() -> void:
 			badge.offset_bottom = 17.0
 			badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			img_box.add_child(badge)
-		# Name (gallery: 16px bold gold; mini card: 12px bold gold)
-		# + enhancement level, like the old name button did.
+		# Name (gallery: 16px bold grade color; mini card: 12px bold
+		# grade color) + enhancement level, like the old name button did.
 		# Auto-shrink so long names fit the 84px card width.
 		# PLAIN fonts, no leading trim (2026-12-01): the -7/-6
 		# FontVariation trim shrank the labels to 7/6px under the
@@ -3801,19 +3965,19 @@ func _refresh_bench() -> void:
 		var name_l := _make_label()
 		name_l.add_theme_font_override("font", FONT_KR_BOLD)
 		name_l.add_theme_font_size_override("font_size", _fit_bench_font_size(FONT_KR_BOLD, name_text, 12, 10, 84.0))
-		name_l.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
+		name_l.add_theme_color_override("font_color", DesignTokens.grade_color_for(tdef))
 		name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		name_l.text = name_text
 		vbox.add_child(name_l)
-		# Tier / element / role line, exactly like the gallery card.
+		# Grade / element / role line, exactly like the gallery card.
 		var dt: String = str(LobbyScript.DAMAGE_TYPE_KR.get(str(tdef.get("damageType", "none")), "보조"))
 		var role: String = str(LobbyScript.ROLE_KR.get(str(tdef.get("role", "dealer")), "공격"))
-		var sub_text: String = "%d티어 · %s · %s" % [int(tdef.get("tier", 1)), dt, role]
+		var sub_text: String = "%s · %s · %s" % [DesignTokens.grade_name(tdef), dt, role]
 		var sub_l := _make_label()
 		sub_l.add_theme_font_override("font", FONT_KR)
 		sub_l.add_theme_font_size_override("font_size", _fit_bench_font_size(FONT_KR, sub_text, 10, 8, 84.0))
-		sub_l.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
+		sub_l.add_theme_color_override("font_color", DesignTokens.grade_color_for(tdef))
 		sub_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		sub_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		sub_l.text = sub_text
@@ -4027,7 +4191,7 @@ func _spawn_floater(enemy: Enemy, text: String, color: Color, big: bool) -> void
 	var label := Label3D.new()
 	label.font = FONT_KR_BOLD
 	label.text = text
-	label.font_size = 88 if big else 64
+	label.font_size = 56 if big else 40 # 2026-12-01: floater too big per user (was 88/64); crit keeps the bigger ratio (56/40 = 1.4x vs 88/64 = 1.375x)
 	label.pixel_size = 0.013 if big else 0.011
 	label.modulate = Color(color, 1.0)
 	label.outline_size = 10
@@ -4174,6 +4338,11 @@ func start_wave(early_bonus: int = -1) -> void:
 	spawn_timer = 0.0
 	wave_time = 0.0 # Flutter _waveTime resets per wave (cooldowns/buffs are wave-relative)
 	_atk_buff_until = 0.0
+	# Phase 2: wave-relative per-tower state resets (self-accel stacks,
+	# summon cooldowns, curse-pulse timers are all wave_time-based).
+	_self_accel.clear()
+	_summon_cooldowns.clear()
+	_curse_pulse.clear()
 	merchant_available = false # the merchant leaves when the next wave starts
 	_merchant_leave() # slides out (no-op if he was never here)
 	spawn_events.clear()
@@ -4227,6 +4396,19 @@ func _wave_cleared() -> void:
 	# 6-A dummies never survive the wave — clean them here (and on
 	# stage clear) so they can't leak into the checkpoint.
 	_clear_dummies()
+	# Phase 2: zones and chasers are wave-scoped; per-wave resource
+	# (resourcePerWave on field towers — 5-D's was deleted per 결-12,
+	# so this is a no-op until a tower carries the field again).
+	_clear_zones()
+	_clear_chasers()
+	var res_mana: int = 0
+	for cell in field.keys():
+		var t: Tower = field[cell]
+		if is_instance_valid(t):
+			res_mana += int(t.def.get("resourcePerWave", 0))
+	if res_mana > 0:
+		mana += res_mana
+		_show_message("웨이브 자원 +%d 마력석" % res_mana)
 	var bonus: int = int(data.balance.get("clearBonusBase", 14)) + int(data.balance.get("clearBonusPerWave", 2)) * wave_index
 	mana += bonus
 	sound.play("wave_clear")
@@ -4360,7 +4542,11 @@ func _support_multipliers(tower: Tower) -> Vector2:
 		if str(other.def.get("damageType", "")) != "none":
 			continue
 		var dist_tiles: float = tpos.distance_to(other.global_position) / TILE
-		if dist_tiles <= float(other.def.get("range", 2.0)):
+		# Phase 2: auraRadius (when present) is the buff radius; else
+		# the tower's range, as before. (The damageType gate stays:
+		# every buff tower today is damageType "none", so plan item
+		# 10's gate removal is not needed — 결-18.)
+		if dist_tiles <= float(other.def.get("auraRadius", other.def.get("range", 2.0))):
 			aspd += float(other.def.get("buffAttackSpeed", 0.0))
 			dmg += float(other.def.get("buffDamage", 0.0))
 	return Vector2(aspd, dmg)
@@ -4513,12 +4699,15 @@ func _tick_combat(delta: float) -> void:
 				# level of the tower's CURRENT tier (fusion results
 				# pick up their new tier automatically — the tier is
 				# read from the tower def at fire time, not stored).
-				var spd_mul: float = mult.x * _gimmick_attack_speed_mult(cell) * _tier_upgrade_speed_mult(tower)
+				var spd_mul: float = mult.x * _gimmick_attack_speed_mult(cell) * _tier_upgrade_speed_mult(tower) * _self_accel_mult(tower)
 				if wave_time < _atk_buff_until:
 					spd_mul *= 2.0
 				tower.cooldown = 1.0 / (atk_speed * spd_mul)
 				# S3 altar: +20% damage on altar cells.
 				_fire_tower(tower, target, mult.y * _gimmick_damage_mult(cell))
+				# Phase 2: summon attempt + self-accel stack, once per attack.
+				_try_summon(tower)
+				_note_self_accel(tower)
 	# 6-A Asgard dummies fire with the real 6-A stats (data-driven,
 	# rendered by one MultiMesh — see _spawn_asgard_dummies).
 	if not _dummy_cells.is_empty():
@@ -4537,6 +4726,10 @@ func _tick_combat(delta: float) -> void:
 			# tier-6 upgrade tracks apply to them as well.
 			_dummy_cooldowns[cell] = 1.0 / (float(def6a.get("attackSpeed", 1.2)) * _tier_upgrade_speed_mult_for_tier(6))
 			_fire_at(pos + Vector3(0, 1.5, 0), target, def6a, _tier_upgrade_damage_mult_for_tier(6))
+	# Phase 2 ticks: zones, chasers, aura pulses.
+	_tick_zones(delta)
+	_tick_chasers(delta)
+	_tick_auras(delta)
 
 
 ## Targeting (Flutter CombatService.targetIndex + _findTarget rules):
@@ -4673,6 +4866,9 @@ func _fire_at(muzzle_pos: Vector3, target: Enemy, tower_def: Dictionary, damage_
 		_spawn_hit_effect(target.global_position + Vector3(0, 0.8, 0), DesignTokens.ATTR_SPARK, 0.9, "spark", int(tower_def.get("tier", 1)))
 		for h in hits:
 			_spawn_bolt(muzzle_pos, h.global_position + Vector3(0, 0.8, 0), int(tower_def.get("tier", 1)))
+		# Phase 2: one splash + one zone per attack, centered on the primary target.
+		_fire_splash(target.global_position, tower_def, float(tower_def.get("damage", 0)) * damage_mult, target)
+		_maybe_spawn_zone(target.global_position, tower_def)
 		return
 	var proj: Projectile = Projectile.new()
 	proj.setup(muzzle_pos, target, float(tower_def.get("damage", 0)) * damage_mult, str(tower_def.get("damageType", "physical")), tower_def, self)
@@ -4684,6 +4880,7 @@ func _apply_hit(enemy: Enemy, tower_def: Dictionary, damage_mult: float, chained
 	if chained:
 		base *= 0.5
 	enemy.take_damage(base, str(tower_def.get("damageType", "physical")), tower_def)
+	_note_direct_kill(tower_def, enemy)
 
 
 func _on_projectile_hit(proj: Projectile, target: Enemy) -> void:
@@ -4693,8 +4890,298 @@ func _on_projectile_hit(proj: Projectile, target: Enemy) -> void:
 	var dmg: float = proj.damage
 	# Recompute with the projectile's stored damage (already includes mult).
 	target.take_damage(dmg, proj.damage_type, tower_def)
+	_note_direct_kill(tower_def, target)
 	var color: Color = DesignTokens.element_color(proj.damage_type)
 	_spawn_hit_effect(target.global_position + Vector3(0, 0.7, 0), color, 0.55, proj.damage_type, int(proj.attacker_def.get("tier", 1)))
+	# Phase 2: splash + zone from the impact point.
+	_fire_splash(target.global_position, tower_def, dmg, target)
+	_maybe_spawn_zone(target.global_position, tower_def)
+
+
+# ---------------------------------------------------------------- Phase 2 systems
+## Splash (결-26) / zones / summons (결-22) / self-accel / kill
+## resource / aura pulses. All values are data-driven from
+## towers.json; missing fields mean the system does not trigger.
+
+## ---- Splash: linear falloff 100% -> 50% at the edge, flying excluded.
+func _fire_splash(center: Vector3, tower_def: Dictionary, base_damage: float, exclude: Enemy) -> void:
+	var radius: float = float(tower_def.get("splashRadius", 0.0))
+	if radius <= 0.0 or base_damage <= 0.0:
+		return
+	for e in enemies.duplicate():
+		if e == exclude or not is_instance_valid(e) or not e.alive:
+			continue
+		if bool(e.def.get("flying", false)):
+			continue # splash excludes flying (결-26)
+		var d: float = center.distance_to(e.global_position) / TILE
+		if d > radius:
+			continue
+		var falloff: float = 1.0 - 0.5 * (d / radius)
+		e.take_damage(base_damage * falloff, str(tower_def.get("damageType", "physical")), tower_def)
+		_note_direct_kill(tower_def, e)
+
+
+## ---- Zones: ground DoT at the impact point, ticked in _tick_combat.
+## Damage is direct (no dodge, no armor — like other ground DoT);
+## flying enemies are excluded (결-26). A missing zoneRadius means a
+## whole-field zone (sheet says 광역/전장). Zones are independent
+## instances; zoneMaxStacks has no sheet value anywhere, so no cap
+## is enforced (미결, GDD Ch.43).
+func _maybe_spawn_zone(center: Vector3, tower_def: Dictionary) -> void:
+	var dps: float = float(tower_def.get("zoneDps", 0.0))
+	if dps <= 0.0:
+		return
+	var seconds: float = float(tower_def.get("zoneSeconds", 0.0))
+	if seconds <= 0.0:
+		return
+	var radius: float = float(tower_def.get("zoneRadius", -1.0))
+	var whole_field: bool = radius < 0.0
+	var node := Node3D.new()
+	var world_r: float = 30.0 if whole_field else radius * TILE
+	if whole_field:
+		# Center the disc on the field, not the impact point.
+		node.position = Vector3(float(cols) * TILE / 2.0, 0.08, float(rows) * TILE / 2.0)
+	else:
+		node.position = Vector3(center.x, 0.08, center.z)
+	var disc := MeshInstance3D.new()
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = world_r
+	mesh.bottom_radius = world_r
+	mesh.height = 0.05
+	disc.mesh = mesh
+	var mat := StandardMaterial3D.new()
+	var col: Color = DesignTokens.element_color(str(tower_def.get("damageType", "fire")))
+	mat.albedo_color = Color(col.r, col.g, col.b, 0.28)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.emission_enabled = true
+	mat.emission = col
+	mat.emission_energy_multiplier = 0.6
+	disc.material_override = mat
+	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.add_child(disc)
+	add_child(node)
+	_zones.append({"node": node, "center": center, "radius": radius, "whole_field": whole_field, "dps": dps, "time_left": seconds, "tower_def": tower_def})
+
+
+func _tick_zones(delta: float) -> void:
+	for i in range(_zones.size() - 1, -1, -1):
+		var z: Dictionary = _zones[i]
+		z["time_left"] = float(z["time_left"]) - delta
+		if float(z["time_left"]) <= 0.0:
+			(z["node"] as Node).queue_free()
+			_zones.remove_at(i)
+			continue
+		var tdef: Dictionary = z["tower_def"]
+		var slow_pct: float = float(tdef.get("slowPct", 0.0))
+		var slow_seconds: float = float(tdef.get("slowSeconds", 2.0))
+		for e in enemies.duplicate():
+			if not is_instance_valid(e) or not e.alive:
+				continue
+			if bool(e.def.get("flying", false)):
+				continue
+			if not bool(z["whole_field"]):
+				var d: float = (e.global_position - (z["center"] as Vector3)).length() / TILE
+				if d > float(z["radius"]):
+					continue
+			e.take_direct_damage(float(z["dps"]) * delta)
+			if slow_pct > 0.0 and e.alive:
+				e.apply_slow(slow_seconds, slow_pct / 100.0)
+
+
+func _clear_zones() -> void:
+	for z in _zones:
+		(z["node"] as Node).queue_free()
+	_zones.clear()
+
+
+## ---- Summons (결-22): chasers spawn when the tower fires, up to
+## summonMax, one per summonCooldownSeconds. Attack 1.0/s (the sheet
+## gives no chaser attack speed — plan §2-5 default); move 3 cells/s
+## (implementation default, GDD Ch.43). Retarget nearest on death.
+func _try_summon(tower: Tower) -> void:
+	var tdef: Dictionary = tower.def
+	if not tdef.has("summonMax"):
+		return
+	var key: int = tower.instance_id
+	if wave_time < float(_summon_cooldowns.get(key, 0.0)):
+		return
+	var live: int = 0
+	for c in _chasers:
+		if int(c.get("tower_key", -1)) == key:
+			live += 1
+	if live >= int(tdef.get("summonMax", 2)):
+		return
+	_spawn_chaser(tower)
+	_summon_cooldowns[key] = wave_time + float(tdef.get("summonCooldownSeconds", 10.0))
+
+
+func _spawn_chaser(tower: Tower) -> void:
+	var tdef: Dictionary = tower.def
+	var node := Node3D.new()
+	var mesh_inst := MeshInstance3D.new()
+	var sphere := SphereMesh.new()
+	sphere.radius = 0.35
+	sphere.height = 0.7
+	mesh_inst.mesh = sphere
+	var mat := StandardMaterial3D.new()
+	var col: Color = DesignTokens.element_color(str(tdef.get("damageType", "physical")))
+	mat.albedo_color = col
+	mat.emission_enabled = true
+	mat.emission = col
+	mat.emission_energy_multiplier = 1.6
+	mesh_inst.material_override = mat
+	mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.add_child(mesh_inst)
+	node.position = tower.global_position + Vector3(0.5, 1.0, 0.5)
+	add_child(node)
+	_chasers.append({"node": node, "tower_key": tower.instance_id, "tower_def": tdef, "target": null, "time_left": float(tdef.get("summonDurationSeconds", 6.0)), "attack_cd": 0.0})
+	# 4-F landing stun: stun nearby ground enemies on arrival (radius
+	# 1.5 cells is an implementation default — the sheet gives none).
+	if "stun" in tdef.get("statusEffects", []):
+		for e in enemies:
+			if is_instance_valid(e) and e.alive and not bool(e.def.get("flying", false)):
+				if node.global_position.distance_to(e.global_position) / TILE <= 1.5:
+					e.apply_stun(float(tdef.get("stunSeconds", 0.75)))
+
+
+func _nearest_enemy_to(pos: Vector3, tags: Array) -> Enemy:
+	var best: Enemy = null
+	var best_d: float = 1e9
+	var can_hit_flying: bool = not ("melee" in tags or "ground" in tags)
+	for e in enemies:
+		if not is_instance_valid(e) or not e.alive:
+			continue
+		if bool(e.def.get("flying", false)) and not can_hit_flying:
+			continue
+		if bool(e.def.get("stealth", false)) and fmod(wave_time, 6.0) < 2.0:
+			continue
+		var d: float = pos.distance_to(e.global_position)
+		if d < best_d:
+			best_d = d
+			best = e
+	return best
+
+
+func _tick_chasers(delta: float) -> void:
+	for i in range(_chasers.size() - 1, -1, -1):
+		var c: Dictionary = _chasers[i]
+		var node: Node3D = c["node"] as Node3D
+		c["time_left"] = float(c["time_left"]) - delta
+		if float(c["time_left"]) <= 0.0 or node == null or not is_instance_valid(node):
+			if node != null and is_instance_valid(node):
+				node.queue_free()
+			_chasers.remove_at(i)
+			continue
+		var tdef: Dictionary = c["tower_def"]
+		var target: Enemy = c.get("target", null) as Enemy
+		if target == null or not is_instance_valid(target) or not target.alive:
+			target = _nearest_enemy_to(node.global_position, tdef.get("tags", []))
+			c["target"] = target
+		if target == null:
+			continue
+		var to: Vector3 = target.global_position - node.global_position
+		to.y = 0.0
+		var dist: float = to.length()
+		if dist > 1.2 * TILE:
+			node.global_position += to.normalized() * 3.0 * TILE * delta
+		else:
+			c["attack_cd"] = float(c.get("attack_cd", 0.0)) - delta
+			if float(c["attack_cd"]) <= 0.0:
+				c["attack_cd"] = 1.0
+				# No summonDamage in the data (4-F) = the tower's own damage.
+				var dmg: float = float(tdef.get("summonDamage", tdef.get("damage", 0)))
+				target.take_damage(dmg, str(tdef.get("damageType", "physical")), tdef)
+				_note_direct_kill(tdef, target)
+
+
+func _clear_chasers() -> void:
+	for c in _chasers:
+		var node: Node3D = c["node"] as Node3D
+		if node != null and is_instance_valid(node):
+			node.queue_free()
+	_chasers.clear()
+
+
+## ---- Self-accel (4-D): +selfAccelPct attack speed per attack, up to
+## +selfAccelMax. Stacks live on the tower instance and reset each wave.
+func _self_accel_mult(tower: Tower) -> float:
+	var pct: float = float(tower.def.get("selfAccelPct", 0.0))
+	if pct <= 0.0:
+		return 1.0
+	var stacks: int = int(_self_accel.get(tower.instance_id, 0))
+	var bonus: float = pct * float(stacks)
+	var cap: float = float(tower.def.get("selfAccelMax", 0.0))
+	if cap > 0.0:
+		bonus = minf(bonus, cap)
+	return 1.0 + bonus / 100.0
+
+
+func _note_self_accel(tower: Tower) -> void:
+	var pct: float = float(tower.def.get("selfAccelPct", 0.0))
+	if pct <= 0.0:
+		return
+	var stacks: int = int(_self_accel.get(tower.instance_id, 0))
+	var cap: float = float(tower.def.get("selfAccelMax", 0.0))
+	var max_stacks: int = 1000000
+	if pct > 0.0 and cap > 0.0:
+		max_stacks = int(ceil(cap / pct))
+	_self_accel[tower.instance_id] = mini(stacks + 1, max_stacks)
+
+
+## ---- H-1 kill resource: every killResourceEvery direct-tower kills
+## (hit sites only — zone / charmed / active kills do not count) grant
+## killResourceAmount mana stones. Counter is shared per tower id.
+func _note_direct_kill(tower_def: Dictionary, victim: Enemy) -> void:
+	if victim == null or not is_instance_valid(victim) or victim.alive:
+		return
+	var every: int = int(tower_def.get("killResourceEvery", 0))
+	var amount: int = int(tower_def.get("killResourceAmount", 0))
+	if every <= 0 or amount <= 0:
+		return
+	var tid: String = str(tower_def.get("id", ""))
+	var n: int = int(_kill_resource.get(tid, 0)) + 1
+	if n >= every:
+		mana += amount
+		_show_message("%s: 처치 보상 +%d 마력석" % [str(tower_def.get("name", tid)), amount])
+		n -= every
+		_update_hud()
+	_kill_resource[tid] = n
+
+
+## ---- Aura pulses (tick): 2-K curse aura + 6-E slow aura. Both are
+## passive fields that need a tick because their towers never fire a
+## projectile (2-K damage 0; 6-E attackSpeed 0).
+func _tick_auras(_delta: float) -> void:
+	for cell in field.keys():
+		var tower: Tower = field[cell]
+		if not is_instance_valid(tower):
+			continue
+		var tdef: Dictionary = tower.def
+		# 2-K: curse pulse every ~1s (plan §2-4: 공속 = 저주 적용 주기)
+		# to every enemy inside auraRadius. Direct-hit curse towers
+		# (damage > 0) apply their curse on hit instead.
+		if float(tdef.get("curseTakenDamageUp", 0.0)) > 0.0 and float(tdef.get("damage", 0.0)) <= 0.0:
+			var key: int = tower.instance_id
+			if wave_time >= float(_curse_pulse.get(key, 0.0)):
+				_curse_pulse[key] = wave_time + 1.0
+				var radius: float = float(tdef.get("auraRadius", tdef.get("range", 3.0)))
+				var dur: float = float(tdef.get("curseSeconds", 3.0))
+				for e in enemies:
+					if not is_instance_valid(e) or not e.alive:
+						continue
+					if tower.global_position.distance_to(e.global_position) / TILE <= radius:
+						e.apply_curse(float(tdef.get("curseTakenDamageUp", 0.0)) / 100.0, dur)
+		# 6-E: slow aura — enemies inside range move -slowAuraPct%.
+		# Radius defaults to the tower's range (slowAuraRadius is not
+		# in the sheet). Re-applied every tick (0.5s) while inside.
+		var slow_aura: float = float(tdef.get("slowAuraPct", 0.0))
+		if slow_aura > 0.0:
+			var radius: float = float(tdef.get("slowAuraRadius", tdef.get("range", 5.0)))
+			for e in enemies:
+				if not is_instance_valid(e) or not e.alive:
+					continue
+				if tower.global_position.distance_to(e.global_position) / TILE <= radius:
+					e.apply_slow(0.5, slow_aura / 100.0)
 
 
 # ---------------------------------------------------------------- M2 systems
@@ -4947,12 +5434,13 @@ func _show_scrap_picker() -> void:
 		var idx: int = i
 		# Picker lists STACKS, not duplicate entries: a stack of N
 		# shows "×N" and consuming it decrements the stack by one.
-		var picker_text: String = "%s (T%d)" % [str(tdef.get("name", "?")), int(tdef.get("tier", 1))]
+		var picker_text: String = "%s (%s)" % [str(tdef.get("name", "?")), DesignTokens.grade_name(tdef)]
 		if _bench_enhance_at(i) > 0:
 			picker_text += " 강화 +%d" % _bench_enhance_at(i)
 		if _bench_count_at(i) > 1:
 			picker_text += " ×%d" % _bench_count_at(i)
 		var b: Button = _make_button(picker_text)
+		b.add_theme_color_override("font_color", DesignTokens.grade_color_for(tdef))
 		b.pressed.connect(func() -> void:
 			_scrap_panel.visible = false
 			_activate_selected_active(idx))
@@ -5077,14 +5565,29 @@ func _activate_selected_active(bench_idx: int) -> void:
 					message += " (번개)"
 		"pushback":
 			# H-4 Dimensional Rift Ark: push every enemy back toward
-			# its entrance; bosses half the distance. Progress never
-			# drops below 0.
+			# its entrance; pushbackResist reduces it (결-34/35:
+			# elite 0.5x, mid-boss 0.3x, final boss immune 0x).
+			# Missing field = old behavior (boss 0.5x, others 1.0x).
+			# Progress never drops below 0.
 			var frac: float = float(active.get("pushbackFraction", 0.25))
 			for e in enemies:
 				if not is_instance_valid(e) or not e.alive:
 					continue
-				var back: float = e.path_total * frac * (0.5 if bool(e.def.get("isBoss", false)) else 1.0)
+				var resist: float = float(e.def.get("pushbackResist", 0.5 if bool(e.def.get("isBoss", false)) else 0.0))
+				var back: float = e.path_total * frac * (1.0 - resist)
 				e.distance = maxf(0.0, e.distance - back)
+		"timeStop":
+			# 6-E Chronos: freeze ALL enemies for timeStopSeconds.
+			# Time stop is not a stun — controlResist does not reduce it.
+			for e in enemies:
+				if is_instance_valid(e) and e.alive:
+					e.apply_time_stop(float(active.get("timeStopSeconds", 1.5)))
+		"abyssKernel":
+			# H-5 Belphegor: whole-field damage = maxHpPct of max HP.
+			for e in enemies.duplicate():
+				if not is_instance_valid(e) or not e.alive:
+					continue
+				e.take_direct_damage(e.max_hp * float(active.get("maxHpPct", 0.08)))
 		_:
 			return
 	_active_cooldowns[selected_tower.instance_id] = wave_time + float(active.get("cooldownSeconds", 45))
@@ -5295,19 +5798,110 @@ func _select_bench(idx: int) -> void:
 ## + stats lines as a field tower (plus the ×N count), but no fusion
 ## (fusion anchors on a FIELD tower), no active, no enhance — those
 ## need a placed tower. 배치하기 + 판매 stay.
+## ---- Tower info-panel stat block (2026-11-30, user request) ----
+## Base stats + crit + one effect line per mechanic the tower has.
+## Every number comes straight from towers.json (Phase 2 fields
+## included) — the panel never invents values. Used by both the
+## field-tower and bench-stack selection refreshes.
+func _fmt_num(v: float) -> String:
+	if is_equal_approx(v, roundf(v)):
+		return str(int(roundf(v)))
+	return str(snappedf(v, 0.01))
+
+
+func _tower_stats_text(tdef: Dictionary, enh_lv: int) -> String:
+	var lines: Array = []
+	var dmg: float = float(tdef.get("damage", 0))
+	var aspd: float = float(tdef.get("attackSpeed", 0.0))
+	var rng: float = float(tdef.get("range", 0.0))
+	var crit: float = float(tdef.get("critChance", 0.0))
+	var base: String = "공격력 %s · 공격속도 %s · 사거리 %s" % [_fmt_num(dmg), _fmt_num(aspd), _fmt_num(rng)]
+	if crit > 0.0:
+		base += " · 치명타 %d%%" % int(round(crit * 100.0))
+	lines.append(base)
+	var dt: String = str(LobbyScript.DAMAGE_TYPE_KR.get(str(tdef.get("damageType", "none")), "보조"))
+	var role: String = str(LobbyScript.ROLE_KR.get(str(tdef.get("role", "dealer")), "공격"))
+	var sub: String = "속성 %s · 역할 %s" % [dt, role]
+	if enh_lv > 0:
+		sub += " · 강화 +%d (공격력 +%d%%)" % [enh_lv, enh_lv * 10]
+	lines.append(sub)
+	var chain: int = int(tdef.get("chainTargets", 0))
+	if chain > 0:
+		lines.append("연쇄 %d대상" % chain)
+	if float(tdef.get("splashRadius", 0.0)) > 0.0:
+		lines.append("범위 피해 (반경 %s칸, 외곽 50%%)" % _fmt_num(float(tdef.get("splashRadius", 0.0))))
+	if float(tdef.get("zoneDps", 0.0)) > 0.0:
+		if tdef.has("zoneRadius"):
+			lines.append("장판 초당 %s (지속 %s초, 반경 %s칸)" % [_fmt_num(float(tdef.get("zoneDps", 0.0))), _fmt_num(float(tdef.get("zoneSeconds", 0.0))), _fmt_num(float(tdef.get("zoneRadius", 0.0)))])
+		else:
+			lines.append("장판 초당 %s (지속 %s초, 전장 전체)" % [_fmt_num(float(tdef.get("zoneDps", 0.0))), _fmt_num(float(tdef.get("zoneSeconds", 0.0)))])
+	if float(tdef.get("burnDps", 0.0)) > 0.0 or "burn" in tdef.get("statusEffects", []):
+		var bdps: float = float(tdef.get("burnDps", data.balance.get("burnDps", 3.0)))
+		var bsec: float = float(tdef.get("burnSeconds", data.balance.get("burnSeconds", 3.0)))
+		var bmax: int = int(tdef.get("burnMaxStacks", 1))
+		lines.append("화상 초당 %s (%s초, 최대 %d중첩)" % [_fmt_num(bdps), _fmt_num(bsec), bmax])
+	if "slow" in tdef.get("statusEffects", []) or float(tdef.get("slowPct", 0.0)) > 0.0:
+		var spct: float = float(tdef.get("slowPct", 50.0))
+		var ssec: float = float(tdef.get("slowSeconds", data.balance.get("slowSeconds", 2.0)))
+		lines.append("적 이동속도 -%s%% (%s초)" % [_fmt_num(spct), _fmt_num(ssec)])
+	if "stun" in tdef.get("statusEffects", []):
+		var schance: float = float(tdef.get("stunChance", 0.15))
+		var ssec2: float = float(tdef.get("stunSeconds", data.balance.get("stunSeconds", 1.0)))
+		lines.append("스턴 %d%% 확률 (%s초)" % [int(round(schance * 100.0)), _fmt_num(ssec2)])
+	if float(tdef.get("curseTakenDamageUp", 0.0)) > 0.0:
+		lines.append("저주: 받는 피해 +%s%% (%s초)" % [_fmt_num(float(tdef.get("curseTakenDamageUp", 0.0))), _fmt_num(float(tdef.get("curseSeconds", 3.0)))])
+	if "defenseDown" in tdef.get("statusEffects", []) or float(tdef.get("defenseDownPct", 0.0)) > 0.0:
+		lines.append("방어 -%s%% (%s초)" % [_fmt_num(float(tdef.get("defenseDownPct", 25.0))), _fmt_num(float(tdef.get("defenseDownSeconds", 3.0)))])
+	if tdef.has("summonMax"):
+		var sdam: float = float(tdef.get("summonDamage", dmg))
+		lines.append("소환: %d기 (%s초, 타당 %s)" % [int(tdef.get("summonMax", 2)), _fmt_num(float(tdef.get("summonDurationSeconds", 6.0))), _fmt_num(sdam)])
+	var aura_r: String = _fmt_num(float(tdef.get("auraRadius", rng)))
+	if float(tdef.get("buffAttackSpeed", 0.0)) > 0.0:
+		lines.append("주변 아군 공속 +%s%% (반경 %s칸)" % [_fmt_num(float(tdef.get("buffAttackSpeed", 0.0)) * 100.0), aura_r])
+	if float(tdef.get("buffDamage", 0.0)) > 0.0:
+		lines.append("주변 아군 공격력 +%s%% (반경 %s칸)" % [_fmt_num(float(tdef.get("buffDamage", 0.0)) * 100.0), aura_r])
+	if float(tdef.get("maxHpPct", 0.0)) > 0.0:
+		var mline: String = "타격당 최대체력 %s%% 피해" % _fmt_num(float(tdef.get("maxHpPct", 0.0)))
+		if float(tdef.get("bossMaxHpPct", 0.0)) > 0.0:
+			mline += " (보스 %s%%)" % _fmt_num(float(tdef.get("bossMaxHpPct", 0.0)))
+		lines.append(mline)
+	if float(tdef.get("executeHpPct", 0.0)) > 0.0:
+		lines.append("체력 %s%% 이하 일반몹 즉사" % _fmt_num(float(tdef.get("executeHpPct", 0.0))))
+	if int(tdef.get("killResourceEvery", 0)) > 0:
+		lines.append("처치 %d기당 마력석 +%d" % [int(tdef.get("killResourceEvery", 0)), int(tdef.get("killResourceAmount", 0))])
+	if float(tdef.get("selfAccelPct", 0.0)) > 0.0:
+		lines.append("타격당 공속 +%s%% (최대 +%s%%)" % [_fmt_num(float(tdef.get("selfAccelPct", 0.0))), _fmt_num(float(tdef.get("selfAccelMax", 0.0)))])
+	if int(tdef.get("resourcePerWave", 0)) > 0:
+		lines.append("웨이브당 마력석 +%d" % int(tdef.get("resourcePerWave", 0)))
+	if float(tdef.get("slowAuraPct", 0.0)) > 0.0:
+		lines.append("상시 적 이속 -%d%% 오라 (반경 %s칸)" % [int(round(float(tdef.get("slowAuraPct", 0.0)))), aura_r])
+	var active: Dictionary = tdef.get("active", {})
+	if not active.is_empty():
+		var aline: String = "액티브: %s (재사용 %d초" % [str(active.get("name", "")), int(active.get("cooldownSeconds", 45))]
+		if float(active.get("timeStopSeconds", 0.0)) > 0.0:
+			aline += " · 적 시간정지 %s초" % _fmt_num(float(active.get("timeStopSeconds", 0.0)))
+		if float(active.get("maxHpPct", 0.0)) > 0.0:
+			aline += " · 전장 최대체력 %s%% 피해" % _fmt_num(float(active.get("maxHpPct", 0.0)) * 100.0)
+		if float(active.get("damage", 0.0)) > 0.0:
+			aline += " · 전장 피해 %s" % _fmt_num(float(active.get("damage", 0.0)))
+		if float(active.get("freezeSeconds", 0.0)) > 0.0:
+			aline += " · 빙결 %s초" % _fmt_num(float(active.get("freezeSeconds", 0.0)))
+		if float(active.get("durationSeconds", 0.0)) > 0.0:
+			aline += " · 지속 %s초" % _fmt_num(float(active.get("durationSeconds", 0.0)))
+		aline += ")"
+		lines.append(aline)
+	return "\n".join(lines)
+
+
 func _refresh_bench_selection() -> void:
 	if _selected_bench_idx < 0 or _selected_bench_idx >= bench.size() or _select_name == null:
 		return
 	var tdef: Dictionary = bench[_selected_bench_idx]
 	var enh_lv: int = _bench_enhance_at(_selected_bench_idx)
 	var count: int = _bench_count_at(_selected_bench_idx)
-	_select_name.text = "%s (T%d)%s%s" % [str(tdef.get("name", "?")), int(tdef.get("tier", 1)), (" 강화 +%d" % enh_lv) if enh_lv > 0 else "", (" ×%d" % count) if count > 1 else ""]
-	_select_stats.text = "공격력 %s · 공격속도 %s · 사거리 %s\n속성 %s · 역할 %s%s" % [
-		str(tdef.get("damage", "-")), str(tdef.get("attackSpeed", "-")),
-		str(tdef.get("range", "-")), str(tdef.get("damageType", "-")),
-		str(tdef.get("role", "-")),
-		(" · 강화 +%d (공격력 +%d%%)" % [enh_lv, enh_lv * 10]) if enh_lv > 0 else "",
-	]
+	_select_name.text = "%s (%s)%s%s" % [str(tdef.get("name", "?")), DesignTokens.grade_name(tdef), (" 강화 +%d" % enh_lv) if enh_lv > 0 else "", (" ×%d" % count) if count > 1 else ""]
+	_select_name.add_theme_color_override("font_color", DesignTokens.grade_color_for(tdef))
+	_select_stats.text = _tower_stats_text(tdef, enh_lv)
 	if _enhance_button != null:
 		_enhance_button.visible = false
 	if _active_button != null:
@@ -5439,13 +6033,9 @@ func _refresh_selection() -> void:
 		_sell_button.text = "판매 (+%d 마력석)" % _sell_refund()
 	var tdef: Dictionary = selected_tower.def
 	var enh_lv: int = int(selected_tower.enhance_level)
-	_select_name.text = "%s (T%d)%s" % [str(tdef.get("name", "?")), int(tdef.get("tier", 1)), (" 강화 +%d" % enh_lv) if enh_lv > 0 else ""]
-	_select_stats.text = "공격력 %s · 공격속도 %s · 사거리 %s\n속성 %s · 역할 %s%s" % [
-		str(tdef.get("damage", "-")), str(tdef.get("attackSpeed", "-")),
-		str(tdef.get("range", "-")), str(tdef.get("damageType", "-")),
-		str(tdef.get("role", "-")),
-		(" · 강화 +%d (공격력 +%d%%)" % [enh_lv, enh_lv * 10]) if enh_lv > 0 else "",
-	]
+	_select_name.text = "%s (%s)%s" % [str(tdef.get("name", "?")), DesignTokens.grade_name(tdef), (" 강화 +%d" % enh_lv) if enh_lv > 0 else ""]
+	_select_name.add_theme_color_override("font_color", DesignTokens.grade_color_for(tdef))
+	_select_stats.text = _tower_stats_text(tdef, enh_lv)
 	# M4 gimmick note for the selected tower's cell.
 	var sel_cell: Vector2i = _field_cell_of(selected_tower)
 	var gimmick_note: String = ""
@@ -5502,15 +6092,14 @@ func _refresh_selection() -> void:
 		# One-line label: measured in the Compatibility renderer,
 		# every extra text line on a Button costs ~3 draw calls
 		# (10 two-line buttons pushed the open panel to ~210 draws;
-		# one line reads ~180). The requirement stays in the same
-		# line in parentheses, with " · 부족" when it is missing —
-		# availability is also shown by the ether border / dim state.
+		# one line reads ~180). 2026-11-30 (user): NO recipe is
+		# shown here — only the result name, with " · 부족" when
+		# the ingredients are missing. What the recipe needs lives
+		# in the recipe book (the 조합식 button under this box).
+		# Availability is also shown by the ether border / dim state.
 		var label_text: String = "융합 → %s" % str(result_def.get("name", "?"))
-		if not needs.is_empty():
-			var parts: Array = []
-			for n in needs:
-				parts.append("%s%s" % [str(data.tower(n["id"]).get("name", n["id"])), " x%d" % int(n["count"]) if int(n["count"]) > 1 else ""])
-			label_text += " (%s%s)" % [", ".join(parts), " · 부족" if not available else ""]
+		if not available:
+			label_text += " · 부족"
 		var b: Button = _make_button(label_text)
 		b.clip_text = true
 		b.disabled = not available

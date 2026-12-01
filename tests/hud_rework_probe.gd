@@ -195,7 +195,7 @@ func _run_checks() -> void:
 				art0 = n as TextureRect
 		for lbl in card0.find_children("*", "Label", true, false):
 			var t: String = str((lbl as Label).text)
-			if t.contains("티어"):
+			if t.contains(" · "):
 				sub0 = t
 			elif not t.begins_with("×"):
 				name0 = t
@@ -203,7 +203,7 @@ func _run_checks() -> void:
 		_check(art0 != null and art0.stretch_mode == TextureRect.STRETCH_KEEP_ASPECT_CENTERED,
 			"bench illustration is fit/contain (whole artwork visible)")
 		_check(name0 == "녹슨 태엽", "bench card name is the tower name (got '%s')" % name0)
-		_check(sub0 == "1티어 · 물리 · 공격", "bench card tier/role line matches the gallery (got '%s')" % sub0)
+		_check(sub0 == "커먼 · 물리 · 공격", "bench card grade/role line matches the gallery (got '%s')" % sub0)
 		_check(card0.find_children("*", "Button", true, false).is_empty(),
 			"bench card has no separate name button (name lives on the card)")
 		# 1-G: the illustration round (2026-11-30) gave it art, so
