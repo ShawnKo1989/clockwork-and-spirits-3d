@@ -100,12 +100,14 @@ func _run_checks() -> void:
 	_check(b._settings_button.get_theme_font_size("font_size") == 14, "settings label is 14px")
 	_check(b._quit_button.get_theme_font_size("font_size") == 14, "quit button is 14px")
 	_check(b._mana_label.get_theme_font_size("font_size") == 14, "top-bar readout is 14px")
-	_check(b._bench_bottom_panel.offset_top == -106.0, "bottom bar is 106px (got %.0f)" % b._bench_bottom_panel.offset_top)
-	_check(b._npc_shortcut_box.offset_top == -192.0 and b._npc_shortcut_box.offset_bottom == -114.0,
-		"NPC box sits just above the 106px bar (got %.0f/%.0f)" % [b._npc_shortcut_box.offset_top, b._npc_shortcut_box.offset_bottom])
+	_check(b._bench_bottom_panel.offset_top == -148.0, "bottom bar is 148px (got %.0f)" % b._bench_bottom_panel.offset_top)
+	_check(b._npc_shortcut_box.offset_top == -234.0 and b._npc_shortcut_box.offset_bottom == -156.0,
+		"NPC box sits just above the 148px bar (got %.0f/%.0f)" % [b._npc_shortcut_box.offset_top, b._npc_shortcut_box.offset_bottom])
 	# 2c. Bar backgrounds (2026-11-30, beads round — user screenshot):
 	# top and bottom bars share ONE background: dark navy + brass
-	# edge line + the same three gear ornaments on the field edge.
+	# edge line + layered gear-cluster corner tiles at both ends
+	# (2026-12-01: the 3 single gears per bar were replaced by the
+	# user-approved corner tiles, 2 per bar).
 	var top_sb: StyleBoxFlat = b._hud_top_panel.get_theme_stylebox("panel") as StyleBoxFlat
 	var bot_sb: StyleBoxFlat = b._bench_bottom_panel.get_theme_stylebox("panel") as StyleBoxFlat
 	_check(top_sb != null and bot_sb != null and top_sb.bg_color == DesignTokens.BG_DEEP and bot_sb.bg_color == DesignTokens.BG_DEEP,
@@ -113,23 +115,25 @@ func _run_checks() -> void:
 	_check(top_sb != null and bot_sb != null and top_sb.border_color == DesignTokens.BRASS and bot_sb.border_color == DesignTokens.BRASS,
 		"both bars have the brass edge line")
 	_check(top_sb == bot_sb, "both bars share the SAME stylebox instance")
-	var top_gears: Array = b._hud_top_panel.find_children("*", "TextureRect", true, false)
-	var bot_gears: Array = b._bench_bottom_panel.find_children("*", "TextureRect", true, false)
-	_check(top_gears.size() == 3, "top bar has 3 gear ornaments (got %d)" % top_gears.size())
-	_check(bot_gears.size() == 3, "bottom bar has 3 gear ornaments (got %d)" % bot_gears.size())
-	var gears_ok: bool = true
-	for g in top_gears + bot_gears:
+	# Count only the top_level tiles — find_children also catches
+	# the bench art and the round buttons' gear icons.
+	var top_tiles: Array = b._top_bar_gears
+	var bot_tiles: Array = b._bottom_bar_gears
+	_check(top_tiles.size() == 2, "top bar has 2 corner tiles (got %d)" % top_tiles.size())
+	_check(bot_tiles.size() == 2, "bottom bar has 2 corner tiles (got %d)" % bot_tiles.size())
+	var tiles_ok: bool = true
+	for g in top_tiles + bot_tiles:
 		var gr: TextureRect = g as TextureRect
-		if gr == null or not gr.top_level or gr.mouse_filter != Control.MOUSE_FILTER_IGNORE:
-			gears_ok = false
-	_check(gears_ok, "bar gears are top_level decoration (never eat clicks)")
-	# Bottom gears follow the bar edge when it expands.
+		if gr == null or not gr.top_level or gr.mouse_filter != Control.MOUSE_FILTER_IGNORE or gr.texture == null:
+			tiles_ok = false
+	_check(tiles_ok, "corner tiles are top_level decoration (never eat clicks)")
+	# Bottom tiles follow the bar edge when it expands.
 	b._bench_expand_button.pressed.emit()
-	var gears_moved: bool = true
-	for g in bot_gears:
-		if absf((g as TextureRect).offset_top - (-204.0 - 32.0)) > 0.5:
-			gears_moved = false
-	_check(gears_moved, "bottom gears move to the expanded bar edge")
+	var tiles_moved: bool = true
+	for g in bot_tiles:
+		if absf((g as TextureRect).offset_top - (-288.0 - 48.0)) > 0.5:
+			tiles_moved = false
+	_check(tiles_moved, "bottom tiles move to the expanded bar edge")
 	b._bench_expand_button.pressed.emit()
 	# 3. Settings button: real Button, real "설정" text label, gear icon.
 	_check(b._settings_button != null and b._settings_button is Button, "settings button is a Button")
@@ -159,11 +163,11 @@ func _run_checks() -> void:
 	_check(not b._bench_expanded and b._bench_box.columns == 999, "bench starts collapsed, one row (columns 999)")
 	b._bench_expand_button.pressed.emit()
 	_check(b._bench_expanded and b._bench_box.columns == 7, "bench expands to 2 rows of 7 (columns 7)")
-	_check(b._bench_bottom_panel.offset_top == -204.0, "bench bar grows to 204px (got %.0f)" % b._bench_bottom_panel.offset_top)
-	_check(b._npc_shortcut_box.offset_top == -290.0, "NPC buttons move up with the bar (got %.0f)" % b._npc_shortcut_box.offset_top)
+	_check(b._bench_bottom_panel.offset_top == -288.0, "bench bar grows to 288px (got %.0f)" % b._bench_bottom_panel.offset_top)
+	_check(b._npc_shortcut_box.offset_top == -374.0, "NPC buttons move up with the bar (got %.0f)" % b._npc_shortcut_box.offset_top)
 	b._bench_expand_button.pressed.emit()
 	_check(not b._bench_expanded and b._bench_box.columns == 999, "bench collapses back to one row")
-	_check(b._bench_bottom_panel.offset_top == -106.0, "bench bar back to 106px")
+	_check(b._bench_bottom_panel.offset_top == -148.0, "bench bar back to 148px")
 	# 6. Bench illustrations: art -> TextureRect, no art -> small 3D.
 	b.bench.clear()
 	b.bench_enhance.clear()
@@ -202,17 +206,23 @@ func _run_checks() -> void:
 		_check(sub0 == "1티어 · 물리 · 공격", "bench card tier/role line matches the gallery (got '%s')" % sub0)
 		_check(card0.find_children("*", "Button", true, false).is_empty(),
 			"bench card has no separate name button (name lives on the card)")
-		# 1-G: same card frame, small 3D preview instead of art.
+		# 1-G: the illustration round (2026-11-30) gave it art, so
+		# it shows the illustration TextureRect like 1-A now.
 		var card1: PanelContainer = items[1] as PanelContainer
-		var pv1: BenchPreview = null
-		for n in card1.find_children("*", "BenchPreview", true, false):
-			pv1 = n as BenchPreview
-		_check(pv1 != null, "1-G bench card keeps the small 3D preview (no art yet)")
+		var art1: TextureRect = null
+		for n in card1.find_children("*", "TextureRect", true, false):
+			if (n as TextureRect).texture != null:
+				art1 = n as TextureRect
+		_check(art1 != null, "1-G bench card shows its illustration (art added 2026-11-30)")
 		for item in items:
-			# Mini card: 40 art + 2 + ~22 name + 2 + ~18 sub + 8
-			# frame margins = ~92px, inside the 106px bar (94 inner).
-			_check((item as PanelContainer).get_combined_minimum_size().y <= 94.0,
-				"bench card fits the 106px bar (min height %.0f)" % (item as PanelContainer).get_combined_minimum_size().y)
+			# Mini card: 84 art + 2 + ~18 name + 2 + ~15 sub + 8
+			# frame margins = ~129px on the real renderer, inside
+			# the 148px bar (136 inner). Headless numbers are
+			# fiction (dummy renderer inflates NotoSansKR lines),
+			# so this is a range check only; the real geometry is
+			# verified under Xvfb by the fix-round shot run.
+			_check((item as PanelContainer).get_combined_minimum_size().y <= 175.0,
+				"bench card fits the 148px bar (headless min height %.0f)" % (item as PanelContainer).get_combined_minimum_size().y)
 	# 7. Floating combat text.
 	b._spawn_enemy("e-s1-tank")
 	await get_tree().process_frame

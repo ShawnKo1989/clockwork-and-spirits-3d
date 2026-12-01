@@ -224,13 +224,22 @@ var _mana_label: Label = null
 var _ether_label: Label = null
 var _enhance_label: Label = null # 강화석 count (boss-kill currency)
 var _wave_label: Label = null
-var _lives_label: Label = null
+# Lives moved to the rune HP bar (2026-12-01) — no top-bar label.
 var _prep_label: Label = null
 var _message_label: Label = null
 var _perf_label: Label = null
 var _boss_bar: ProgressBar = null
-var _summon_button: Button = null
-var _start_button: Button = null
+# Round buttons (2026-12-01): Summon (gear icon + full rune ring)
+# and Wave Start (play triangle + ring that drains with the prep
+# timer). RoundButton is a custom Control, not a Button.
+var _summon_button: RoundButton = null
+var _start_button: RoundButton = null
+# Rune HP bar (2026-12-01): the core lives bar above the bottom
+# bar, centered. _rune_bar_height caches the bench bar height the
+# rune bar was last positioned for, so _position_rune_bar only
+# moves it when the bench expands/collapses.
+var _rune_bar: RuneHpBar = null
+var _rune_bar_height: float = -1.0
 # Speed controls (HUD rework 2026-11-30): three drawn-icon buttons —
 # pause / play (x1) / fast-forward (x2/x3). The old "속도 x1" cycle
 # button and the mute button are gone (mute lives in the settings
@@ -254,9 +263,6 @@ var _settings_panel: SettingsPanel = null
 var _well_button: Button = null
 var _merchant_button: Button = null
 var _npc_shortcut_box: VBoxContainer = null # holds the two NPC buttons; moves up when the bench expands
-var _bench_font: FontVariation = null # compact bench-name font (HUD shrink 2026-11-30, built in _build_hud)
-var _bench_font_bold: FontVariation = null # same leading trim, bold — bench mini-card names (2026-11-30)
-var _bench_font_sub: FontVariation = null # same leading trim, lighter — bench mini-card tier/role line (2026-11-30)
 var _quit_button: Button = null # back to lobby (attempt discarded)
 # Expandable bench (HUD rework 2026-11-30): collapsed = one row with
 # horizontal scroll (as before); expanded = 2 rows with vertical
@@ -264,8 +270,8 @@ var _quit_button: Button = null # back to lobby (attempt discarded)
 # = one row, 8 = two rows of 7-8) so _refresh_bench is unchanged.
 var _bench_bottom_panel: PanelContainer = null
 var _hud_top_panel: PanelContainer = null # top bar (bar-background checks + gear ornaments)
-var _bottom_bar_gears: Array = [] # bottom-bar gear ornaments (repositioned on expand/collapse)
-var _top_bar_gears: Array = [] # top-bar gear ornaments (repositioned once after layout)
+var _bottom_bar_gears: Array = [] # bottom-bar corner tiles (repositioned on expand/collapse)
+var _top_bar_gears: Array = [] # top-bar corner tiles (repositioned once after layout)
 var _bench_expand_button: Button = null
 var _bench_expanded: bool = false
 var _bench_box: GridContainer = null
@@ -2814,18 +2820,26 @@ func _make_hud_label() -> Label:
 ## screenshot): BOTH bars use EXACTLY the same background — the
 ## gear-concept treatment from the photo, not a new style. Dark
 ## near-black navy fill (BG_DEEP, like the screenshot's bars) +
-## 1px BRASS edge line + the same three brass gears straddling the
-## field-facing edge (left / center / right, 0° / 30° / 60°).
-## The gears are top_level children of the bar panel (verified by
+## 1px BRASS edge line + layered gear-cluster corner tiles at both
+## ends of each bar (user-approved art, 2026-11-30).
+## The tiles are top_level children of the bar panel (verified by
 ## tests/toplevel_probe: the container layout skips them, their
 ## viewport-relative anchors hold, and they draw UNDER the bar
-## contents because they are added before the content box).
+## contents because they are added before the content box — so they
+## can never cover a button or block a click). Each tile is a
+## 256px corner crop of the approved cluster art with its navy
+## background keyed to transparent, so it blends into the bar fill.
 ## Layout unchanged: decoration only (mouse-filter IGNORE), hanging
-## 32px over the field like the screenshot. One shared stylebox
+## ~48px over the field like the screenshot. One shared stylebox
 ## instance is assigned to both bars, so the two backgrounds are
 ## literally the same resource.
-const BAR_GEAR_PATH := "res://assets/art/gallery/gear-corner.png"
-const BAR_GEAR_SIZE := 64.0
+const BAR_CORNER_TILES := {
+	"top_left": "res://assets/art/lobby-ui/gear-bg-top-left.png",
+	"top_right": "res://assets/art/lobby-ui/gear-bg-top-right.png",
+	"bottom_left": "res://assets/art/lobby-ui/gear-bg-bottom-left.png",
+	"bottom_right": "res://assets/art/lobby-ui/gear-bg-bottom-right.png",
+}
+const BAR_CORNER_SIZE := 96.0
 
 
 func _hud_bar_stylebox() -> StyleBoxFlat:
@@ -2833,30 +2847,24 @@ func _hud_bar_stylebox() -> StyleBoxFlat:
 
 
 func _add_bar_gears(panel: PanelContainer, top_bar: bool) -> void:
-	var tex: Texture2D = load(BAR_GEAR_PATH) as Texture2D
-	# [x anchor, x offset, rotation] — same arrangement on both bars.
-	# Corner gears sit half off the screen edge (like the screenshot's
-	# half-cropped corner gears). NOTE: the left gear still spans
-	# x -20..+44 over the bar, so the mana readout is kept clear by
-	# the gear-clearance spacer at the start of the top_box, not by
-	# the gear offset; the center gear straddles the middle.
-	var spots: Array = [
-		[0.0, -20.0, 0.0],
-		[0.5, -32.0, PI / 6.0],
-		[1.0, -44.0, PI / 3.0],
-	]
-	for s in spots:
+	# Two corner tiles per bar (left + right), centered on the
+	# field-facing edge: top bar -> its bottom edge; bottom bar ->
+	# its top edge (follows the bench height, see
+	# _position_bottom_bar_gears). 8px hangs off the screen edge,
+	# like the screenshot's half-cropped corner gears. The mana
+	# readout is kept clear by the gear-clearance spacer at the
+	# start of the top_box (tiles span x -8..+88).
+	var keys: Array = ["top_left", "top_right"] if top_bar else ["bottom_left", "bottom_right"]
+	for key in keys:
 		var g := TextureRect.new()
-		g.texture = tex
+		g.texture = load(str(BAR_CORNER_TILES[key])) as Texture2D
 		g.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		g.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		g.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		g.top_level = true
-		g.anchor_left = float(s[0])
-		g.anchor_right = float(s[0])
-		# Top bar: gear centered on y=40 (bar bottom edge).
-		# Bottom bar: centered on y=-106 from the viewport bottom
-		# (bar top edge). Viewport-relative: top_level anchors.
+		var left_side: bool = str(key).ends_with("left")
+		g.anchor_left = 0.0 if left_side else 1.0
+		g.anchor_right = 0.0 if left_side else 1.0
 		if top_bar:
 			g.anchor_top = 0.0
 			g.anchor_bottom = 0.0
@@ -2864,47 +2872,50 @@ func _add_bar_gears(panel: PanelContainer, top_bar: bool) -> void:
 			# measured after layout (the bar is ~45px, not 40 — its
 			# content minimum pushes it past the 40px offset).
 			# _position_top_bar_gears() corrects this next frame.
-			g.offset_top = 40.0 - BAR_GEAR_SIZE * 0.5
-			g.offset_bottom = 40.0 + BAR_GEAR_SIZE * 0.5
+			g.offset_top = 40.0 - BAR_CORNER_SIZE * 0.5
+			g.offset_bottom = 40.0 + BAR_CORNER_SIZE * 0.5
 			_top_bar_gears.append(g)
 		else:
 			g.anchor_top = 1.0
 			g.anchor_bottom = 1.0
-			# Edge follows the bench bar height (106 collapsed /
-			# 204 expanded); _position_bottom_bar_gears() keeps it
+			# Edge follows the bench bar height (148 collapsed /
+			# 288 expanded); _position_bottom_bar_gears() keeps it
 			# in sync when the bar grows — see _set_bench_expanded.
-			g.offset_top = -BENCH_BAR_COLLAPSED - BAR_GEAR_SIZE * 0.5
-			g.offset_bottom = -BENCH_BAR_COLLAPSED + BAR_GEAR_SIZE * 0.5
+			g.offset_top = -BENCH_BAR_COLLAPSED - BAR_CORNER_SIZE * 0.5
+			g.offset_bottom = -BENCH_BAR_COLLAPSED + BAR_CORNER_SIZE * 0.5
 			_bottom_bar_gears.append(g)
-		g.offset_left = float(s[1])
-		g.offset_right = float(s[1]) + BAR_GEAR_SIZE
-		g.pivot_offset = Vector2(BAR_GEAR_SIZE * 0.5, BAR_GEAR_SIZE * 0.5)
-		g.rotation = float(s[2])
+		if left_side:
+			g.offset_left = -8.0
+			g.offset_right = -8.0 + BAR_CORNER_SIZE
+		else:
+			g.offset_left = 8.0 - BAR_CORNER_SIZE
+			g.offset_right = 8.0
 		panel.add_child(g)
 
 
-## Keep the bottom-bar gears straddling the bar's top edge when the
-## bench expands (204px) or collapses (106px). Called from
-## _set_bench_expanded.
+## Keep the bottom-bar corner tiles straddling the bar's top edge
+## when the bench expands (288px) or collapses (148px). Called
+## from _set_bench_expanded.
 func _position_bottom_bar_gears() -> void:
 	var edge: float = BENCH_BAR_EXPANDED if _bench_expanded else BENCH_BAR_COLLAPSED
 	for g in _bottom_bar_gears:
 		if is_instance_valid(g):
-			(g as TextureRect).offset_top = -edge - BAR_GEAR_SIZE * 0.5
-			(g as TextureRect).offset_bottom = -edge + BAR_GEAR_SIZE * 0.5
+			(g as TextureRect).offset_top = -edge - BAR_CORNER_SIZE * 0.5
+			(g as TextureRect).offset_bottom = -edge + BAR_CORNER_SIZE * 0.5
 
 
-## Center the top-bar gears on the bar's REAL bottom edge (measured
-## after layout — the bar is ~45px tall, its content minimum pushes
-## it past the 40px offset). Called deferred from _build_hud.
+## Center the top-bar corner tiles on the bar's REAL bottom edge
+## (measured after layout — the bar is ~45px tall, its content
+## minimum pushes it past the 40px offset). Called deferred from
+## _build_hud.
 func _position_top_bar_gears() -> void:
 	if _hud_top_panel == null:
 		return
 	var edge: float = _hud_top_panel.size.y
 	for g in _top_bar_gears:
 		if is_instance_valid(g):
-			(g as TextureRect).offset_top = edge - BAR_GEAR_SIZE * 0.5
-			(g as TextureRect).offset_bottom = edge + BAR_GEAR_SIZE * 0.5
+			(g as TextureRect).offset_top = edge - BAR_CORNER_SIZE * 0.5
+			(g as TextureRect).offset_bottom = edge + BAR_CORNER_SIZE * 0.5
 
 
 ## Bench mini gallery card frame (2026-11-30): same colors as the
@@ -2926,33 +2937,18 @@ func _bench_card_stylebox() -> StyleBoxFlat:
 func _build_hud() -> void:
 	var layer: CanvasLayer = CanvasLayer.new()
 	add_child(layer)
-	# Compact bench-name font (HUD shrink 2026-11-30): Godot reports
-	# a 48px line height for 16px NotoSansKR (FreeType says 23px —
-	# the extra leading is real in-game), so a plain 14px button is
-	# 54px tall and the bench item never fits the bar. A FontVariation
-	# with -10px top/bottom spacing trims the excess leading only:
-	# line 22px at 14px, still above the ~21px true glyph extent, so
-	# nothing clips. Verified in-scene (probe): 54px -> 34px.
-	if _bench_font == null:
-		_bench_font = FontVariation.new()
-		_bench_font.base_font = FONT_KR
-		_bench_font.spacing_top = -10
-		_bench_font.spacing_bottom = -10
-	if _bench_font_bold == null:
-		_bench_font_bold = FontVariation.new()
-		_bench_font_bold.base_font = FONT_KR_BOLD
-		# -7px leading (line 22px at 12px): the -10px trim used for
-		# the old name button overflowed the glyph extent and the
-		# name/sub lines collided in the render. 22px clears the
-		# ~19px true extent with margin, like the 14px button did.
-		_bench_font_bold.spacing_top = -7
-		_bench_font_bold.spacing_bottom = -7
-	if _bench_font_sub == null:
-		_bench_font_sub = FontVariation.new()
-		_bench_font_sub.base_font = FONT_KR
-		# -6px leading (line 18px at 10px) for the same reason.
-		_bench_font_sub.spacing_top = -6
-		_bench_font_sub.spacing_bottom = -6
+	# Bench mini-card fonts (2026-12-01): the labels use PLAIN
+	# fonts at their natural lines (~21px name / ~18px sub on the
+	# real renderer). An earlier FontVariation leading trim
+	# (-10/-7/-6, from the 2026-11-30 HUD shrink) is GONE: the
+	# trims shrank the labels to 7/6px under the real renderer —
+	# below the ~12/10px glyph extent — so the name/sub lines
+	# collided in the render. (Headless probes reported 22/18px
+	# lines only because the dummy renderer inflates NotoSansKR
+	# line heights ~3x; the 48px-at-16px figure in the old comment
+	# was the same headless artifact.) The card is ~135px tall
+	# and still fits the 148px bar. Do not re-add a negative trim
+	# without checking the REAL render, not the headless numbers.
 
 	# Top bar — the SAME shared bar background as the bottom bar
 	# (2026-11-30, beads round): one stylebox instance + the same
@@ -2969,15 +2965,15 @@ func _build_hud() -> void:
 	var top_box: HBoxContainer = HBoxContainer.new()
 	top_box.add_theme_constant_override("separation", 16)
 	top.add_child(top_box)
-	# Gear-clearance spacer (illustration round 2026-11-30): the
-	# left corner gear spans x -20..+44 over the bar, so without
-	# this it covers "마력" of the mana readout ("석 15" in the
-	# beads-round render). 32px + the 12px stylebox margin + 16px
-	# separation puts the readout at x=60, 16px clear of the gear
-	# edge. Top-bar only: the shared bar stylebox (and the bottom
-	# bar) is untouched, and the gears stay symmetric.
+	# Gear-clearance spacer (illustration round 2026-11-30, widened
+	# 2026-12-01): the left corner tile spans x -8..+88 over the
+	# bar, so without this it covers "마력" of the mana readout.
+	# 76px + the 12px stylebox margin + 16px separation puts the
+	# readout at x=104, 16px clear of the tile edge. Top-bar only:
+	# the shared bar stylebox (and the bottom bar) is untouched,
+	# and the tiles stay symmetric.
 	var gear_clear: Control = Control.new()
-	gear_clear.custom_minimum_size = Vector2(32, 1)
+	gear_clear.custom_minimum_size = Vector2(76, 1)
 	top_box.add_child(gear_clear)
 	_mana_label = _make_hud_label()
 	_mana_label.add_theme_color_override("font_color", DesignTokens.MANA)
@@ -2986,12 +2982,10 @@ func _build_hud() -> void:
 	_enhance_label = _make_hud_label()
 	_enhance_label.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
 	_wave_label = _make_hud_label()
-	_lives_label = _make_hud_label()
 	top_box.add_child(_mana_label)
 	top_box.add_child(_ether_label)
 	top_box.add_child(_enhance_label)
 	top_box.add_child(_wave_label)
-	top_box.add_child(_lives_label)
 	var spacer: Control = Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_box.add_child(spacer)
@@ -3060,15 +3054,13 @@ func _build_hud() -> void:
 	layer.add_child(_perf_label)
 
 	# Bottom bar: summon / start wave / prep / bench.
-	# Height 106 (HUD shrink 2026-11-30, was 118): room for the 56px
-	# bench illustrations + compact name buttons (92px item vs 94px
-	# inner height — the old 84px previews + 60px buttons overflowed
-	# the bar by ~28px and the name buttons clipped off-screen).
+	# Height 148 (2026-12-01, was 106): room for the portrait mini
+	# gallery cards (~136px tall: 84px art + name + tier line).
 	var bottom: PanelContainer = PanelContainer.new()
 	bottom.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	bottom.offset_top = -BENCH_BAR_COLLAPSED
 	# Bottom bar — the SAME shared bar background as the top bar
-	# (one stylebox instance, same gears). See _hud_bar_stylebox.
+	# (one stylebox instance, same corner tiles). See _hud_bar_stylebox.
 	bottom.add_theme_stylebox_override("panel", bar_sb)
 	layer.add_child(bottom)
 	_add_bar_gears(bottom, false)
@@ -3076,10 +3068,26 @@ func _build_hud() -> void:
 	var bottom_box: HBoxContainer = HBoxContainer.new()
 	bottom_box.add_theme_constant_override("separation", 9)
 	bottom.add_child(bottom_box)
-	_summon_button = _make_button("소환 (30 마력석)", false, HUD_FONT_SIZE)
+	# Round buttons (2026-12-01, user-approved designs): Summon is
+	# a brass circle with a gear + "소환" + "30 마력석" and a full
+	# glowing rune ring; Wave Start is the same circle with a play
+	# triangle + "웨이브 시작" and a ring that drains with the prep
+	# timer (ring_fraction is set in _update_hud). They stay
+	# circular — SHRINK_CENTER in both bench modes.
+	_summon_button = RoundButton.new()
+	_summon_button.title = "소환"
+	_summon_button.subtitle = "30 마력석"
+	_summon_button.icon_kind = "gear"
+	_summon_button.ring_fraction = -1.0
+	_summon_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_summon_button.pressed.connect(_on_summon_pressed)
 	bottom_box.add_child(_summon_button)
-	_start_button = _make_button("웨이브 시작", true, HUD_FONT_SIZE) # primary: brass
+	_start_button = RoundButton.new()
+	_start_button.title = "웨이브 시작"
+	_start_button.subtitle = ""
+	_start_button.icon_kind = "play"
+	_start_button.ring_fraction = 1.0
+	_start_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_start_button.pressed.connect(_on_start_wave_pressed)
 	bottom_box.add_child(_start_button)
 	_prep_label = _make_label()
@@ -3105,7 +3113,7 @@ func _build_hud() -> void:
 	_bench_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_bench_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_bench_scroll.size_flags_vertical = Control.SIZE_FILL
-	_bench_scroll.custom_minimum_size = Vector2(120, 92)
+	_bench_scroll.custom_minimum_size = Vector2(120, 136)
 	bottom_box.add_child(_bench_scroll)
 	_bench_box = GridContainer.new()
 	_bench_box.columns = 999
@@ -3132,6 +3140,21 @@ func _build_hud() -> void:
 	_merchant_button = _make_button("어둠의 상인", false, HUD_FONT_SIZE)
 	_merchant_button.pressed.connect(_on_merchant_button_pressed)
 	_npc_shortcut_box.add_child(_merchant_button)
+
+	# Rune HP bar (2026-12-01, user-approved design): the core lives
+	# bar, centered just above the bottom bar and slightly
+	# overlapping its top edge. It takes over the lives display
+	# that used to be a number in the top bar. Mouse-ignore, so it
+	# never blocks bench clicks. Positioned by _position_rune_bar
+	# (follows the bench bar height on expand/collapse).
+	_rune_bar = RuneHpBar.new()
+	_rune_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_rune_bar.offset_left = -430
+	_rune_bar.offset_right = 430
+	_rune_bar.offset_top = -BENCH_BAR_COLLAPSED - 58
+	_rune_bar.offset_bottom = -BENCH_BAR_COLLAPSED + 8
+	layer.add_child(_rune_bar)
+	_rune_bar_height = BENCH_BAR_COLLAPSED
 
 	# Selection panel (right side, hidden until a tower is selected).
 	# Responsive: width follows the viewport (30%, clamped 320-460)
@@ -3475,13 +3498,14 @@ func _on_merchant_button_pressed() -> void:
 
 
 ## ---- Expandable bench (HUD rework 2026-11-30) ----
-## Collapsed: bar 106px, one row, horizontal scroll (the old layout).
-## Expanded: bar 204px, two rows of 7, vertical scroll. The NPC
-## shortcut buttons move up by the same 98px so the bar never covers
+## Collapsed: bar 148px, one row, horizontal scroll (the old layout).
+## Expanded: bar 288px, two rows of 7, vertical scroll. The NPC
+## shortcut buttons move up by the same 140px so the bar never covers
 ## them. GridContainer reflows on its own — no bench rebuild needed.
-## (HUD shrink 2026-11-30: 118/214 -> 106/204.)
-const BENCH_BAR_COLLAPSED: float = 106.0
-const BENCH_BAR_EXPANDED: float = 204.0
+## (2026-12-01: 106/204 -> 148/288 — the mini gallery cards are now
+## portrait at the gallery-card ratio, ~136px tall each.)
+const BENCH_BAR_COLLAPSED: float = 148.0
+const BENCH_BAR_EXPANDED: float = 288.0
 ## NPC shortcut box geometry (HUD shrink 2026-11-30): two 36px
 ## buttons + 6px separation = 78px tall, 8px above the bench bar.
 const NPC_BOX_HEIGHT: float = 78.0
@@ -3496,6 +3520,7 @@ func _on_bench_expand_pressed() -> void:
 func _set_bench_expanded(expanded: bool) -> void:
 	_bench_expanded = expanded
 	_position_bottom_bar_gears()
+	_position_rune_bar()
 	if _bench_bottom_panel != null:
 		_bench_bottom_panel.offset_top = -BENCH_BAR_EXPANDED if expanded else -BENCH_BAR_COLLAPSED
 	if _bench_expand_button != null:
@@ -3518,10 +3543,12 @@ func _set_bench_expanded(expanded: bool) -> void:
 		_npc_shortcut_box.offset_top = -bar - NPC_BOX_GAP - NPC_BOX_HEIGHT
 		_npc_shortcut_box.offset_bottom = -bar - NPC_BOX_GAP
 	# Side controls keep their collapsed height when the bar grows:
-	# otherwise summon / start / expand stretch to the full 204px
-	# and look broken. SHRINK_CENTER + a 106px minimum keeps them
-	# exactly as tall as in the collapsed bar, centered vertically.
-	for c in [_summon_button, _start_button, _bench_expand_button, _prep_label]:
+	# otherwise the expand button / prep label stretch to the full
+	# 288px and look broken. SHRINK_CENTER + a 148px minimum keeps
+	# them exactly as tall as in the collapsed bar, centered
+	# vertically. (The round summon/start buttons are NOT in this
+	# loop — they are circular and stay SHRINK_CENTER in both modes.)
+	for c in [_bench_expand_button, _prep_label]:
 		if c == null:
 			continue
 		if expanded:
@@ -3530,6 +3557,21 @@ func _set_bench_expanded(expanded: bool) -> void:
 		else:
 			c.size_flags_vertical = Control.SIZE_FILL
 			c.custom_minimum_size = Vector2(c.custom_minimum_size.x, 0)
+
+
+## Rune HP bar position (2026-12-01): centered above the bottom
+## bar, overlapping its top edge by 8px. Called from
+## _set_bench_expanded and from _update_hud (the cached height
+## makes the per-frame call a no-op unless the bar moved).
+func _position_rune_bar() -> void:
+	if _rune_bar == null:
+		return
+	var bar: float = BENCH_BAR_EXPANDED if _bench_expanded else BENCH_BAR_COLLAPSED
+	if is_equal_approx(bar, _rune_bar_height):
+		return
+	_rune_bar_height = bar
+	_rune_bar.offset_top = -bar - 58
+	_rune_bar.offset_bottom = -bar + 8
 
 
 ## HP-bar toggle, read live from GameState (default ON when there
@@ -3587,9 +3629,11 @@ func _update_hud() -> void:
 		_enhance_label.text = "강화석 %d" % enhance_stones
 	var total_waves: int = int(stage.get("totalWaves", 10))
 	_wave_label.text = "웨이브 %d / %d" % [maxi(wave_index, 1), total_waves] if wave_index > 0 else "웨이브 - / %d" % total_waves
-	_lives_label.text = "생명 %d" % lives
-	# Lives turn danger when low (guide ch. 5 meaning colors).
-	_lives_label.add_theme_color_override("font_color", DesignTokens.DANGER if lives <= 5 else DesignTokens.TEXT_PRIMARY)
+	# Lives live on the rune HP bar now (2026-12-01): it sits just
+	# above the bottom bar and shows "체력 P% · HP / 1000".
+	if _rune_bar != null:
+		_rune_bar.set_state(lives, 20, prep_time_left, phase)
+		_position_rune_bar()
 	# Boss HP bar (ch. 10.2/12): shown while a boss is alive.
 	if _boss_bar != null:
 		var boss: Enemy = null
@@ -3610,7 +3654,19 @@ func _update_hud() -> void:
 		_prep_label.text = ""
 	_summon_button.disabled = mana < int(data.balance.get("summonCost", 30)) or phase == "won" or phase == "lost"
 	_start_button.disabled = phase != "prep"
-	_start_button.text = "웨이브 시작" if phase == "prep" else ("전투 중" if phase == "fighting" else "—")
+	# Round Wave Start button (2026-12-01): the rune ring drains
+	# with the prep timer (clockwise from the top); the subtitle
+	# shows the remaining time as a percentage, matching the design.
+	if phase == "prep":
+		var frac: float = clampf(prep_time_left / PREP_SECONDS, 0.0, 1.0)
+		_start_button.ring_fraction = frac
+		_start_button.subtitle = "%d%%" % int(round(100.0 * frac))
+	elif phase == "fighting":
+		_start_button.ring_fraction = 0.0
+		_start_button.subtitle = "전투 중"
+	else:
+		_start_button.ring_fraction = 0.0
+		_start_button.subtitle = ""
 	# NPC shortcut buttons (HUD rework 2026-11-30): the merchant button
 	# is greyed out until the merchant is on the map; the well is
 	# always usable. _update_hud runs every frame in prep/fighting,
@@ -3628,6 +3684,18 @@ func _update_hud() -> void:
 		else:
 			_active_button.text = "액티브: %s" % _active_name
 			_active_button.disabled = phase != "fighting"
+
+
+## Bench mini-card text fit (2026-12-01): shrink the font from
+## base_size down to min_size until the text fits max_width (the
+## card's 84px inner width), so long names ("게틀링 발리스타",
+## "강철 톱니 강화 +5") never overflow the gold frame. Measured
+## with the actual font — no guessing from character counts.
+func _fit_bench_font_size(font: Font, text: String, base_size: int, min_size: int, max_width: float) -> int:
+	var size: int = base_size
+	while size > min_size and font.get_string_size(text, HORIZONTAL_ALIGNMENT_CENTER, -1, size).x > max_width:
+		size -= 1
+	return size
 
 
 func _refresh_bench() -> void:
@@ -3649,14 +3717,20 @@ func _refresh_bench() -> void:
 		# panel) / placing / selling all work exactly as before.
 		# The illustration is fit/contain (KEEP_ASPECT_CENTERED) —
 		# the full 600x600 artwork shows, nothing cropped.
-		# Towers without art (the 6 new ones) keep the small 3D
-		# preview inside the same card frame.
-		# Size: 40 art + 2 + ~22 name + 2 + ~18 sub + 8 frame
-		# margins = ~92px, inside the 106px bar (94 inner); two
-		# rows = 190px inside the expanded 204px bar (192 inner).
-		# The name/sub fonts use a LIGHT leading trim (-7/-6): the
-		# -10/-8 trim overflowed the glyph extent and the two lines
-		# collided in the render.
+		# PORTRAIT ratio (2026-12-01, user: the expanded bench
+		# squeezed the landscape cards): the card keeps the gallery
+		# card's own portrait ratio, only smaller — 84px square art
+		# + name + tier line, ~100px wide / ~135px tall. The bar
+		# grew to 148px (collapsed) / 288px (expanded) so the cards
+		# fit without squishing. Name/sub fonts auto-shrink
+		# (_fit_bench_font_size) so long names never overflow the
+		# gold frame. Plain fonts, no leading trim: the old -7/-6
+		# FontVariation trim shrank the labels below the glyph
+		# extent under the real renderer and the two lines
+		# collided (see the name/sub code below).
+		# Size: 84 art + 2 + ~21 name + 2 + ~18 sub + 8 frame
+		# margins = ~135px, inside the 148px bar (136 inner); two
+		# rows = 276px inside the expanded 288px bar (276 inner).
 		var item := PanelContainer.new()
 		item.add_theme_stylebox_override("panel", _bench_card_stylebox())
 		item.gui_input.connect(func(ev: InputEvent) -> void:
@@ -3667,8 +3741,10 @@ func _refresh_bench() -> void:
 		vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		item.add_child(vbox)
 		# Art area (near-black, like the gallery image area).
+		# Square 84x84: the tower art is square, so the portrait
+		# card shows it undistorted at full width.
 		var img_box := Control.new()
-		img_box.custom_minimum_size = Vector2(64, 40)
+		img_box.custom_minimum_size = Vector2(84, 84)
 		img_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		vbox.add_child(img_box)
 		var img_bg := PanelContainer.new()
@@ -3687,7 +3763,7 @@ func _refresh_bench() -> void:
 			img_box.add_child(art)
 		else:
 			var preview := BenchPreview.new()
-			preview.setup(tdef, Vector2i(64, 40))
+			preview.setup(tdef, Vector2i(84, 84))
 			preview.set_anchors_preset(Control.PRESET_CENTER)
 			preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			img_box.add_child(preview)
@@ -3710,15 +3786,21 @@ func _refresh_bench() -> void:
 			img_box.add_child(badge)
 		# Name (gallery: 16px bold gold; mini card: 12px bold gold)
 		# + enhancement level, like the old name button did.
+		# Auto-shrink so long names fit the 84px card width.
+		# PLAIN fonts, no leading trim (2026-12-01): the -7/-6
+		# FontVariation trim shrank the labels to 7/6px under the
+		# real renderer — below the ~12/10px glyph extent — so the
+		# name/sub glyphs collided in the render. (The trim looked
+		# right in headless probes only because the dummy renderer
+		# reports NotoSansKR line heights ~3x the real ones.)
+		# Natural lines are ~21/18px on the real renderer, so the
+		# card is ~135px tall and still fits the 148px bar.
 		var name_text: String = str(tdef.get("name", "?"))
 		if _bench_enhance_at(i) > 0:
 			name_text += " 강화 +%d" % _bench_enhance_at(i)
 		var name_l := _make_label()
-		if _bench_font_bold != null:
-			name_l.add_theme_font_override("font", _bench_font_bold)
-		else:
-			name_l.add_theme_font_override("font", FONT_KR_BOLD)
-		name_l.add_theme_font_size_override("font_size", 12)
+		name_l.add_theme_font_override("font", FONT_KR_BOLD)
+		name_l.add_theme_font_size_override("font_size", _fit_bench_font_size(FONT_KR_BOLD, name_text, 12, 10, 84.0))
 		name_l.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
 		name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3727,14 +3809,14 @@ func _refresh_bench() -> void:
 		# Tier / element / role line, exactly like the gallery card.
 		var dt: String = str(LobbyScript.DAMAGE_TYPE_KR.get(str(tdef.get("damageType", "none")), "보조"))
 		var role: String = str(LobbyScript.ROLE_KR.get(str(tdef.get("role", "dealer")), "공격"))
+		var sub_text: String = "%d티어 · %s · %s" % [int(tdef.get("tier", 1)), dt, role]
 		var sub_l := _make_label()
-		if _bench_font_sub != null:
-			sub_l.add_theme_font_override("font", _bench_font_sub)
-		sub_l.add_theme_font_size_override("font_size", 10)
+		sub_l.add_theme_font_override("font", FONT_KR)
+		sub_l.add_theme_font_size_override("font_size", _fit_bench_font_size(FONT_KR, sub_text, 10, 8, 84.0))
 		sub_l.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
 		sub_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		sub_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		sub_l.text = "%d티어 · %s · %s" % [int(tdef.get("tier", 1)), dt, role]
+		sub_l.text = sub_text
 		vbox.add_child(sub_l)
 		_bench_box.add_child(item)
 	if bench.is_empty():
@@ -3925,13 +4007,20 @@ func _spawn_floater(enemy: Enemy, text: String, color: Color, big: bool) -> void
 	if _floaters.size() >= FLOATER_MAX and not big and text != "회피" and text != "보호막":
 		return # at cap: skip plain damage numbers, keep reactions
 	# Per-enemy cap: drop the oldest popup on this enemy first.
+	# FREEZE FIX (2026-12-01): `f["target"] as Enemy` on a FREED
+	# enemy prints "Trying to cast a freed object" EVERY frame for
+	# every floater whose mob already died — measured 6071 errors
+	# in a 43s headless wave run (~140/s). On the web build that
+	# error spam stalls the tab the moment damage numbers appear
+	# (user: no tower = no freeze; tower hits = freeze). ALWAYS
+	# is_instance_valid-check the target BEFORE casting it.
 	var mine: int = 0
 	for f in _floaters:
-		if is_instance_valid(f["node"]) and (f["target"] as Enemy) == enemy:
+		if is_instance_valid(f["node"]) and is_instance_valid(f["target"]) and (f["target"] as Enemy) == enemy:
 			mine += 1
 	if mine >= FLOATER_PER_ENEMY_MAX:
 		for i in range(_floaters.size()):
-			if is_instance_valid(_floaters[i]["node"]) and (_floaters[i]["target"] as Enemy) == enemy:
+			if is_instance_valid(_floaters[i]["node"]) and is_instance_valid(_floaters[i]["target"]) and (_floaters[i]["target"] as Enemy) == enemy:
 				(_floaters[i]["node"] as Node).queue_free()
 				_floaters.remove_at(i)
 				break
@@ -3964,8 +4053,12 @@ func _tick_floaters(delta: float) -> void:
 		f["time_left"] = float(f["time_left"]) - delta
 		var frac: float = clampf(float(f["time_left"]) / float(f["max_time"]), 0.0, 1.0)
 		var risen: float = (1.0 - frac) * 1.0
-		var target: Enemy = f["target"] as Enemy
-		if is_instance_valid(target) and target.alive:
+		# FREEZE FIX (2026-12-01): never `as`-cast a possibly-freed
+		# target — is_instance_valid first (see _spawn_floater).
+		var target: Enemy = null
+		if is_instance_valid(f["target"]):
+			target = f["target"] as Enemy
+		if target != null and target.alive:
 			# Follow the mob (it walks) and rise above it.
 			node.position = target.global_position + Vector3(float(f.get("x_off", 0.0)), 2.0 + risen, 0)
 		else:
@@ -5761,6 +5854,7 @@ func _on_click(screen_pos: Vector2) -> void:
 func _on_start_wave_pressed() -> void:
 	if phase != "prep":
 		return
+	sound.play("click")
 	var bonus: int = mini(8, 2 * int(prep_time_left / 5.0))
 	start_wave(bonus)
 
