@@ -102,7 +102,8 @@ var _self_accel: Dictionary = {} # tower instance_id -> self-accel stacks (4-D; 
 var _kill_resource: Dictionary = {} # tower id -> direct-kill count toward killResourceEvery (H-1)
 var _curse_pulse: Dictionary = {} # tower instance_id -> next aura-curse pulse wave_time (2-K)
 # --- Battle recipe book (2026-11-30, user request) ---
-var _recipe_panel: Control = null # recipe-book popup (조합식 button in the select panel)
+var _recipe_panel: Control = null # recipe-book popup (조합식 button, now in the top bar)
+var _recipe_dim: ColorRect = null # full-screen dim + outside-click catcher for the recipe book
 var _recipe_vbox: VBoxContainer = null
 var _recipe_built: bool = false
 var _recipe_row_bar_texture: Texture2D = null
@@ -168,6 +169,10 @@ const MERCHANT_SLIDE_SECONDS: float = 1.2
 var _gs: Node = null
 
 var selected_tower: Tower = null
+var _hovered_tower: Tower = null # mouse-over field tower (hover ring)
+var _range_aura: MeshInstance3D = null # selected / placing range disc (1 draw)
+var _range_aura_mat: StandardMaterial3D = null
+static var _range_aura_tex: Texture2D = null # shared radial-gradient disc texture
 var placing_def: Dictionary = {}
 var _placing_idx: int = -1 # bench index of placing_def (-1 when set directly, e.g. debug_simulate / tests)
 var ghost: Node3D = null
@@ -268,12 +273,20 @@ var _speed_ui_state: String = "" # cached "pause"/"play"/"ff" so _sync_speed_but
 # 2026-11-30: the baked text in the 36px emblem was illegible).
 var _settings_button: Button = null
 var _settings_panel: SettingsPanel = null
+# Recipe book button (2026-12-02): moved out of the tower selection
+# panel into the top bar, immediately left of 설정. Same overlay,
+# same reveal rules — only the position changed.
+var _recipe_button: Button = null
 # NPC shortcut buttons (HUD rework 2026-11-30): bottom-right, above
 # the bench bar. Well is always enabled; merchant is disabled until
 # the merchant is on the map. They only OPEN the panels on click —
 # never auto-open (same rule as clicking the 3D objects).
 var _well_button: Button = null
 var _merchant_button: Button = null
+var _well_plaque: TextureRect = null # detached-plaque backing behind the Well button
+var _merchant_plaque: TextureRect = null # detached-plaque backing behind the Merchant button
+var _well_hovering: bool = false
+var _merchant_hovering: bool = false
 var _npc_shortcut_box: VBoxContainer = null # holds the two NPC buttons; moves up when the bench expands
 var _quit_button: Button = null # back to lobby (attempt discarded)
 # Expandable bench (HUD rework 2026-11-30): collapsed = one row with
@@ -281,9 +294,10 @@ var _quit_button: Button = null # back to lobby (attempt discarded)
 # scroll. _bench_box is a GridContainer in both modes (columns 999
 # = one row, 8 = two rows of 7-8) so _refresh_bench is unchanged.
 var _bench_bottom_panel: PanelContainer = null
-var _hud_top_panel: PanelContainer = null # top bar (bar-background checks + gear ornaments)
-var _bottom_bar_gears: Array = [] # bottom-bar corner tiles (repositioned on expand/collapse)
-var _top_bar_gears: Array = [] # top-bar corner tiles (repositioned once after layout)
+var _hud_top_panel: PanelContainer = null # top bar
+var _hud_top_frame: TextureRect = null # top-bar frame tab (user-supplied frame)
+var _hud_bottom_frame: TextureRect = null # bottom-bar frame panel
+var _npc_plaques: Array = [] # detached-plaque backings behind the Well/Merchant buttons
 var _bench_expand_button: Button = null
 var _bench_expanded: bool = false
 var _bench_box: GridContainer = null
@@ -300,6 +314,8 @@ var _enhance_button: Button = null # 강화: +10% damage per level, max +5, cost
 # -1 means field mode / nothing selected. The place button arms
 # placing for the bench stack; the sell button sells ONE from it.
 var _selected_bench_idx: int = -1
+var _bench_hover_idx: int = -1 # mouse-over bench card (hover style)
+var _bench_card_nodes: Array = [] # bench card PanelContainers, parallel to bench
 var _bench_place_button: Button = null # "배치하기", bench mode only
 var _sell_button: Button = null # shared field/bench sell button (label carries the refund)
 var _merchant_panel: CenterContainer = null # Dark Merchant popup
@@ -2795,6 +2811,21 @@ func _make_speed_button(kind: String, tooltip_text: String, on_pressed: Callable
 	return root
 
 
+## Recipe book button (2026-12-02): same shape as the settings button
+## (icon + REAL text label, 94x32, 14px bold) so the top bar reads as
+## one row. The flask icon is the lobby recipe-book icon, reused.
+func _make_recipe_button() -> Button:
+	var b: Button = _make_button("조합식", false, HUD_FONT_SIZE)
+	b.icon = load("res://assets/art/lobby-ui/recipe-flask.png") as Texture2D
+	b.expand_icon = true
+	b.add_theme_font_override("font", FONT_KR_BOLD)
+	b.add_theme_font_size_override("font_size", HUD_FONT_SIZE)
+	b.custom_minimum_size = Vector2(94, 32)
+	b.tooltip_text = "조합식"
+	b.pressed.connect(_open_battle_recipe_book)
+	return b
+
+
 ## Settings button (HUD rework 2026-11-30): the user-supplied gear
 ## medallion as a Button icon + a REAL "설정" text label in the
 ## button itself. The medallion's baked "설정" is illegible at 36px,
@@ -2828,106 +2859,161 @@ func _make_hud_label() -> Label:
 	return l
 
 
-## HUD bar background (2026-11-30, beads round — user's battle
-## screenshot): BOTH bars use EXACTLY the same background — the
-## gear-concept treatment from the photo, not a new style. Dark
-## near-black navy fill (BG_DEEP, like the screenshot's bars) +
-## 1px BRASS edge line + layered gear-cluster corner tiles at both
-## ends of each bar (user-approved art, 2026-11-30).
-## The tiles are top_level children of the bar panel (verified by
-## tests/toplevel_probe: the container layout skips them, their
-## viewport-relative anchors hold, and they draw UNDER the bar
-## contents because they are added before the content box — so they
-## can never cover a button or block a click). Each tile is a
-## 256px corner crop of the approved cluster art with its navy
-## background keyed to transparent, so it blends into the bar fill.
-## Layout unchanged: decoration only (mouse-filter IGNORE), hanging
-## ~48px over the field like the screenshot. One shared stylebox
-## instance is assigned to both bars, so the two backgrounds are
-## literally the same resource.
-const BAR_CORNER_TILES := {
-	"top_left": "res://assets/art/lobby-ui/gear-bg-top-left.png",
-	"top_right": "res://assets/art/lobby-ui/gear-bg-top-right.png",
-	"bottom_left": "res://assets/art/lobby-ui/gear-bg-bottom-left.png",
-	"bottom_right": "res://assets/art/lobby-ui/gear-bg-bottom-right.png",
-}
-const BAR_CORNER_SIZE := 96.0
+## HUD bar background (2026-12-02, user-supplied frame — supersedes the
+## 2026-11-30 gear-tile treatment, removed: the gears hid the UI).
+## BOTH bars use EXACTLY the same background: the sampled frame
+## interior (#1F1F1F) + 1px BRASS edge line, with the sliced frame
+## textures laid over it (top tab / bottom panel, see below).
+## ---- HUD frame skin (2026-12-02, user-supplied frame) ----
+## The battle bars wear the ornate black/gold frame the user supplied
+## (assets/art/hud/, sliced from Gemini_Generated_Image_ruxzq0ruxzq0ruxz.png
+## 2064x512 — see GDD Ch.44 for the measurement table). Layout is
+## UNCHANGED — skin only. The old gear corner tiles are GONE (the user
+## said the gears hid the UI): BAR_CORNER_TILES / _add_bar_gears /
+## _position_*_bar_gears were removed 2026-12-02. The gear-bg-*.png
+## files stay on disk (unused by battle now; grep shows no other refs).
+## The new frame's own gears were cut out of the slices (top tab: clean
+## cut through dark interior; bottom: only the far-right gears remain,
+## behind the opaque bench cards / empty bench area) so no gear ever
+## sits under a button or a text label. Both frame textures are
+## top_level TextureRects (mouse-filter IGNORE, added as the bar's
+## FIRST child so every button/label draws above them).
+const HUD_FRAME_TOP_TEX := "res://assets/art/hud/hud-top-tab.png"
+const HUD_FRAME_BOTTOM_TEX := "res://assets/art/hud/hud-bottom-bar.png"
+const HUD_FRAME_FILL := Color(0.1216, 0.1216, 0.1216) # #1F1F1F, sampled panel interior
+# Bottom slice geometry (measured 2026-12-02): the frame circles were
+# drawn for the round buttons — circle centers (119,325)/(382,327),
+# 263px apart; button centers 137px apart -> scale 137/263 = 0.5209.
+# The 1280x148 composite is bottom-anchored in the collapsed bar
+# (circles on the buttons) and shifted up 70px when expanded (the
+# buttons move up 70px: center 646 -> 576).
+const HUD_BOTTOM_TEX_H := 148.0
+# Top tab geometry: the tab crop is 1087x118 (clean cut x 486-1573);
+# shown 424x46, 15px left of center so its plaques (x 416-496 /
+# 750-833) clear the wave label (ends x=397) and the speed controls
+# (pause starts x=841). The plaques sit in the empty spacer zone —
+# no text or button is ever on top of them.
+const HUD_TOP_TAB_W := 424.0
+const HUD_TOP_TAB_H := 46.0
+const HUD_TOP_TAB_CENTER_DX := -15.0
 
 
 func _hud_bar_stylebox() -> StyleBoxFlat:
-	return DesignTokens.stylebox(DesignTokens.BG_DEEP, DesignTokens.BRASS, 1, 0)
+	return DesignTokens.stylebox(HUD_FRAME_FILL, DesignTokens.BRASS, 1, 0)
 
 
-func _add_bar_gears(panel: PanelContainer, top_bar: bool) -> void:
-	# Two corner tiles per bar (left + right), centered on the
-	# field-facing edge: top bar -> its bottom edge; bottom bar ->
-	# its top edge (follows the bench height, see
-	# _position_bottom_bar_gears). 8px hangs off the screen edge,
-	# like the screenshot's half-cropped corner gears. The mana
-	# readout is kept clear by the gear-clearance spacer at the
-	# start of the top_box (tiles span x -8..+88).
-	var keys: Array = ["top_left", "top_right"] if top_bar else ["bottom_left", "bottom_right"]
-	for key in keys:
-		var g := TextureRect.new()
-		g.texture = load(str(BAR_CORNER_TILES[key])) as Texture2D
-		g.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		g.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		g.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		g.top_level = true
-		var left_side: bool = str(key).ends_with("left")
-		g.anchor_left = 0.0 if left_side else 1.0
-		g.anchor_right = 0.0 if left_side else 1.0
-		if top_bar:
-			g.anchor_top = 0.0
-			g.anchor_bottom = 0.0
-			# Centered on the bar's bottom edge; the exact edge is
-			# measured after layout (the bar is ~45px, not 40 — its
-			# content minimum pushes it past the 40px offset).
-			# _position_top_bar_gears() corrects this next frame.
-			g.offset_top = 40.0 - BAR_CORNER_SIZE * 0.5
-			g.offset_bottom = 40.0 + BAR_CORNER_SIZE * 0.5
-			_top_bar_gears.append(g)
-		else:
-			g.anchor_top = 1.0
-			g.anchor_bottom = 1.0
-			# Edge follows the bench bar height (148 collapsed /
-			# 288 expanded); _position_bottom_bar_gears() keeps it
-			# in sync when the bar grows — see _set_bench_expanded.
-			g.offset_top = -BENCH_BAR_COLLAPSED - BAR_CORNER_SIZE * 0.5
-			g.offset_bottom = -BENCH_BAR_COLLAPSED + BAR_CORNER_SIZE * 0.5
-			_bottom_bar_gears.append(g)
-		if left_side:
-			g.offset_left = -8.0
-			g.offset_right = -8.0 + BAR_CORNER_SIZE
-		else:
-			g.offset_left = 8.0 - BAR_CORNER_SIZE
-			g.offset_right = 8.0
-		panel.add_child(g)
+## Add a frame TextureRect as the bar's first child (behind content).
+## Top-level like the old gear tiles were: the container layout skips
+## it and its viewport-relative anchors hold. NOTE: a top-level child
+## of a PanelContainer draws ABOVE the panel's other children (the
+## old gear tiles never overlapped content, so it never showed) — so
+## the bar's content boxes carry z_index 1 (see _build_hud) and the
+## z-layers are: bars/frames 0, bar content 1, select panel 2,
+## popups 3, stage-end overlay 4.
+func _add_hud_frame(panel: PanelContainer, tex_path: String) -> TextureRect:
+	var t := TextureRect.new()
+	t.texture = load(tex_path) as Texture2D
+	t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	t.stretch_mode = TextureRect.STRETCH_SCALE
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	t.top_level = true
+	panel.add_child(t)
+	return t
 
 
-## Keep the bottom-bar corner tiles straddling the bar's top edge
-## when the bench expands (288px) or collapses (148px). Called
-## from _set_bench_expanded.
-func _position_bottom_bar_gears() -> void:
-	var edge: float = BENCH_BAR_EXPANDED if _bench_expanded else BENCH_BAR_COLLAPSED
-	for g in _bottom_bar_gears:
-		if is_instance_valid(g):
-			(g as TextureRect).offset_top = -edge - BAR_CORNER_SIZE * 0.5
-			(g as TextureRect).offset_bottom = -edge + BAR_CORNER_SIZE * 0.5
-
-
-## Center the top-bar corner tiles on the bar's REAL bottom edge
-## (measured after layout — the bar is ~45px tall, its content
-## minimum pushes it past the 40px offset). Called deferred from
-## _build_hud.
-func _position_top_bar_gears() -> void:
-	if _hud_top_panel == null:
+## Top tab: centered (15px left, see HUD_TOP_TAB_CENTER_DX), 424x46.
+func _position_top_frame() -> void:
+	if _hud_top_frame == null or not is_instance_valid(_hud_top_frame):
 		return
-	var edge: float = _hud_top_panel.size.y
-	for g in _top_bar_gears:
-		if is_instance_valid(g):
-			(g as TextureRect).offset_top = edge - BAR_CORNER_SIZE * 0.5
-			(g as TextureRect).offset_bottom = edge + BAR_CORNER_SIZE * 0.5
+	var cx: float = 640.0 + HUD_TOP_TAB_CENTER_DX
+	_hud_top_frame.anchor_left = 0.0
+	_hud_top_frame.anchor_right = 0.0
+	_hud_top_frame.anchor_top = 0.0
+	_hud_top_frame.anchor_bottom = 0.0
+	_hud_top_frame.offset_left = cx - HUD_TOP_TAB_W * 0.5
+	_hud_top_frame.offset_right = cx + HUD_TOP_TAB_W * 0.5
+	_hud_top_frame.offset_top = 0.0
+	_hud_top_frame.offset_bottom = HUD_TOP_TAB_H
+
+
+## Bottom frame: full width, 148 tall; follows the buttons, which sit
+## 70px higher when the bench is expanded. Called from
+## _set_bench_expanded (and once at build).
+func _position_bottom_frame() -> void:
+	if _hud_bottom_frame == null or not is_instance_valid(_hud_bottom_frame):
+		return
+	var top: float = -HUD_BOTTOM_TEX_H if not _bench_expanded else -(HUD_BOTTOM_TEX_H + 70.0)
+	_hud_bottom_frame.anchor_left = 0.0
+	_hud_bottom_frame.anchor_right = 1.0
+	_hud_bottom_frame.anchor_top = 1.0
+	_hud_bottom_frame.anchor_bottom = 1.0
+	_hud_bottom_frame.offset_left = 0.0
+	_hud_bottom_frame.offset_right = 0.0
+	_hud_bottom_frame.offset_top = top
+	_hud_bottom_frame.offset_bottom = top + HUD_BOTTOM_TEX_H
+
+
+## Detached-plaque backing for an NPC shortcut button: a top-level
+## TextureRect in the HUD layer (same bottom-right anchors as the
+## shortcut box), positioned by _position_npc_plaques; mouse-ignore.
+func _make_npc_plaque(layer: CanvasLayer, tex_path: String) -> TextureRect:
+	var t := TextureRect.new()
+	t.texture = load(tex_path) as Texture2D
+	t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	t.stretch_mode = TextureRect.STRETCH_SCALE
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	t.top_level = true
+	t.anchor_left = 1.0
+	t.anchor_right = 1.0
+	t.anchor_top = 1.0
+	t.anchor_bottom = 1.0
+	layer.add_child(t)
+	_npc_plaques.append(t)
+	return t
+
+
+## Keep the two plaques on the Well / Merchant button rects. The box
+## is 160 wide (offsets -172..-12), two 34px buttons with 6px between,
+## sitting NPC_BOX_GAP above the bench bar. Called from
+## _set_bench_expanded (and once at build).
+func _position_npc_plaques() -> void:
+	var bar: float = BENCH_BAR_EXPANDED if _bench_expanded else BENCH_BAR_COLLAPSED
+	var box_top: float = -bar - NPC_BOX_GAP - NPC_BOX_HEIGHT
+	var tops: Array = [box_top, box_top + 40.0]
+	for i in range(_npc_plaques.size()):
+		var p: TextureRect = _npc_plaques[i]
+		if p == null or not is_instance_valid(p):
+			continue
+		p.offset_left = -172.0
+		p.offset_right = -12.0
+		p.offset_top = tops[i]
+		p.offset_bottom = tops[i] + 34.0
+
+
+## Strip a button's own background/border so the plaque behind it
+## shows through. Font colors (from style_button_secondary) stay.
+func _make_button_transparent(b: Button) -> void:
+	var empty_sb := StyleBoxEmpty.new()
+	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
+		b.add_theme_stylebox_override(state, empty_sb)
+
+
+## Plaque brightness: factor < 0 means "recompute from the button
+## state" (hover brighten 1.15, disabled grey 0.55, else 1.0).
+## Called from the button signals and from _update_hud.
+func _sync_npc_plaque(plaque: TextureRect, factor: float = -1.0) -> void:
+	if plaque == null or not is_instance_valid(plaque):
+		return
+	var btn: Button = _well_button if plaque == _well_plaque else _merchant_button
+	var hovering: bool = _well_hovering if plaque == _well_plaque else _merchant_hovering
+	if factor < 0.0:
+		if btn != null and btn.disabled:
+			factor = 0.55
+		elif hovering:
+			factor = 1.15
+		else:
+			factor = 1.0
+	plaque.modulate = Color(factor, factor, factor)
 
 
 ## Bench mini gallery card frame (2026-11-30): same colors as the
@@ -2944,6 +3030,75 @@ func _bench_card_stylebox() -> StyleBoxFlat:
 	sb.content_margin_top = 4.0
 	sb.content_margin_bottom = 4.0
 	return sb
+
+
+## Bench card hover style (2026-12-02): same 2px BRASS border, but a
+## brighter fill — clearly lighter than the base card, clearly weaker
+## than the selected frame.
+func _bench_card_stylebox_hover() -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.20, 0.18, 0.13)
+	sb.border_color = DesignTokens.BRASS
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(6)
+	sb.content_margin_left = 8.0
+	sb.content_margin_right = 8.0
+	sb.content_margin_top = 4.0
+	sb.content_margin_bottom = 4.0
+	return sb
+
+
+## Bench card selected style (2026-12-02): 3px BRASS_LIGHT border +
+## the lightest fill, so a picked stack (or the one being placed)
+## reads at a glance. Layout and the ×N badge are untouched — skin
+## only, same corner radius and content margins as the base card.
+func _bench_card_stylebox_selected() -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.26, 0.22, 0.13)
+	sb.border_color = DesignTokens.BRASS_LIGHT
+	sb.set_border_width_all(3)
+	sb.set_corner_radius_all(6)
+	sb.content_margin_left = 8.0
+	sb.content_margin_right = 8.0
+	sb.content_margin_top = 4.0
+	sb.content_margin_bottom = 4.0
+	return sb
+
+
+## Apply the right stylebox to one bench card: selected wins over
+## hover (a picked card keeps its gold frame while the mouse sits on
+## it). Guarded: _refresh_bench rebuilds the nodes, so a stale idx
+## or a freed card is simply skipped.
+func _apply_bench_card_style(idx: int) -> void:
+	if idx < 0 or idx >= _bench_card_nodes.size():
+		return
+	var card: PanelContainer = _bench_card_nodes[idx]
+	if card == null or not is_instance_valid(card):
+		return
+	if idx == _selected_bench_idx or idx == _placing_idx:
+		card.add_theme_stylebox_override("panel", _bench_card_stylebox_selected())
+	elif idx == _bench_hover_idx:
+		card.add_theme_stylebox_override("panel", _bench_card_stylebox_hover())
+	else:
+		card.add_theme_stylebox_override("panel", _bench_card_stylebox())
+
+
+## Re-apply styles to every bench card (called after any selection /
+## placing change; the rebuild in _refresh_bench applies them per card).
+func _refresh_bench_card_styles() -> void:
+	for i in range(_bench_card_nodes.size()):
+		_apply_bench_card_style(i)
+
+
+## Hover tracking for bench cards (connected per card in
+## _refresh_bench). mouse_exited only clears when it is the same
+## card — the mouse can re-enter a rebuilt card under the same idx.
+func _set_bench_hover(idx: int, hovering: bool = true) -> void:
+	if hovering:
+		_bench_hover_idx = idx
+	elif _bench_hover_idx == idx:
+		_bench_hover_idx = -1
+	_apply_bench_card_style(idx)
 
 
 func _build_hud() -> void:
@@ -2972,18 +3127,24 @@ func _build_hud() -> void:
 	top.add_theme_stylebox_override("panel", bar_sb)
 	layer.add_child(top)
 	_hud_top_panel = top
-	_add_bar_gears(top, true)
-	call_deferred("_position_top_bar_gears")
+	# Frame tab (2026-12-02): first child, so it draws behind the
+	# labels and buttons; mouse-filter IGNORE so it never eats a click.
+	_hud_top_frame = _add_hud_frame(top, HUD_FRAME_TOP_TEX)
+	_position_top_frame()
 	var top_box: HBoxContainer = HBoxContainer.new()
 	top_box.add_theme_constant_override("separation", 16)
+	# z 1: above the top-level frame tab (which draws over the bar's
+	# other children — see _add_hud_frame). The tab sits in the empty
+	# middle zone, so nothing overlaps it today; this keeps it true.
+	top_box.z_index = 1
 	top.add_child(top_box)
 	# Gear-clearance spacer (illustration round 2026-11-30, widened
-	# 2026-12-01): the left corner tile spans x -8..+88 over the
-	# bar, so without this it covers "마력" of the mana readout.
-	# 76px + the 12px stylebox margin + 16px separation puts the
-	# readout at x=104, 16px clear of the tile edge. Top-bar only:
-	# the shared bar stylebox (and the bottom bar) is untouched,
-	# and the tiles stay symmetric.
+	# 2026-12-01): 76px at the start of the top_box, so the mana
+	# readout starts at x=104. The gear tiles it was clearing are
+	# gone (2026-12-02 frame round), but the spacer STAYS: removing
+	# it would shift every top-bar label 76px left, and the layout
+	# (mana at x=104) is frozen. The centered frame tab starts at
+	# x=413, so it never meets the labels either way.
 	var gear_clear: Control = Control.new()
 	gear_clear.custom_minimum_size = Vector2(76, 1)
 	top_box.add_child(gear_clear)
@@ -3013,6 +3174,12 @@ func _build_hud() -> void:
 	_ff_btn = _make_speed_button("ff", "빨리감기 (x2)", _on_ff_pressed)
 	_ff_icon = _ff_btn.get_meta("icon") as HudIcon
 	top_box.add_child(_ff_btn)
+	# Recipe book (2026-12-02): moved out of the tower selection panel
+	# into the top bar, immediately left of 설정 — new right-side order
+	# is pause / play / ff / 조합식 / 설정 / 나가기. Same overlay and
+	# reveal rules as before; only the button moved.
+	_recipe_button = _make_recipe_button()
+	top_box.add_child(_recipe_button)
 	# Settings (HUD rework 2026-11-30): the gear emblem as the icon
 	# of a REAL button with a REAL "설정" text label — the baked text
 	# in the 36px emblem was illegible, so the label carries it now.
@@ -3072,13 +3239,17 @@ func _build_hud() -> void:
 	bottom.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	bottom.offset_top = -BENCH_BAR_COLLAPSED
 	# Bottom bar — the SAME shared bar background as the top bar
-	# (one stylebox instance, same corner tiles). See _hud_bar_stylebox.
+	# (one stylebox instance). Frame panel first child, behind content.
 	bottom.add_theme_stylebox_override("panel", bar_sb)
 	layer.add_child(bottom)
-	_add_bar_gears(bottom, false)
+	_hud_bottom_frame = _add_hud_frame(bottom, HUD_FRAME_BOTTOM_TEX)
+	_position_bottom_frame()
 	_bench_bottom_panel = bottom
 	var bottom_box: HBoxContainer = HBoxContainer.new()
 	bottom_box.add_theme_constant_override("separation", 9)
+	# z 1: above the top-level frame panel (see _add_hud_frame) — the
+	# round buttons, bench cards and labels must draw OVER the frame.
+	bottom_box.z_index = 1
 	bottom.add_child(bottom_box)
 	# Round buttons (2026-12-01, user-approved designs): Summon is
 	# a brass circle with a gear + "소환" + "30 마력석" and a full
@@ -3138,6 +3309,17 @@ func _build_hud() -> void:
 	# screenshot. Well is always on; merchant is greyed out until
 	# the merchant is on the map (refreshed in _update_hud). They
 	# move up with the bench bar when it expands (_set_bench_expanded).
+	# Plaque backings (2026-12-02): the two detached plaques from the
+	# frame image sit BEHIND the buttons (same rects, mouse-ignore,
+	# added to the layer before the box so they draw under it). The
+	# buttons themselves are transparent (StyleBoxEmpty) so the plaque
+	# shows through; hover/press feedback is a plaque brighten/dim
+	# (same pattern as _make_icon_button), and the merchant plaque
+	# greys out with the button (synced in _update_hud). Size and
+	# position of the buttons are unchanged — skin only.
+	_well_plaque = _make_npc_plaque(layer, "res://assets/art/hud/hud-plaque-well.png")
+	_merchant_plaque = _make_npc_plaque(layer, "res://assets/art/hud/hud-plaque-merchant.png")
+	_position_npc_plaques()
 	_npc_shortcut_box = VBoxContainer.new()
 	_npc_shortcut_box.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	_npc_shortcut_box.offset_left = -172
@@ -3147,10 +3329,25 @@ func _build_hud() -> void:
 	_npc_shortcut_box.add_theme_constant_override("separation", 6)
 	layer.add_child(_npc_shortcut_box)
 	_well_button = _make_button("욕망의 우물", false, HUD_FONT_SIZE)
+	_make_button_transparent(_well_button)
+	# The empty stylebox removes the button's own padding, so pin the
+	# size explicitly — 160x34, exactly the baseline rect, so the
+	# text stays centered on its plaque.
+	_well_button.custom_minimum_size = Vector2(160, 34)
 	_well_button.pressed.connect(_on_well_button_pressed)
+	_well_button.mouse_entered.connect(func() -> void: _well_hovering = true)
+	_well_button.mouse_exited.connect(func() -> void: _well_hovering = false)
+	_well_button.button_down.connect(func() -> void: _sync_npc_plaque(_well_plaque, 0.8))
+	_well_button.button_up.connect(func() -> void: _sync_npc_plaque(_well_plaque, -1.0))
 	_npc_shortcut_box.add_child(_well_button)
 	_merchant_button = _make_button("어둠의 상인", false, HUD_FONT_SIZE)
+	_make_button_transparent(_merchant_button)
+	_merchant_button.custom_minimum_size = Vector2(160, 34)
 	_merchant_button.pressed.connect(_on_merchant_button_pressed)
+	_merchant_button.mouse_entered.connect(func() -> void: _merchant_hovering = true)
+	_merchant_button.mouse_exited.connect(func() -> void: _merchant_hovering = false)
+	_merchant_button.button_down.connect(func() -> void: _sync_npc_plaque(_merchant_plaque, 0.8))
+	_merchant_button.button_up.connect(func() -> void: _sync_npc_plaque(_merchant_plaque, -1.0))
 	_npc_shortcut_box.add_child(_merchant_button)
 
 	# Rune HP bar (2026-12-01, user-approved design): the core lives
@@ -3176,6 +3373,9 @@ func _build_hud() -> void:
 	_select_panel = PanelContainer.new()
 	_select_panel.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
 	_select_panel.clip_contents = true
+	# z 2: above the bar content (z 1) — the panel's bottom edge
+	# reaches y ~598, overlapping the bench cards, so it must win.
+	_select_panel.z_index = 2
 	_select_panel.visible = false
 	_select_panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE_RAISED, DesignTokens.OUTLINE_STRONG, 1, 12))
 	layer.add_child(_select_panel)
@@ -3197,11 +3397,9 @@ func _build_hud() -> void:
 	_fusion_box = VBoxContainer.new()
 	_fusion_box.add_theme_constant_override("separation", 6)
 	sel_box.add_child(_fusion_box)
-	# 조합식 button (2026-11-30, user request): recipes are hidden
-	# from the tower panel — this opens the recipe book on demand.
-	var recipe_btn: Button = _make_button("조합식", true)
-	recipe_btn.pressed.connect(_open_battle_recipe_book)
-	sel_box.add_child(recipe_btn)
+	# (2026-12-02) The gold 조합식 button lived here (Phase 2) — it
+	# moved to the top bar, immediately left of 설정. The panel now
+	# goes straight from the fusion buttons to 액티브 / 강화 / 판매.
 	# M2: active button — only for towers that have an active (6-tier
 	# and hidden); its label/cooldown are refreshed in _update_hud.
 	_active_button = _make_button("액티브", true)
@@ -3230,6 +3428,8 @@ func _build_hud() -> void:
 	_overlay = CenterContainer.new()
 	_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_overlay.visible = false
+	# z 4: the stage-end screen sits above every popup and panel.
+	_overlay.z_index = 4
 	layer.add_child(_overlay)
 	var over_panel: PanelContainer = PanelContainer.new()
 	over_panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE_RAISED, DesignTokens.OUTLINE_STRONG, 1, 16))
@@ -3290,6 +3490,9 @@ func _popup_panel(layer: CanvasLayer, title_text: String) -> Dictionary:
 	var root: CenterContainer = CenterContainer.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.visible = false
+	# z 3: above the select panel (z 2) — a popup is modal, so its
+	# centered panel must win wherever the two overlap.
+	root.z_index = 3
 	layer.add_child(root)
 	var panel: PanelContainer = PanelContainer.new()
 	panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE_RAISED, DesignTokens.OUTLINE_STRONG, 1, 16))
@@ -3316,6 +3519,31 @@ func _popup_panel(layer: CanvasLayer, title_text: String) -> Dictionary:
 func _build_recipe_book_panel(layer: CanvasLayer) -> void:
 	var built: Dictionary = _popup_panel(layer, "조합식")
 	_recipe_panel = built["root"]
+	# Outside-click close (2026-12-02): the panel root itself is the
+	# catcher — it is a full-rect CenterContainer, so any click that
+	# lands outside the centered PanelContainer child arrives here
+	# (the panel child consumes clicks inside it first). The catcher
+	# also stops the click reaching the field (no tower selection /
+	# placement behind the book). A separate dim sibling darkens the
+	# field behind the book; it is mouse-ignore so it never blocks
+	# the catcher. Both hide with the book.
+	_recipe_panel.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and ev.pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			_close_battle_recipe_book())
+	_recipe_dim = ColorRect.new()
+	_recipe_dim.color = Color(0, 0, 0, 0.55)
+	_recipe_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_recipe_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_recipe_dim.visible = false
+	# z 3, same as the recipe panel root (added after the dim, so the
+	# panel draws above it) — the dim must darken the select panel
+	# and the bar content, not just the field.
+	_recipe_dim.z_index = 3
+	layer.add_child(_recipe_dim)
+	# The panel was added last by _popup_panel; move it after the dim
+	# so the dim sits directly behind it — and above the field and the
+	# HUD, so it darkens them while the book is open.
+	layer.move_child(_recipe_panel, layer.get_child_count() - 1)
 	var box: VBoxContainer = built["box"]
 	var info: Label = _make_label()
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -3331,14 +3559,25 @@ func _build_recipe_book_panel(layer: CanvasLayer) -> void:
 	_recipe_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(_recipe_vbox)
 	var close_btn: Button = _make_button("닫기")
-	close_btn.pressed.connect(func() -> void: _recipe_panel.visible = false)
+	close_btn.pressed.connect(_close_battle_recipe_book)
 	box.add_child(close_btn)
+
+
+## Close the recipe book (button, outside click, or Esc): the dim
+## hides with it, so the field is fully interactive again.
+func _close_battle_recipe_book() -> void:
+	if _recipe_panel != null:
+		_recipe_panel.visible = false
+	if _recipe_dim != null:
+		_recipe_dim.visible = false
 
 
 func _open_battle_recipe_book() -> void:
 	if _recipe_panel == null:
 		return
 	_recipe_panel.visible = true
+	if _recipe_dim != null:
+		_recipe_dim.visible = true
 	if not _recipe_built:
 		_build_battle_recipe_rows()
 		_recipe_built = true
@@ -3683,7 +3922,8 @@ func _on_bench_expand_pressed() -> void:
 
 func _set_bench_expanded(expanded: bool) -> void:
 	_bench_expanded = expanded
-	_position_bottom_bar_gears()
+	_position_bottom_frame()
+	_position_npc_plaques()
 	_position_rune_bar()
 	if _bench_bottom_panel != null:
 		_bench_bottom_panel.offset_top = -BENCH_BAR_EXPANDED if expanded else -BENCH_BAR_COLLAPSED
@@ -3837,6 +4077,10 @@ func _update_hud() -> void:
 	# so the merchant button lights up the moment he arrives.
 	if _merchant_button != null:
 		_merchant_button.disabled = not merchant_available
+	# NPC plaque brightness follows the buttons (merchant greys out
+	# with its button; hover brightens — see _sync_npc_plaque).
+	_sync_npc_plaque(_well_plaque)
+	_sync_npc_plaque(_merchant_plaque)
 	# Speed buttons: active state follows pause / speed_level.
 	_sync_speed_buttons()
 	# M2: active button cooldown (selection panel, 6-tier / hidden only).
@@ -3866,6 +4110,10 @@ func _refresh_bench() -> void:
 	if _bench_box == null:
 		return
 	_bench_normalize()
+	_bench_card_nodes.clear()
+	# A rebuild drops the hovered card node, so the hover state resets
+	# with it (the mouse re-enters the new card if it is still over it).
+	_bench_hover_idx = -1
 	for child in _bench_box.get_children():
 		child.queue_free()
 	for i in range(bench.size()):
@@ -3900,6 +4148,14 @@ func _refresh_bench() -> void:
 		item.gui_input.connect(func(ev: InputEvent) -> void:
 			if ev is InputEventMouseButton and ev.pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 				_on_bench_pressed(idx))
+		# Hover / selection (2026-12-02): the card brightens on
+		# mouse-over and keeps a gold selected frame while its stack
+		# is picked or being placed. Styles re-apply from the state
+		# vars, so a rebuild never leaves a stale frame.
+		item.mouse_entered.connect(func() -> void: _set_bench_hover(idx, true))
+		item.mouse_exited.connect(func() -> void: _set_bench_hover(idx, false))
+		_bench_card_nodes.append(item)
+		_apply_bench_card_style(idx)
 		var vbox := VBoxContainer.new()
 		vbox.add_theme_constant_override("separation", 2)
 		vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3931,6 +4187,26 @@ func _refresh_bench() -> void:
 			preview.set_anchors_preset(Control.PRESET_CENTER)
 			preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			img_box.add_child(preview)
+		# Placement hotkey hint (2026-12-02): keys 1-0 pick bench stacks
+		# in order (1 = first stack ... 9 = ninth, 0 = tenth). Stacks
+		# past the tenth have no key and show no hint. Top-left, so
+		# it never meets the ×N badge (top-right) or the name lines.
+		if idx < 10:
+			var hint := Label.new()
+			hint.text = str(idx + 1) if idx < 9 else "0"
+			hint.add_theme_font_override("font", FONT_KR_BOLD)
+			hint.add_theme_font_size_override("font_size", 12)
+			hint.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
+			hint.add_theme_constant_override("outline_size", 4)
+			hint.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+			hint.anchor_left = 0.0
+			hint.anchor_right = 0.0
+			hint.offset_left = 5.0
+			hint.offset_right = 25.0
+			hint.offset_top = 1.0
+			hint.offset_bottom = 18.0
+			hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			img_box.add_child(hint)
 		# ×N stack badge (only when N > 1), top-right over the art.
 		if _bench_count_at(i) > 1:
 			var badge := Label.new()
@@ -4086,6 +4362,12 @@ func _process(delta: float) -> void:
 	_tick_stream(delta)
 	_tick_merchant(delta)
 	_tick_npc_markers(delta)
+	# Tower hover lives on mouse motion; when the cursor moves over a
+	# HUD control (top/bottom bar, bench, a popup) the motion never
+	# reaches the field, so clear the ring here instead — otherwise
+	# it would stay lit while the player reads the panel.
+	if _hovered_tower != null and get_viewport().gui_get_hovered_control() != null:
+		_clear_tower_hover()
 	if _perf_label != null:
 		var calls: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
 		var fps: int = int(Performance.get_monitor(Performance.TIME_FPS))
@@ -5792,6 +6074,7 @@ func _select_bench(idx: int) -> void:
 	_selected_bench_idx = idx
 	_refresh_bench_selection()
 	_select_panel.visible = true
+	_refresh_bench_card_styles()
 
 
 ## Fill the selection panel for the selected bench stack: same name
@@ -5920,7 +6203,9 @@ func _refresh_bench_selection() -> void:
 
 ## Panel's 배치하기: arm placing for the selected bench stack (the
 ## old _on_bench_pressed body, now behind one explicit tap) and close
-## the panel — the ghost + pads show where the tower will go.
+## the panel — the ghost + pads show where the tower will go. The
+## bench card stays highlighted while placing (the selection index is
+## kept — _deselect() clears it, so it is set again right after).
 func _on_bench_place_pressed() -> void:
 	if _selected_bench_idx < 0 or _selected_bench_idx >= bench.size():
 		return
@@ -5928,9 +6213,12 @@ func _on_bench_place_pressed() -> void:
 	placing_def = bench[idx]
 	_placing_idx = idx
 	_deselect()
+	_selected_bench_idx = idx
 	_show_message("%s 배치 중 — 빈 패드를 클릭하세요" % str(placing_def.get("name", "?")))
 	_show_ghost()
 	_update_pad_visibility()
+	_update_range_aura()
+	_refresh_bench_card_styles()
 
 
 func _cancel_placing() -> void:
@@ -5938,6 +6226,7 @@ func _cancel_placing() -> void:
 	_placing_idx = -1
 	_hide_ghost()
 	_update_pad_visibility()
+	_update_range_aura()
 
 
 func _show_ghost() -> void:
@@ -5997,6 +6286,9 @@ func _place_tower_at(cell: Vector2i) -> bool:
 	else:
 		bench.erase(placing_def)
 	_cancel_placing()
+	# The placed stack may have vanished (count 0) and the indices
+	# shift — nothing stays picked after a placement.
+	_selected_bench_idx = -1
 	sound.play("click")
 	_refresh_bench()
 	_update_hud()
@@ -6011,6 +6303,7 @@ func _select_tower(tower: Tower) -> void:
 	tower.set_selected(true)
 	_refresh_selection()
 	_select_panel.visible = true
+	_update_range_aura()
 
 
 func _deselect() -> void:
@@ -6020,6 +6313,8 @@ func _deselect() -> void:
 	_selected_bench_idx = -1
 	if _select_panel != null:
 		_select_panel.visible = false
+	_update_range_aura()
+	_refresh_bench_card_styles()
 
 
 func _refresh_selection() -> void:
@@ -6299,6 +6594,7 @@ func _sell_bench_selected() -> void:
 	if rest_idx >= 0:
 		_selected_bench_idx = rest_idx
 		_refresh_bench_selection()
+		_refresh_bench_card_styles()
 	else:
 		_deselect()
 
@@ -6354,6 +6650,86 @@ func _unhandled_input(event: InputEvent) -> void:
 				_clamp_camera()
 				_update_camera()
 		_update_ghost_hover(mm.position)
+		_update_tower_hover(mm.position)
+
+
+## Placement hotkeys (2026-12-02): number keys 1-0 pick bench stacks
+## in order (1 = first stack ... 9 = ninth, 0 = tenth); Esc cancels
+## placing, then deselects. No pre-existing key bindings were found
+## in battle.gd / lobby.gd / game_state.gd or project.godot, so
+## nothing collides. Echo (key repeat) is ignored; the keys do
+## nothing while the stage is won/lost.
+func _unhandled_key_input(event: InputEvent) -> void:
+	if phase == "won" or phase == "lost":
+		return
+	var k: InputEventKey = event as InputEventKey
+	if k == null or not k.pressed or k.echo:
+		return
+	match k.keycode:
+		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9:
+			_hotkey_place(k.keycode - KEY_1)
+		KEY_0:
+			_hotkey_place(9)
+		KEY_ESCAPE:
+			_on_escape_pressed()
+
+
+## Any battle popup open? Hotkeys refuse while one is (the recipe
+## book, merchant, well and scrap picker all cover the screen and
+## swallow clicks — a hotkey arming a placement behind them would
+## be invisible). The recipe book's outside-click catcher is NOT
+## in this list: it closes on the click itself, it is not a panel.
+func _any_battle_popup_open() -> bool:
+	if _recipe_panel != null and _recipe_panel.visible:
+		return true
+	if _merchant_panel != null and _merchant_panel.visible:
+		return true
+	if _well_panel != null and _well_panel.visible:
+		return true
+	if _scrap_panel != null and _scrap_panel.visible:
+		return true
+	return false
+
+
+## Arm placing for bench stack `idx` (or toggle it off if that stack
+## is already being placed). Same end state as clicking the card and
+## then 배치하기: the ghost + pads show, the panel closes, the card
+## stays highlighted until the tower lands or placing is cancelled.
+func _hotkey_place(idx: int) -> void:
+	if _any_battle_popup_open():
+		return
+	if idx < 0 or idx >= bench.size():
+		return
+	if not placing_def.is_empty() and _placing_idx == idx:
+		_cancel_placing()
+		_deselect()
+		_refresh_bench_card_styles()
+		return
+	_deselect()
+	placing_def = bench[idx]
+	_placing_idx = idx
+	_selected_bench_idx = idx
+	_show_message("%s 배치 중 — 빈 패드를 클릭하세요" % str(placing_def.get("name", "?")))
+	_show_ghost()
+	_update_pad_visibility()
+	_update_range_aura()
+	_refresh_bench_card_styles()
+
+
+## Esc priority: close the recipe book first (it covers the screen),
+## then cancel a placement in progress, then deselect whatever is
+## picked. NPC panels keep their own close paths (their X buttons);
+## Esc does not touch them.
+func _on_escape_pressed() -> void:
+	if _recipe_panel != null and _recipe_panel.visible:
+		_close_battle_recipe_book()
+		return
+	if not placing_def.is_empty():
+		_cancel_placing()
+		_deselect()
+		_refresh_bench_card_styles()
+		return
+	_deselect()
 
 
 func _ray_to_ground(screen_pos: Vector2) -> Vector3:
@@ -6380,6 +6756,132 @@ func _update_ghost_hover(screen_pos: Vector2) -> void:
 		ghost.global_position = cell_to_world(cell)
 	else:
 		ghost.global_position = Vector3(ground.x, 0.0, ground.z)
+	_update_range_aura()
+
+
+## ---- Tower hover / selection / range aura (2026-12-02) ----
+## Field towers only; bench cards have their own hover/selection
+## (see _refresh_bench_card_styles). The click picking below reuses
+## the same 1.1-world-unit radius _on_click uses, so hover and click
+## always agree about which tower the cursor means.
+
+## The tower whose ground point is within 1.1 of `ground`, or null.
+func _tower_at_ground(ground: Vector3) -> Tower:
+	for key in field.keys():
+		var t: Tower = field[key]
+		if is_instance_valid(t) and t.global_position.distance_to(ground) < 1.1:
+			return t
+	return null
+
+
+## Mouse-over highlight: thin pale ring on the tower under the cursor.
+## Called from _unhandled_input on mouse motion; cleared when the
+## cursor moves over any HUD control (see _process) or leaves the
+## field. While placing, the hover ring still works — it marks a
+## placed tower, not the ghost.
+func _update_tower_hover(screen_pos: Vector2) -> void:
+	if phase == "won" or phase == "lost":
+		_clear_tower_hover()
+		return
+	var ground: Vector3 = _ray_to_ground(screen_pos)
+	if ground == Vector3.INF:
+		_clear_tower_hover()
+		return
+	var t: Tower = _tower_at_ground(ground)
+	if t == _hovered_tower:
+		return
+	_clear_tower_hover()
+	_hovered_tower = t
+	if _hovered_tower != null:
+		_hovered_tower.set_hovered(true)
+
+
+func _clear_tower_hover() -> void:
+	if _hovered_tower != null and is_instance_valid(_hovered_tower):
+		_hovered_tower.set_hovered(false)
+	_hovered_tower = null
+
+
+## Range aura: ONE reusable flat disc (1 draw call when visible) that
+## shows the selected tower's attack range on the ground — or the
+## placing ghost's range while a bench tower is being placed.
+## Shape follows the floor-ring convention: a 2:1 ellipse lying on the
+## ground (PlaneMesh scaled x=radius, z=radius*0.5). Radius is the
+## tower's EFFECTIVE range in world units: range cells x TILE (2.0),
+## with the S5 flat-ground -15% applied through _gimmick_range, so
+## the aura always matches what targeting actually uses (identical
+## to the raw range on Stage 1, which has no gimmick).
+func _range_aura_radius(tower: Tower) -> float:
+	return _gimmick_range(tower, _field_cell_of(tower)) * TILE
+
+
+func _range_cells_for_def(tdef: Dictionary, cell: Vector2i) -> float:
+	var r: float = float(tdef.get("range", 3.0))
+	if not high_ground_cells.is_empty() and not high_ground_cells.has(cell):
+		return r * FLAT_RANGE_MULT
+	return r
+
+
+func _range_aura_texture() -> Texture2D:
+	if _range_aura_tex != null:
+		return _range_aura_tex
+	# 128x128 radial gradient, white: solid-ish center fading to
+	# transparent at the edge, with a slightly brighter rim (r 0.86)
+	# so the range boundary reads.
+	var size: int = 128
+	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var c: float = float(size) * 0.5
+	for y in range(size):
+		for x in range(size):
+			var d: float = Vector2(float(x) + 0.5 - c, float(y) + 0.5 - c).length() / c
+			var a: float = 0.0
+			if d < 1.0:
+				a = 0.65 * (1.0 - d * d)
+				if d > 0.84 and d < 0.97:
+					a = maxf(a, 0.9)
+			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, a))
+	_range_aura_tex = ImageTexture.create_from_image(img)
+	return _range_aura_tex
+
+
+func _build_range_aura() -> void:
+	if _range_aura != null:
+		return
+	_range_aura = MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(2.0, 2.0)
+	_range_aura.mesh = plane
+	_range_aura_mat = StandardMaterial3D.new()
+	_range_aura_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_range_aura_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_range_aura_mat.albedo_color = Color(1.0, 0.85, 0.4, 0.75)
+	_range_aura_mat.albedo_texture = _range_aura_texture()
+	_range_aura.material_override = _range_aura_mat
+	_range_aura.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_range_aura.visible = false
+	add_child(_range_aura)
+
+
+## Reposition / show / hide the aura for the current state. Priority:
+## placing ghost > selected tower > hidden.
+func _update_range_aura() -> void:
+	_build_range_aura()
+	if _range_aura == null:
+		return
+	if not placing_def.is_empty() and ghost != null and is_instance_valid(ghost) and ghost.visible:
+		var cell: Vector2i = world_to_cell(ghost.global_position)
+		var r: float = _range_cells_for_def(placing_def, cell) * TILE
+		_range_aura.global_position = Vector3(ghost.global_position.x, 0.05, ghost.global_position.z)
+		_range_aura.scale = Vector3(r, 1.0, r * 0.5)
+		_range_aura.visible = true
+		return
+	if selected_tower != null and is_instance_valid(selected_tower):
+		var r2: float = _range_aura_radius(selected_tower)
+		_range_aura.global_position = selected_tower.global_position + Vector3(0, 0.05, 0)
+		_range_aura.scale = Vector3(r2, 1.0, r2 * 0.5)
+		_range_aura.visible = true
+		return
+	_range_aura.visible = false
 
 
 func _on_click(screen_pos: Vector2) -> void:
@@ -6421,14 +6923,13 @@ func _on_click(screen_pos: Vector2) -> void:
 		try_unlock_locked_slot(cell)
 		return
 	# Clicked a placed tower? Select it.
-	for key in field.keys():
-		var t: Tower = field[key]
-		if is_instance_valid(t) and t.global_position.distance_to(ground) < 1.1:
-			if not placing_def.is_empty():
-				return
-			_select_tower(t)
-			sound.play("click")
+	var clicked_tower: Tower = _tower_at_ground(ground)
+	if clicked_tower != null:
+		if not placing_def.is_empty():
 			return
+		_select_tower(clicked_tower)
+		sound.play("click")
+		return
 	if not placing_def.is_empty():
 		_place_tower_at(cell)
 		return

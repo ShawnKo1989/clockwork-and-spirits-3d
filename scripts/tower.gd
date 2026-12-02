@@ -38,6 +38,8 @@ var _pulse_mat: StandardMaterial3D = null
 var _pulse_timer: float = 1.2 # seconds until the next buff pulse
 var _pulse_t: float = -1.0 # >= 0 while a pulse is animating
 var _select_ring: MeshInstance3D = null
+var _hover_ring: MeshInstance3D = null # thin pale ring while mouse is over the tower
+var _is_selected: bool = false
 var _bob_phase: float = 0.0
 var _muzzle_offset: Vector3 = Vector3(0, 0, 0.95)
 var _label: Label3D = null
@@ -301,15 +303,34 @@ func _build_model() -> void:
 	_flash_mesh.visible = false
 	muzzle.add_child(_flash_mesh)
 
-	# Selection ring (elliptical on the ground plane, shown when selected).
+	# Selection ring (2026-12-02 HUD frame round): a thick GOLD ring,
+	# flat on the ground as a 2:1 ellipse (scale z 0.5 — the floor-ring
+	# convention), shown while the tower is selected. Gold + thicker +
+	# larger radius so it never reads as the tier rings on the base.
+	# BUG FIX: the old code rotated the torus 90 deg about X — but
+	# TorusMesh already lies flat in XZ, so the rotation stood the
+	# ring up VERTICALLY around the tower instead of laying it on the
+	# ground. Rotation removed; scale (1,1,0.5) alone makes the 2:1
+	# ground ellipse.
 	_select_ring = MeshInstance3D.new()
-	_select_ring.mesh = _torus(0.8, 0.95)
-	_select_ring.material_override = make_material(DesignTokens.ETHER, 0.0, 0.5, 1.2) # selection reads ether (ch. 11)
-	_select_ring.rotation_degrees = Vector3(90, 0, 0)
+	_select_ring.mesh = _torus(0.76, 1.0)
+	_select_ring.material_override = make_material(DesignTokens.BRASS_LIGHT, 0.0, 0.5, 1.6)
 	_select_ring.scale = Vector3(1.0, 1.0, 0.5)
 	_select_ring.position = Vector3(0, 0.06, 0)
 	_select_ring.visible = false
+	_select_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_select_ring)
+	# Hover ring (2026-12-02): thin pale ring, same 2:1 ground ellipse,
+	# shown while the mouse is over the tower (and it is not selected —
+	# the gold selection ring already marks a selected tower).
+	_hover_ring = MeshInstance3D.new()
+	_hover_ring.mesh = _torus(0.86, 0.93)
+	_hover_ring.material_override = make_material(Color(1.0, 1.0, 1.0), 0.0, 0.5, 1.0)
+	_hover_ring.scale = Vector3(1.0, 1.0, 0.5)
+	_hover_ring.position = Vector3(0, 0.05, 0)
+	_hover_ring.visible = false
+	_hover_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_hover_ring)
 
 	# Name label above the tower (small, subtle — no tier text badges).
 	# Grade-colored (2026-11-30 rarity grades): the name reads in the
@@ -338,7 +359,7 @@ func _build_model() -> void:
 	# The head stays its own node (it rotates to aim, and support
 	# towers pulse it); flash mesh, selection ring and name label stay
 	# separate. Only the base matte mesh casts a shadow (1 draw).
-	var base_merged: Dictionary = MeshMerge.merge_groups(self, [_flash_mesh, _select_ring], [head], element)
+	var base_merged: Dictionary = MeshMerge.merge_groups(self, [_flash_mesh, _select_ring, _hover_ring], [head], element)
 	if base_merged["matte"] != null:
 		(base_merged["matte"] as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var _head_merged: Dictionary = MeshMerge.merge_groups(head, [_flash_mesh], [], element)
@@ -359,7 +380,10 @@ func _build_model() -> void:
 		_pulse_ring = MeshInstance3D.new()
 		_pulse_ring.mesh = _torus(0.42, 0.52)
 		_pulse_ring.material_override = _pulse_mat
-		_pulse_ring.rotation_degrees = Vector3(90, 0, 0)
+		# No rotation: TorusMesh already lies flat in XZ, so this ring
+		# expands on the GROUND to the buff range (the old 90-deg X
+		# rotation stood it up vertically — same bug as the selection
+		# ring had; fixed 2026-12-02 with the selection-ring rework).
 		_pulse_ring.position = Vector3(0, 0.09, 0)
 		_pulse_ring.visible = false
 		_pulse_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1455,8 +1479,20 @@ func flash() -> void:
 
 
 func set_selected(selected: bool) -> void:
+	_is_selected = selected
 	if _select_ring != null:
 		_select_ring.visible = selected
+	if selected:
+		set_hovered(false)
+
+
+## Hover highlight (2026-12-02): the thin pale ring while the mouse is
+## over this tower. Suppressed while selected — the gold selection
+## ring already marks it, and the two rings would double up.
+func set_hovered(hovered: bool) -> void:
+	if _hover_ring == null:
+		return
+	_hover_ring.visible = hovered and not _is_selected
 
 
 func _process(delta: float) -> void:

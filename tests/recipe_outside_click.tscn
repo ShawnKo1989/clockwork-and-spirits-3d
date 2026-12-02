@@ -1,0 +1,4 @@
+[gd_scene load_steps=2 format=3 uid="uid://recipeoutsideclick"]
+[ext_resource type="Script" path="res://tests/recipe_outside_click.gd" id="1"]
+[node name="RecipeOutsideClick" type="Node"]
+script = ExtResource("1")

@@ -103,37 +103,37 @@ func _run_checks() -> void:
 	_check(b._bench_bottom_panel.offset_top == -148.0, "bottom bar is 148px (got %.0f)" % b._bench_bottom_panel.offset_top)
 	_check(b._npc_shortcut_box.offset_top == -234.0 and b._npc_shortcut_box.offset_bottom == -156.0,
 		"NPC box sits just above the 148px bar (got %.0f/%.0f)" % [b._npc_shortcut_box.offset_top, b._npc_shortcut_box.offset_bottom])
-	# 2c. Bar backgrounds (2026-11-30, beads round — user screenshot):
-	# top and bottom bars share ONE background: dark navy + brass
-	# edge line + layered gear-cluster corner tiles at both ends
-	# (2026-12-01: the 3 single gears per bar were replaced by the
-	# user-approved corner tiles, 2 per bar).
+	# 2c. Bar backgrounds (2026-12-02 frame round — supersedes the
+	# 2026-11-30 gear-tile treatment): top and bottom bars share ONE
+	# background — the sampled frame interior (#1F1F1F) + brass edge
+	# line — with the sliced user-supplied frame textures laid over
+	# it (top tab / bottom panel). The gear corner tiles are GONE
+	# (the user said the gears hid the UI).
 	var top_sb: StyleBoxFlat = b._hud_top_panel.get_theme_stylebox("panel") as StyleBoxFlat
 	var bot_sb: StyleBoxFlat = b._bench_bottom_panel.get_theme_stylebox("panel") as StyleBoxFlat
-	_check(top_sb != null and bot_sb != null and top_sb.bg_color == DesignTokens.BG_DEEP and bot_sb.bg_color == DesignTokens.BG_DEEP,
-		"both bars use the dark navy background (BG_DEEP)")
+	_check(top_sb != null and bot_sb != null and top_sb.bg_color == Battle.HUD_FRAME_FILL and bot_sb.bg_color == Battle.HUD_FRAME_FILL,
+		"both bars use the frame interior fill (#1F1F1F)")
 	_check(top_sb != null and bot_sb != null and top_sb.border_color == DesignTokens.BRASS and bot_sb.border_color == DesignTokens.BRASS,
 		"both bars have the brass edge line")
 	_check(top_sb == bot_sb, "both bars share the SAME stylebox instance")
-	# Count only the top_level tiles — find_children also catches
-	# the bench art and the round buttons' gear icons.
-	var top_tiles: Array = b._top_bar_gears
-	var bot_tiles: Array = b._bottom_bar_gears
-	_check(top_tiles.size() == 2, "top bar has 2 corner tiles (got %d)" % top_tiles.size())
-	_check(bot_tiles.size() == 2, "bottom bar has 2 corner tiles (got %d)" % bot_tiles.size())
-	var tiles_ok: bool = true
-	for g in top_tiles + bot_tiles:
-		var gr: TextureRect = g as TextureRect
-		if gr == null or not gr.top_level or gr.mouse_filter != Control.MOUSE_FILTER_IGNORE or gr.texture == null:
-			tiles_ok = false
-	_check(tiles_ok, "corner tiles are top_level decoration (never eat clicks)")
-	# Bottom tiles follow the bar edge when it expands.
+	# Frame textures: top-level decoration (never eat clicks), top
+	# tab 424x46 centered 15px left, bottom panel full width 148 tall.
+	var top_frame: TextureRect = b._hud_top_frame as TextureRect
+	var bot_frame: TextureRect = b._hud_bottom_frame as TextureRect
+	_check(top_frame != null and bot_frame != null, "frame textures exist (top tab + bottom panel)")
+	var frames_ok: bool = true
+	for f in [top_frame, bot_frame]:
+		if f == null or not f.top_level or f.mouse_filter != Control.MOUSE_FILTER_IGNORE or f.texture == null:
+			frames_ok = false
+	_check(frames_ok, "frame textures are top_level decoration (never eat clicks)")
+	_check(top_frame != null and absf(top_frame.size.x - 424.0) < 1.0 and absf(top_frame.size.y - 46.0) < 1.0,
+		"top tab is 424x46")
+	_check(bot_frame != null and absf(bot_frame.offset_top - (-148.0)) < 0.5,
+		"bottom frame sits on the collapsed bar edge (got %.1f)" % (bot_frame.offset_top if bot_frame != null else -999.0))
+	# Bottom frame follows the bar edge when it expands (+70px up).
 	b._bench_expand_button.pressed.emit()
-	var tiles_moved: bool = true
-	for g in bot_tiles:
-		if absf((g as TextureRect).offset_top - (-288.0 - 48.0)) > 0.5:
-			tiles_moved = false
-	_check(tiles_moved, "bottom tiles move to the expanded bar edge")
+	_check(bot_frame != null and absf(bot_frame.offset_top - (-218.0)) < 0.5,
+		"bottom frame moves to the expanded bar edge (got %.1f)" % (bot_frame.offset_top if bot_frame != null else -999.0))
 	b._bench_expand_button.pressed.emit()
 	# 3. Settings button: real Button, real "설정" text label, gear icon.
 	_check(b._settings_button != null and b._settings_button is Button, "settings button is a Button")
@@ -239,7 +239,11 @@ func _run_checks() -> void:
 		var floater_text: String = ""
 		if b._floaters.size() > before:
 			floater_text = str((b._floaters[b._floaters.size() - 1]["node"] as Label3D).text)
-		_check(floater_text == "10" or floater_text == "회피", "floater shows the damage number or 회피 (got '%s')" % floater_text)
+			# 1-A has critChance 0.092: a crit doubles the 10 damage to 20,
+		# so the floater reads "20" on ~9% of runs (pre-existing RNG
+		# flake — the damage/crit/floater code is untouched by this
+		# round). Accept the crit value too.
+		_check(floater_text == "10" or floater_text == "20" or floater_text == "회피", "floater shows the damage number or 회피 (got '%s')" % floater_text)
 		# Shield: absorb everything -> "보호막" floater.
 		target.shield_pool = 50.0
 		target.take_damage(10.0, "physical", b.data.tower("1-A"), true)
