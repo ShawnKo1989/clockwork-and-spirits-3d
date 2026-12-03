@@ -616,6 +616,10 @@ var _press_base_pos: Dictionary = {} # Control -> Vector2 (pre-sink)
 var _skill_overlay: Control = null
 var _skill_view: SkillTreeView = null
 var _skill_info_label: Label = null
+## The skill window's close button ("로비로 돌아가기" normally).
+## Kept so the landing-page flow can retitle it to "랜딩으로
+## 돌아가기" (see _ready / _close_skill_tree).
+var _skill_close_button: Button = null
 # Skill tree actions (2026-12-02, worker A): currency labels,
 # selected node, detail text, unlock + 3 upgrade buttons. All
 # spending goes through GameState (unlock = 1 evolution stone,
@@ -695,6 +699,12 @@ func _ready() -> void:
 	_build_loading_overlay()
 	_build_settings_panel()
 	_refresh_stage_rows()
+	# Sync the launch area with the initial selection: a locked
+	# initial stage shows the locked message, not the button
+	# (2026-12-03, locked preview). In practice the persisted
+	# selection is always unlocked (launch_stage checks unlock),
+	# so this is a no-op guard.
+	_set_locked_launch(not _gs.is_stage_unlocked(_gs.stage_number(_selected_stage)))
 	# Game-over -> 업그레이드 (2026-12-02): battle sets the
 	# transient flag when the player picks 업그레이드 on the fail
 	# screen — open straight into the upgrade window with the
@@ -702,6 +712,12 @@ func _ready() -> void:
 	if _gs != null and _gs.open_upgrade_on_lobby:
 		_gs.open_upgrade_on_lobby = false
 		_open_skill_tree()
+	# Landing page -> 업그레이드 (2026-12-03): the skill window
+	# was opened from the landing page, so its close button
+	# returns to the landing page — and says so.
+	if _gs != null and _gs.return_to_landing_after_upgrade:
+		if _skill_close_button != null:
+			_skill_close_button.text = "랜딩으로 돌아가기"
 
 
 func _process(delta: float) -> void:
@@ -2171,11 +2187,11 @@ func _on_row_gui_input(event: InputEvent, sid: String) -> void:
 				_press_feedback(panel)
 
 
-## Locked launch state (bug fix 2026-11-26): a locked click refuses
-## the selection but swaps the LAUNCH area — the whole launch control
-## (plaque + gears + 출전 button) hides and the locked message shows
-## centered in its 296x98 slot; an unlocked select restores the
-## button. Safe to call before the nodes exist (build order).
+## Locked launch state (bug fix 2026-11-26): a locked click swaps
+## the LAUNCH area — the whole launch control (plaque + gears +
+## 출전 button) hides and the locked message shows centered in its
+## 296x98 slot; an unlocked select restores the button. Safe to
+## call before the nodes exist (build order).
 func _set_locked_launch(locked: bool) -> void:
 	if _launch_wrap != null:
 		_launch_wrap.visible = not locked
@@ -2183,22 +2199,27 @@ func _set_locked_launch(locked: bool) -> void:
 		_locked_message_label.visible = locked
 
 
+## Stage select (2026-12-03, user): a locked click SELECTS the
+## stage — the preview panel shows its (dimmed) art, name, waves
+## and "잠김" state — but the launch stays disabled: the launch
+## control hides and the locked message shows in its slot
+## (see _set_locked_launch). Launch itself is still guarded in
+## _on_launch_pressed and GameState.launch_stage, so a locked
+## stage can be previewed but never entered.
 func _select_stage(sid: String) -> void:
 	var n: int = _gs.stage_number(sid)
-	if not _gs.is_stage_unlocked(n):
-		# Locked selection is REFUSED (probe asserts _selected_stage
-		# stays) — but the LAUNCH area swaps: the whole launch
-		# control hides and the locked message shows centered in
-		# its slot (bug fix 2026-11-26). The old message below the
-		# wrap is cleared so the text never appears twice.
-		_set_locked_launch(true)
-		_show_message("")
-		return
-	_set_locked_launch(false)
+	var locked: bool = not _gs.is_stage_unlocked(n)
+	# The launch area swaps for a locked stage (button hidden,
+	# locked message shown); an unlocked select restores it.
+	# The old message below the wrap is cleared so the text
+	# never appears twice.
+	_set_locked_launch(locked)
 	_selected_stage = sid
 	# Island glow/badges update immediately (selection feedback);
 	# the preview panel crossfades to the new stage ("스르륵") —
 	# it must NOT swap instantly (see _crossfade_preview).
+	# _refresh_preview already dims locked art (LOCKED_DIM) and
+	# shows "잠김", so a locked preview reads as locked.
 	_refresh_island_states()
 	_crossfade_preview(_refresh_preview)
 	_show_message("")
@@ -2497,6 +2518,7 @@ func _build_skill_overlay() -> void:
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(spacer)
 	var close_btn: Button = _make_dark_plaque_button("로비로 돌아가기")
+	_skill_close_button = close_btn
 	close_btn.pressed.connect(_close_skill_tree)
 	# Skill reset (2026-12-03, user): in the header, directly left
 	# of "로비로 돌아가기" so it is visible without scrolling —
@@ -2804,13 +2826,13 @@ func _skill_upgrade_button_text(tower_id: String, track: String) -> String:
 	var names: Dictionary = {
 		SkillTreeData.TRACK_POWER: "파워+",
 		SkillTreeData.TRACK_MIDDLE: "공격속도+" if SkillTreeData.middle_track_for(tower_id) == "attack_speed" else "공격범위+",
-		SkillTreeData.TRACK_CAPACITY: "용량+",
+		SkillTreeData.TRACK_CAPACITY: "개체수+",
 	}
 	var level: int = _gs.skill_upgrade_level(tower_id, track)
 	var max_level: int = SkillTreeData.track_max_level(SkillTreeData.tier_for(tower_id), track)
 	if level >= max_level:
 		# Capacity on a T2+ tower caps at Lv1 — the button reads
-		# "용량+ Lv 1/1 (최대)" so the tier cap is visible, and the
+		# "개체수+ Lv 1/1 (최대)" so the tier cap is visible, and the
 		# button stays disabled (can_upgrade_track is false).
 		return "%s Lv %d/%d (최대)" % [str(names[track]), level, max_level]
 	return "%s Lv %d/%d · %d금화" % [str(names[track]), level, max_level, _gs.upgrade_cost_for(tower_id, track)]
@@ -2838,12 +2860,12 @@ func _skill_detail_text(tower_id: String) -> String:
 		for pre in SkillTreeData.prereqs_for(tower_id):
 			if not _gs.is_node_completed(str(pre)):
 				missing.append(str(pre))
-		lines.append("선행 조건 미완료: %s (해당 타워의 파워/중간 트랙 3/3, 용량은 티어별 상한까지 올려야 합니다)" % " · ".join(missing))
+		lines.append("선행 조건 미완료: %s (해당 타워의 파워/중간 트랙 3/3, 개체수는 티어별 상한까지 올려야 합니다)" % " · ".join(missing))
 	elif status == "available" and _gs.evolution_stones < SkillTreeData.UNLOCK_COST_EVOLUTION_STONES:
 		lines.append("진화석이 부족합니다 (스테이지 클리어 시 1개, 스테이지당 1회성).")
 	elif status in ["unlocked", "completed"]:
 		var mid_name: String = "공격속도" if SkillTreeData.middle_track_for(tower_id) == "attack_speed" else "공격범위"
-		lines.append("업그레이드: 파워+ %d/3 (피해 +%d%%) · %s+ %d/3 (+%d%%) · 용량+ %d/%d (최대 %d기 건설 가능)" % [
+		lines.append("업그레이드: 파워+ %d/3 (피해 +%d%%) · %s+ %d/3 (+%d%%) · 개체수+ %d/%d (최대 %d기 건설 가능)" % [
 			_gs.skill_upgrade_level(tower_id, SkillTreeData.TRACK_POWER),
 			_gs.skill_upgrade_level(tower_id, SkillTreeData.TRACK_POWER) * 10,
 			mid_name, _gs.skill_upgrade_level(tower_id, SkillTreeData.TRACK_MIDDLE),
@@ -2928,6 +2950,13 @@ func _close_skill_tree() -> void:
 	if _skill_reset_dialog != null:
 		_skill_reset_dialog.visible = false
 	_skill_overlay.visible = false
+	# Landing page -> 업그레이드 (2026-12-03): closing the skill
+	# window returns to the landing page instead of staying in
+	# the lobby. The flag is cleared here so a later lobby visit
+	# (e.g. after launching a stage) behaves normally.
+	if _gs != null and _gs.return_to_landing_after_upgrade:
+		_gs.return_to_landing_after_upgrade = false
+		get_tree().change_scene_to_file("res://scenes/landing.tscn")
 
 
 ## Same visibility-driven rule as the gallery: while the skill tree

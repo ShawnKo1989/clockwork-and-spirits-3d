@@ -71,7 +71,9 @@ func _ready() -> void:
 	await get_tree().process_frame
 	var ok2: bool = _capture(OUT_DIR + "/skill_tree_unlocked.png")
 
-	# Complete 1-D (remaining 8 upgrades) -> fire-2 is unblinded.
+	# Complete 1-D (remaining 8 upgrades = 4068 gold at the
+	# 2026-12-03 prices) -> fire-2 is unblinded.
+	_gs.gold = 5000
 	for track in SkillTreeData.TRACKS:
 		while _gs.skill_upgrade_level("1-D", str(track)) < SkillTreeData.UPGRADE_MAX_LEVEL:
 			_gs.upgrade_track("1-D", str(track))
@@ -87,9 +89,9 @@ func _ready() -> void:
 
 	# Full tree: complete every node (prereq order, repeat until
 	# no progress) — the densest state, all 34 nodes + 26 boxes.
-	# (Full-tree cost is ~144,756 gold with the 2026-12-02 prices
-	# + capacity caps, so the fixture needs 200,000.)
-	_gs.gold = 200000
+	# (Full-tree cost is ~241,040 gold with the 2026-12-03 prices
+	# + capacity caps, so the fixture needs 300,000.)
+	_gs.gold = 300000
 	_gs.evolution_stones = 100
 	for _pass in range(6):
 		var progressed: bool = false

@@ -696,9 +696,9 @@ func apply_state(statuses: Dictionary) -> void:
 			var ul: Label = _upgrade_labels.get(lane_id, null) as Label
 			if ul != null:
 				# Capacity denominator is the tier cap (T1 3, T2+ 1)
-				# so a capped T2+ box reads "용량 1/1", not "1/3".
+				# so a capped T2+ box reads "개체수 1/1", not "1/3".
 				var cap_max: int = SkillTreeData.capacity_max_level(SkillTreeData.tier_for(tower_id))
-				ul.text = "파워 %d/3\n%s %d/3\n용량 %d/%d" % [
+				ul.text = "파워 %d/3\n%s %d/3\n개체수 %d/%d" % [
 					int(st.get("power", 0)), _short_track(str(lane["track"])), int(st.get("middle", 0)), int(st.get("capacity", 0)), cap_max,
 				]
 	_update_visibility()
@@ -1018,7 +1018,7 @@ func _add_upgrade_box(mid: Vector2, track: String, from_lane_id: String, to_towe
 	var l := Label.new()
 	l.add_theme_font_override("font", load("res://fonts/NotoSansKR-Regular.otf") as Font)
 	l.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
-	l.text = "파워 0/3\n%s 0/3\n용량 0/%d" % [_short_track(track), SkillTreeData.capacity_max_level(SkillTreeData.tier_for(SkillTreeData.tower_id_for_lane_node(from_lane_id)))]
+	l.text = "파워 0/3\n%s 0/3\n개체수 0/%d" % [_short_track(track), SkillTreeData.capacity_max_level(SkillTreeData.tier_for(SkillTreeData.tower_id_for_lane_node(from_lane_id)))]
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1127,7 +1127,7 @@ func _tooltip_text(node: Dictionary) -> String:
 			lines.append("해금 조건: 선행 타워 완료 필요 — %s" % " · ".join(missing))
 	else:
 		lines.append("해금 조건: 충족됨 (진화석 1개로 오픈)")
-	lines.append("효과: 파워 Lv %d/3 (피해 +%d%%) · %s Lv %d/3 (+%d%%) · 용량 Lv %d/%d (최대 %d기)" % [
+	lines.append("효과: 파워 Lv %d/3 (피해 +%d%%) · %s Lv %d/3 (+%d%%) · 개체수 Lv %d/%d (최대 %d기)" % [
 		power_lv, power_lv * 10, mid_name, middle_lv, middle_lv * 10,
 		cap_lv, cap_max, SkillTreeData.capacity_max_units(tier, cap_lv),
 	])
@@ -1171,13 +1171,13 @@ func _passive_tooltip_text(node: Dictionary) -> String:
 
 func _next_cost_text(tier: int, power_lv: int, middle_lv: int, cap_lv: int, cap_max: int, mid_name: String) -> String:
 	var parts: Array = []
-	parts.append("파워 %s" % _cost_part(tier, power_lv, SkillTreeData.UPGRADE_MAX_LEVEL))
-	parts.append("%s %s" % [mid_name, _cost_part(tier, middle_lv, SkillTreeData.UPGRADE_MAX_LEVEL)])
-	parts.append("용량 %s" % _cost_part(tier, cap_lv, cap_max))
+	parts.append("파워 %s" % _cost_part(tier, power_lv, SkillTreeData.UPGRADE_MAX_LEVEL, SkillTreeData.TRACK_POWER))
+	parts.append("%s %s" % [mid_name, _cost_part(tier, middle_lv, SkillTreeData.UPGRADE_MAX_LEVEL, SkillTreeData.TRACK_MIDDLE)])
+	parts.append("개체수 %s" % _cost_part(tier, cap_lv, cap_max, SkillTreeData.TRACK_CAPACITY))
 	return " · ".join(parts)
 
 
-func _cost_part(tier: int, level: int, max_level: int) -> String:
+func _cost_part(tier: int, level: int, max_level: int, track: String = "") -> String:
 	if level >= max_level:
 		return "최대"
-	return "%d금화" % SkillTreeData.upgrade_cost(tier, level + 1)
+	return "%d금화" % SkillTreeData.upgrade_cost(tier, level + 1, track)
