@@ -90,8 +90,8 @@ const FLOOD_LANES: Array[float] = [-1.7, -0.85, 0.0, 0.85, 1.7] # lateral lanes 
 ##    cells (3 legs now, 5 bends), so mob travel time — and
 ##    difficulty — is unchanged; slots 199 -> 211. Entrance +
 ##    ribbon wider so the flood fills the path side-to-side.
-##  * mobs x0.7 and towers x0.8 — pilot ONLY (other stages keep
-##    their sizes; both scales are applied in _spawn_enemy /
+##  * mobs x0.7 and towers x0.8 — flood stages ONLY (other stages
+##    keep their sizes; both scales are applied in _spawn_enemy /
 ##    _place_tower_at, gated on _is_flood_stage).
 const FLOOD_MOB_SCALE := 0.7
 const FLOOD_TOWER_SCALE := 0.8
@@ -105,12 +105,17 @@ const PAD_TALL_TOP_Y := 0.85
 const FLOOD_BOSS_DELAY := 3.0 # seconds after the last mob burst before the final boss walks in
 const CHOKE_FROM_FRAC := 0.55 # choke window along the main path (ribbon narrows + lanes converge here)
 const CHOKE_TO_FRAC := 0.70
-## STAGE-1 PILOT ONLY (2026-12-02, user): the no-wave flood + red
-## core apply to Stage 1 ONLY. Stages 2-10 keep the old wave
-## combat and their old maps. _is_flood_stage is set in _ready
-## from the stage id; every wave/flood branch keys off it.
-## Carryover removal is NOT pilot-limited — it is global.
+## Flood stages (2026-12-02 pilot, 2026-12-03 round 50: stage-2
+## joins): the no-wave flood runs on stages 1-2. Stages 3-10
+## keep the old wave combat and their old maps.
+## _is_flood_stage is set in _ready from the stage id; every
+## wave/flood branch keys off it. Carryover removal is NOT
+## pilot-limited — it is global.
+## _flat_pads (stage-1 ONLY): flat disc pads + minimal pilot
+## decor stay stage-1-only. Stage-2 flood keeps hill pads
+## (0.5, blocks 0.85) and the classic procedural scenery.
 var _is_flood_stage: bool = false
+var _flat_pads: bool = true
 ## S1 pilot flood tuning — PREVIEW ONLY (2026-12-02, user feedback):
 ##  * 500 mobs (was ~100): the queue cycles the wave-def mix to
 ##    reach the target (S1 defs hold 185 non-boss).
@@ -127,7 +132,7 @@ var _is_flood_stage: bool = false
 var _flood_burst_interval: float = 0.5
 const FLOOD_SCALE_CAP_WAVE := 3.0
 const FLOOD_SPEED_MULT := 1.2 # PREVIEW ONLY: flood mobs move x1.2 (was x0.7 tutorial pace)
-const FLOOD_BOSS_SPEED_MULT := 1.0 # final boss walks AT the flood pace (2026-12-02, user: "왜 혼자만 너무 느려" — was 0.5, on top of the boss def's own 0.5 moveSpeed, so the boss crawled at ~1/4 flood speed; def moveSpeed is 1.0 now too)
+const FLOOD_BOSS_SPEED_MULT := 1.2 # = FLOOD_SPEED_MULT (2026-12-03, user: "보스 이동속도 일반몹이랑 동일하게 하라고 했는데, 왜 이렇게 느려?" — the boss spawned last and alone at 1.0 while the flood ran at 1.2, so it trailed behind by itself; at 1.2 it runs at the flood pace and catches the flood tail instead of trailing alone. Was 1.0, and 0.5 before that on top of the boss def's own 0.5 moveSpeed, so the boss crawled at ~1/4 flood speed; def moveSpeed is 1.0 now)
 var _flood_total: int = 0 # non-boss mobs planned for this stage
 var _flood_spawned: int = 0 # non-boss mobs actually spawned
 var _final_boss_id: String = "" # the stage's last-wave boss (the ONLY boss now)
@@ -401,8 +406,12 @@ func _ready() -> void:
 	if stage.is_empty():
 		push_warning("Battle: unknown stage %s, falling back to stage-1" % stage_id)
 		stage = data.stage("stage-1")
-	# Stage-1 pilot: only stage-1 runs the no-wave flood + red core.
-	_is_flood_stage = str(stage.get("id", "stage-1")) == "stage-1"
+	# Flood stages (2026-12-03, round 50): stages 1-2 run the
+	# no-wave flood. Flat disc pads + minimal pilot decor stay
+	# stage-1 only (_flat_pads); stage-2 keeps hill pads and
+	# the classic procedural scenery.
+	_is_flood_stage = str(stage.get("id", "stage-1")) in ["stage-1", "stage-2"]
+	_flat_pads = str(stage.get("id", "stage-1")) == "stage-1"
 	# No carryover (2026-12-02, Lucky Defense §8): every stage
 	# starts with an EMPTY field and the standard starting mana —
 	# a checkpoint from an old save is ignored, never restored.
@@ -560,16 +569,20 @@ func is_path_cell(cell: Vector2i) -> bool:
 
 
 func is_slot_cell(cell: Vector2i) -> bool:
-	return is_inside(cell) and not is_path_cell(cell) and not obstacle_cells.has(cell) and not core_cells.has(cell) and not locked_cells.has(cell)
+	# Stage-2 "block" obstacles ARE build spots (2026-12-03,
+	# user sketch: the rectangles are tower build spots, raised
+	# hills); every other obstacle kind still blocks building.
+	return is_inside(cell) and not is_path_cell(cell) and not core_cells.has(cell) and not locked_cells.has(cell) and (not obstacle_cells.has(cell) or str(obstacle_cells[cell]) == "block")
 
 
 ## Top height of the hill pad under a cell: the ground towers,
 ## ghosts, frost discs, locked rocks and dummies sit on. Stage-1
-## pilot pads are flat (0.0); classic stages build on hills.
+## pads are flat (0.0); other stages build on hills (0.5), and
+## tall pads + stage-2 "block" build spots are taller still (0.85).
 func pad_top_y(cell: Vector2i) -> float:
-	if _is_flood_stage:
+	if _flat_pads:
 		return 0.0
-	if tall_pad_cells.has(cell):
+	if tall_pad_cells.has(cell) or str(obstacle_cells.get(cell, "")) == "block":
 		return PAD_TALL_TOP_Y
 	return PAD_HILL_TOP_Y
 
@@ -917,9 +930,10 @@ func _build_terrain() -> void:
 
 	# Cores: one glowing crystal + ring per core cell. Stages 2-10
 	# have a LINE of cores (stages.json "cores"); any core reached
-	# costs 1 life. STAGE-1 PILOT: the core is the CORE (핵) — RED
-	# crystal + red ring, 20 HP, -1 per leaked mob (see the rune
-	# bar's 핵 HP display). Classic stages keep the ether-teal crystal.
+	# costs 1 life. The core is the CORE (핵) on EVERY stage now —
+	# RED crystal + red ring, 20 HP, -1 per leaked mob (see the rune
+	# bar's 핵 HP display). Red on all stages (2026-12-03, round 50:
+	# the old ether-teal core on classic stages is gone).
 	var core_nodes: Array = []
 	for core_c in core_cells.keys():
 		var core_pos: Vector3 = cell_to_world(core_c)
@@ -929,7 +943,7 @@ func _build_terrain() -> void:
 		core_mesh.bottom_radius = 0.55
 		core_mesh.height = 1.6
 		core.mesh = core_mesh
-		var core_col: Color = DesignTokens.DANGER if _is_flood_stage else DesignTokens.ETHER
+		var core_col: Color = DesignTokens.DANGER
 		# Low emission (0.25, was 1.8): at 1.8 the red crystal blew
 		# out to white in the render and did not read as RED; even
 		# 0.9 rendered pink-white under ACES. The red must read RED.
@@ -969,18 +983,17 @@ func _build_terrain() -> void:
 			pillar.material_override = Tower.make_material(DesignTokens.BRASS, 0.7, 0.4) # brass gate posts
 			pillar.position = ent + perp * side * 1.1 + Vector3(0, 1.1, 0)
 			statics.add_child(pillar)
-	# STAGE-1 PILOT ONLY: the core + ring are EXCLUDED from the
-	# statics merge on flood stages. The merge renders every
-	# glowing static with ONE emission color at energy 2.2, and
-	# albedo light + 2.2 emission pushes every channel over 1.0,
-	# so the red core blew out to a WHITE ball under ACES (red
-	# albedo + cyan ETHER glow = white; red albedo + red glow at
-	# 2.2 = white too). Unmerged, the core keeps its own material
-	# (red albedo + 0.25 emission) and reads RED. Classic stages
-	# keep the merged teal core (merge color stays ETHER, no
-	# exclude) — their render is untouched. Cost on S1: 2 extra
-	# draw calls (informational only since the Steam switch).
-	var exclude_from_merge: Array = core_nodes if _is_flood_stage else []
+	# The core + ring are EXCLUDED from the statics merge on EVERY
+	# stage now (2026-12-03, round 50: cores are red everywhere).
+	# The merge renders every glowing static with ONE emission
+	# color at energy 2.2, and albedo light + 2.2 emission pushes
+	# every channel over 1.0, so the red core blew out to a WHITE
+	# ball under ACES (red albedo + cyan ETHER glow = white; red
+	# albedo + red glow at 2.2 = white too). Unmerged, the core
+	# keeps its own material (red albedo + 0.25 emission) and reads
+	# RED. Cost: 2 extra draw calls per core (informational only
+	# since the Steam switch).
+	var exclude_from_merge: Array = core_nodes
 	var merged_statics: Dictionary = MeshMerge.merge_groups(statics, exclude_from_merge, [], DesignTokens.ETHER)
 	for key in merged_statics:
 		var smi: MeshInstance3D = merged_statics[key]
@@ -989,10 +1002,9 @@ func _build_terrain() -> void:
 			add_child(smi)
 	# The excluded cores + rings must be reparented too — the
 	# statics container is freed below, and they are its children.
-	if _is_flood_stage:
-		for cn in core_nodes:
-			statics.remove_child(cn)
-			add_child(cn)
+	for cn in core_nodes:
+		statics.remove_child(cn)
+		add_child(cn)
 	statics.queue_free()
 
 
@@ -1005,10 +1017,11 @@ func _build_pad_mesh() -> void:
 	_pad_mesh = MeshInstance3D.new()
 	var pst := SurfaceTool.new()
 	pst.begin(Mesh.PRIMITIVE_TRIANGLES)
-	# Classic stages (2-10): raised hill pads — the build spots read
-	# as definite hills above the path ribbon (see _add_pad_hill).
-	# Stage-1 pilot keeps the flat semi-transparent discs below.
-	if not _is_flood_stage:
+	# Hill pads (every stage except stage-1): raised hill pads —
+	# the build spots read as definite hills above the path ribbon
+	# (see _add_pad_hill). Stage-2 flood keeps hills too; only
+	# stage-1 keeps the flat semi-transparent discs below.
+	if not _flat_pads:
 		for y in range(rows):
 			for x in range(cols):
 				var cell: Vector2i = Vector2i(x, y)
@@ -1017,8 +1030,8 @@ func _build_pad_mesh() -> void:
 				var v: float = 0.94 + 0.06 * sin(float(x * 7 + y * 13) * 1.7)
 				var base_col := DesignTokens.PAD_WOOD
 				var col := Color(base_col.r * v, base_col.g * v, base_col.b * v)
-				if tall_pad_cells.has(cell):
-					col = col * Color(0.82, 0.78, 0.72) # tall pads read warmer/darker
+				if tall_pad_cells.has(cell) or str(obstacle_cells.get(cell, "")) == "block":
+					col = col * Color(0.82, 0.78, 0.72) # tall pads / stage-2 blocks read warmer/darker
 				_add_pad_hill(pst, cell, pad_top_y(cell), col)
 		_build_pad_mesh_finish(pst)
 		return
@@ -1069,7 +1082,7 @@ func _build_pad_mesh_finish(pst: SurfaceTool, transparent: bool = false) -> void
 	_pad_mesh.mesh = pst.commit()
 	_pad_mesh.material_override = pad_mat2
 	_pad_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_pad_mesh.visible = (not _is_flood_stage) or not placing_def.is_empty()
+	_pad_mesh.visible = (not _flat_pads) or not placing_def.is_empty()
 	add_child(_pad_mesh)
 
 
@@ -1218,7 +1231,7 @@ func _build_scenery() -> void:
 	# (gameplay markers, built in _build_terrain) that is 10
 	# discrete objects on the map in total. The skirt + ground
 	# plane above are terrain, not objects.
-	if _is_flood_stage:
+	if _flat_pads:
 		# Reuse the "decor handled" flag so StageScenery.apply()
 		# skips its densify + sprite steps (nothing is baked — the
 		# flag here means "S1 dressing is intentionally minimal").
@@ -2351,9 +2364,10 @@ func _build_path_ribbon() -> void:
 			pts.append(Vector3(w.x, 0.12, w.z))
 		# Choke (2026-12-02): the main route's ribbon physically
 		# narrows at CHOKE_FROM..TO_FRAC so the bottleneck reads on
-		# the ground, not just in the mob lanes. Pilot (S1): the
-		# ribbon is wider everywhere else (FLOOD_RIBBON_HALF_W).
-		_add_path_ribbon(st, pts, 20261126 + pi * 101, pi == 0, _is_flood_stage and pi == 0)
+		# the ground, not just in the mob lanes. Flood stages: the
+		# ribbon is wider on EVERY entrance (FLOOD_RIBBON_HALF_W),
+		# so each stream pours in side-to-side.
+		_add_path_ribbon(st, pts, 20261126 + pi * 101, pi == 0, _is_flood_stage)
 	var ribbon_mat := StandardMaterial3D.new()
 	ribbon_mat.vertex_color_use_as_albedo = true
 	ribbon_mat.metallic = 0.0
@@ -2380,9 +2394,9 @@ func _build_path_ribbon() -> void:
 ## One entrance route's ribbon, appended to the shared SurfaceTool.
 ## narrow_choke (main route only): pinch the ribbon to ~55% width
 ## across the choke window so the bottleneck is visible.
-## wide_ribbon (Stage-1 pilot only): base half-width 1.35 instead
-## of 0.95, so the entrance + path read wide and the flood fills
-## the path side-to-side; the choke pinch still applies on top.
+## wide_ribbon (flood stages): base half-width 1.9 instead of 0.95,
+## so the entrance + path read wide and the flood fills the path
+## side-to-side; the choke pinch still applies on top.
 func _add_path_ribbon(st: SurfaceTool, pts: Array[Vector3], seed: int, narrow_choke: bool = false, wide_ribbon: bool = false) -> void:
 	var n: int = pts.size()
 	if n < 2:
@@ -2518,6 +2532,22 @@ func _vertex_color_material(metallic: float, roughness: float) -> StandardMateri
 
 func _build_obstacle(kind: String, pos: Vector3, parent: Node3D) -> void:
 	match kind:
+		"block":
+			# Stage-2 build-spot blocks (2026-12-03, user sketch):
+			# the tall hill pad (_build_pad_mesh) IS the block — no
+			# mesh here, or the pad would be buried under a box.
+			pass
+		"wall":
+			# Stage-2 map-edge walls (2026-12-03, user sketch: the
+			# thin bars along the top/bottom edges): a stone block
+			# per cell; adjacent cells read as one long wall.
+			var wall: MeshInstance3D = MeshInstance3D.new()
+			var wall_mesh: BoxMesh = BoxMesh.new()
+			wall_mesh.size = Vector3(1.9, 1.4, 1.9)
+			wall.mesh = wall_mesh
+			wall.material_override = Tower.make_material(DesignTokens.STONE_DARK, 0.0, 0.9)
+			wall.position = pos + Vector3(0, 0.7, 0)
+			parent.add_child(wall)
 		"tree":
 			var trunk: MeshInstance3D = MeshInstance3D.new()
 			var trunk_mesh: CylinderMesh = CylinderMesh.new()
@@ -3515,8 +3545,8 @@ func _update_hud() -> void:
 		_gold_label.text = "금화 %d" % gold
 	if _evo_label != null:
 		_evo_label.text = "진화석 %d" % evolution_stones
-	# Stage-1 pilot: the top label shows flood progress (no wave
-	# numbers exist). Stages 2-10 keep the wave label.
+	# Flood stages: the top label shows flood progress (no wave
+	# numbers exist). Stages 3-10 keep the wave label.
 	if _is_flood_stage:
 		if _flood_total > 0:
 			var boss_txt: String = " · 보스 처치" if _final_boss_dead else (" · 보스 등장" if _final_boss_spawned else " · 보스 대기")
@@ -3532,7 +3562,7 @@ func _update_hud() -> void:
 	# in the bottom gear strip and shows "핵 HP n / 20" in core
 	# mode (Stage 1), "체력 P% · HP / 1000" on classic stages.
 	if _core_bar != null:
-		# Stage-1 pilot: the image bar shows the CORE's HP (핵 HP
+		# Flood stages: the image bar shows the CORE's HP (핵 HP
 		# 20/20) instead of the old lives-as-1000 display.
 		_core_bar.core_mode = _is_flood_stage
 		_core_bar.set_state(lives, max_lives)
@@ -3824,7 +3854,7 @@ func _spawn_enemy(enemy_id: String, path_idx: int = 0, lane: float = 0.0, hp_sca
 	if path_idx >= 0 and path_idx < path_worlds.size():
 		wpts = path_worlds[path_idx]
 	var enemy: Enemy = Enemy.new()
-	# Pilot-only lane clamp: the wide ribbon takes lanes to ±1.2;
+	# Flood lane clamp: the wide ribbon takes lanes to ±1.2;
 	# other stages keep the old ±0.85 clamp.
 	enemy.lane_offset = clampf(lane, -1.2, 1.2) if _is_flood_stage else clampf(lane, -0.85, 0.85)
 	enemy.choke_from_frac = CHOKE_FROM_FRAC
@@ -3845,8 +3875,8 @@ func _spawn_enemy(enemy_id: String, path_idx: int = 0, lane: float = 0.0, hp_sca
 	enemy.died.connect(_on_enemy_died)
 	enemy.damage_dealt.connect(_on_enemy_damage_dealt)
 	add_child(enemy)
-	# Stage-1 pilot ONLY (2026-12-02, user): mobs x0.7 so ~100 of
-	# them fill the wide path side-to-side instead of one big file.
+	# Flood stages (2026-12-02, user): mobs x0.7 so ~100 of them
+	# fill the wide path side-to-side instead of one big file.
 	# Node scale only — HP/speed/range math is untouched.
 	if _is_flood_stage:
 		enemy.scale = Vector3.ONE * FLOOD_MOB_SCALE
@@ -3901,8 +3931,8 @@ func _split_spawn_count(count: int, n_paths: int) -> Array:
 	return shares
 
 
-## Start button: Stage 1 starts the FLOOD; stages 2-10 start
-## the next WAVE (classic flow, unchanged from 0078fde).
+## Start button: flood stages (1-2) start the FLOOD; stages 3-10
+## start the next WAVE (classic flow, unchanged from 0078fde).
 func start_wave(early_bonus: int = -1) -> void:
 	if phase != "prep":
 		return
@@ -3930,7 +3960,7 @@ func start_wave(early_bonus: int = -1) -> void:
 		_start_wave_classic(early_bonus)
 
 
-## Classic wave start (stages 2-10, unchanged from 0078fde):
+## Classic wave start (stages 3-10, unchanged from 0078fde):
 ## one wave def at a time, split across entrances, S8 frost
 ## re-roll every 5th wave. Build still closes at the first start
 ## (Lucky Defense) and never reopens.
@@ -4154,7 +4184,7 @@ func _flood_progress() -> float:
 ## (enemyHpScalePerWave^(wave-1), speed 1+(wave-1)*0.045) with the
 ## wave number replaced by progress across the stage — early mobs
 ## are wave-1 weak, the final boss is final-wave strong. Returns
-## Vector2(hp_scale, speed_scale). S1 PILOT: flood mobs AND the
+## Vector2(hp_scale, speed_scale). Flood stages: flood mobs AND the
 ## final boss cap at FLOOD_SCALE_CAP_WAVE (x1.19) — a full 1.09^9
 ## (x2.17) flood is not clearable by T1 towers (measured: the
 ## upgraded test field lost with 70 kills at cap 4, and the boss
@@ -4169,7 +4199,7 @@ func _flood_scale_at(progress: float, cap_wave: float = FLOOD_SCALE_CAP_WAVE) ->
 
 
 ## Current scale for a direct spawn (tests, split children):
-## flood progress scale on the pilot stage, wave scale elsewhere.
+## flood progress scale on a flood stage, wave scale elsewhere.
 func _current_scale() -> Vector2:
 	if _is_flood_stage:
 		return _flood_scale_at(_flood_progress())
@@ -4310,7 +4340,7 @@ func _grant_stage_evo_stone() -> bool:
 	return true
 
 
-## Stage clear (no-wave flood, Stage 1 pilot only): the final
+## Stage clear (no-wave flood): the final
 ## boss is dead and the field is empty. There is NO wave-clear
 ## bonus anymore (no waves, no clearBonusBase/PerWave mana) and NO
 ## campaign checkpoint — the stage is a standalone run. What
@@ -4330,12 +4360,12 @@ func _stage_cleared() -> void:
 	_update_hud()
 
 
-## Wave clear (stages 2-10, classic flow from 0078fde): per-wave
+## Wave clear (stages 3-10, classic flow from 0078fde): per-wave
 ## mana bonus, back to prep between waves; on the final wave the
 ## stage is won. The ONLY change from 0078fde is the checkpoint:
 ## carryover is removed globally, so a final-wave clear records
 ## the unlock (mark_stage_cleared) and carries NOTHING.
-## On the Stage-1 pilot this just forwards to _stage_cleared
+## On a flood stage this just forwards to _stage_cleared
 ## (scripted-clear callers use it to force a clear).
 func _wave_cleared() -> void:
 	if _is_flood_stage:
@@ -4437,15 +4467,15 @@ func _on_enemy_died(enemy: Enemy) -> void:
 		gold = int(_gs.get("gold"))
 	else:
 		gold += gold_gain
-	# 강화석 — STAGE-1 PILOT vs CLASSIC (2026-12-02 rule change:
+	# 강화석 — FLOOD vs CLASSIC (2026-12-02 rule change:
 	# boss kills grant ENHANCE stones only, never evolution
 	# stones — evolution stones come from the one-time
 	# stage-clear reward, see _grant_stage_evo_stone):
-	# * Flood (S1): ONLY the final boss grants stones — +2
+	# * Flood (S1-2): ONLY the final boss grants stones — +2
 	#   (SkillTreeData.ENHANCE_STONES_FINAL_BOSS). Mid bosses
 	#   never spawn, so a mid-boss kill (e.g. a direct test kill)
 	#   grants NOTHING.
-	# * Classic (S2-10): boss kills grant stoneDrop (mid 1, final 2).
+	# * Classic (S3-10): boss kills grant stoneDrop (mid 1, final 2).
 	if bool(enemy.def.get("isBoss", false)):
 		var stones: int = 0
 		if _is_flood_stage:
@@ -4520,7 +4550,7 @@ func _on_enemy_reached_core(enemy: Enemy) -> void:
 	enemies.erase(enemy)
 	if enemy == _selected_enemy:
 		_deselect_enemy()
-	# Stage-1 pilot: the final boss IS the stage — if it reaches
+	# Flood stages: the final boss IS the stage — if it reaches
 	# the core, the stage is lost at once (it cannot "leak" and
 	# still clear). Classic stages keep -1 life for every mob,
 	# boss included.
@@ -5339,12 +5369,12 @@ func _show_ghost() -> void:
 
 
 func _update_pad_visibility() -> void:
-	# Stage-1 pilot: slot pads are hidden by default (the field
-	# reads as a normal map, not a checkerboard) and appear only
-	# while placing a tower. Classic stages: hill pads ARE the
-	# terrain — always visible.
+	# Stage-1: slot pads are hidden by default (the field reads
+	# as a normal map, not a checkerboard) and appear only while
+	# placing a tower. Other stages: hill pads ARE the terrain —
+	# always visible.
 	if _pad_mesh != null:
-		_pad_mesh.visible = (not _is_flood_stage) or not placing_def.is_empty()
+		_pad_mesh.visible = (not _flat_pads) or not placing_def.is_empty()
 
 
 func _hide_ghost() -> void:
@@ -5379,7 +5409,7 @@ func _place_tower_at(cell: Vector2i) -> bool:
 	var tower: Tower = Tower.new()
 	tower.setup(placing_def, cell)
 	add_child(tower)
-	# Stage-1 pilot ONLY (2026-12-02, user): towers x0.8.
+	# Flood stages (2026-12-02, user): towers x0.8.
 	# Node scale only — range/damage math is untouched.
 	if _is_flood_stage:
 		tower.scale = Vector3.ONE * FLOOD_TOWER_SCALE
