@@ -29,7 +29,7 @@ func setup(from_pos: Vector3, target_enemy: Enemy, dmg: float, dtype: String, at
 	attacker_def = atk_def
 	battle = owner_battle
 	_total_dist = maxf(0.5, from_pos.distance_to(target_enemy.global_position))
-	var color: Color = DesignTokens.element_color(dtype)
+	var color: Color = DesignTokens.projectile_color(dtype)
 	# M5 tier scaling: higher tiers throw bigger projectiles with
 	# longer trails (element coloring unchanged). scale = 1.0 (T1)
 	# -> 2.10 (T6) via Battle.tier_visual_scale; the streak (trail)
@@ -51,13 +51,11 @@ func setup(from_pos: Vector3, target_enemy: Enemy, dmg: float, dtype: String, at
 			radius = 0.13
 			streak = Vector3(0.45, 0.45, 3.2)
 			speed = 24.0
-			color = Color(0.75, 0.9, 1.0)
 		"spark":
 			# Lightning bolt: thin, near-white, fastest.
 			radius = 0.12
 			streak = Vector3(0.35, 0.35, 3.8)
 			speed = 30.0
-			color = Color(1.0, 0.95, 0.6)
 		"physical":
 			radius = 0.16
 			streak = Vector3(0.7, 0.7, 2.4)
@@ -91,7 +89,7 @@ func setup(from_pos: Vector3, target_enemy: Enemy, dmg: float, dtype: String, at
 			es.radius = (0.09 - 0.03 * float(i)) * tier_scale
 			es.height = es.radius * 2.0
 			ember.mesh = es
-			ember.material_override = Tower.make_material(Color(1.0, 0.55, 0.2), 0.0, 0.4, 2.2)
+			ember.material_override = Tower.make_material(Color(1.0, 0.76, 0.5), 0.0, 0.4, 2.2)
 			ember.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			ember.position = Vector3(0, 0, (0.45 + 0.4 * float(i)) * tier_scale)
 			add_child(ember)

@@ -17,8 +17,10 @@ Mirrors the real combat math in scripts/battle.gd + scripts/enemy.gd:
   * chain lightning hits chainTargets TOTAL (primary + nearest others,
     chained at 50%). Support auras (1-C/2-G/3-E/5-D/6-D) buff nearby
     dealers. Split trait spawns 2 x e-s1-basic on death (non-boss only).
-  * multi-entrance: wave split 60:40 (2 paths) / 50:30:20 (3 paths),
-    secondary entrances start 2.5 s late; boss always main entrance.
+  * multi-entrance: wave split 60:40 (2 paths) / 50:30:20 (3 paths) /
+    40:30:20:10 (4) / 30:25:20:15:10 (5) / 25:20:20:15:10:10 (6+),
+    same table as battle.gd _split_spawn_count; secondary entrances
+    start 2.5 s late; boss always main entrance.
   * whole-field actives (6-A 1200 spark, 6-B 1600 fire + burn 20x5s,
     6-C freeze 3 s + slow 8 s, 6-D AS x2 10 s, H-3 1400 fire) fire at
     t=10 s and again on cooldown. 6-A dummy towers are EXCLUDED
@@ -207,8 +209,20 @@ def field_raw_dps(data, field):
 
 
 # ---------------------------------------------------------------- spawns
+# Same split table as battle.gd _split_spawn_count (2026-12-03:
+# 4-6 entrances added for the new stages 2-10 maps).
 def split_count(count, n_paths):
-    ratios = [0.6, 0.4] if n_paths == 2 else [0.5, 0.3, 0.2]
+    ratios = [0.6, 0.4]
+    if n_paths == 3:
+        ratios = [0.5, 0.3, 0.2]
+    elif n_paths == 4:
+        ratios = [0.4, 0.3, 0.2, 0.1]
+    elif n_paths == 5:
+        ratios = [0.3, 0.25, 0.2, 0.15, 0.1]
+    elif n_paths >= 6:
+        ratios = [0.25, 0.2, 0.2, 0.15, 0.1, 0.1]
+    while len(ratios) < n_paths:
+        ratios.append(0.1)
     shares, assigned = [], 0
     for i in range(n_paths):
         s = int(round(count * ratios[i])) if i < n_paths - 1 else count - assigned

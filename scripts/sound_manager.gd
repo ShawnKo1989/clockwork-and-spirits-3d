@@ -87,13 +87,6 @@ func play_death(is_boss: bool, flying: bool, archetype: String) -> void:
 		play("death_slime")
 
 
-## Field-wide active skill sound (Flutter SoundService.playActive:
-## 'skill_<kind>'). Kinds: asgardLegion, fireBurst, freeze, timeWarp,
-## scrapStorm, charm, chimera, pushback.
-func play_active(kind: String) -> void:
-	play("skill_" + kind)
-
-
 func set_muted(value: bool) -> void:
 	muted = value
 

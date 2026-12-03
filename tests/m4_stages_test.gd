@@ -33,8 +33,10 @@ extends Node
 
 const EXPECT_GRIDS: Array = [[16, 17], [14, 10], [15, 11], [16, 11], [17, 12], [18, 12], [19, 13], [20, 13], [22, 14], [24, 14]]
 const EXPECT_WAVES: Array = [10, 15, 15, 20, 20, 25, 25, 30, 30, 30]
-const EXPECT_PATHS: Array = [1, 1, 1, 1, 2, 2, 2, 3, 3, 3]
-const EXPECT_MAIN_LEN: Array = [61, 54, 56, 60, 65, 70, 77, 83, 96, 106]
+# 2026-12-03 maps (user-drawn S2-7 + approved S8-10 proposal):
+# entrances 3/3/6/3/5/2/3/4/4, main path = first entrance route.
+const EXPECT_PATHS: Array = [1, 3, 3, 6, 3, 5, 2, 3, 4, 4]
+const EXPECT_MAIN_LEN: Array = [61, 16, 16, 16, 28, 18, 29, 25, 25, 7]
 const SLOT_FLOORS: Array = [60, 45, 45, 45, 45, 40, 40, 40, 35, 35]
 
 var _failures: Array = []
@@ -194,7 +196,7 @@ func _process(_delta: float) -> void:
 			_step = 11
 		11:
 			# Live wave: S5 wave 1, no towers — enemies just walk, so
-			# both entrances can be observed before anything dies.
+			# all three entrances can be observed before anything dies.
 			_load_battle("stage-5")
 			_step = 12
 		12:
@@ -212,7 +214,7 @@ func _process(_delta: float) -> void:
 				for e in _battle.enemies:
 					if is_instance_valid(e) and e.alive:
 						starts[(e.path_points[0] as Vector3)] = true
-				_check(starts.size() == 2, "S5 live wave 1 uses BOTH entrances (starts=%d)" % starts.size())
+				_check(starts.size() == 3, "S5 live wave 1 uses all THREE entrances (starts=%d)" % starts.size())
 				Engine.time_scale = 1.0
 				_free_battle()
 				_step = 14
@@ -276,22 +278,30 @@ func _check_data() -> void:
 					paths_ok = false
 			if cells.size() != _unique_count(cells):
 				paths_ok = false
-			var core: Array = s.get("core", [])
-			if int(cells[cells.size() - 1][0]) != int(core[0]) or int(cells[cells.size() - 1][1]) != int(core[1]):
+			var cores: Array = s.get("cores", [s.get("core", [])])
+			var end_ok: bool = false
+			for cc in cores:
+				if int(cells[cells.size() - 1][0]) == int(cc[0]) and int(cells[cells.size() - 1][1]) == int(cc[1]):
+					end_ok = true
+			if not end_ok:
 				paths_ok = false
 			for c in cells:
 				union[Vector2i(int(c[0]), int(c[1]))] = true
-		_check(paths_ok, "S%d all paths contiguous, no dupes, end at core" % n)
+		_check(paths_ok, "S%d all paths contiguous, no dupes, end at a core" % n)
 		var obs_n: int = (s.get("obstacles", []) as Array).size()
 		var slots: int = int(s.get("cols", 0)) * int(s.get("rows", 0)) - union.size() - obs_n
 		_check(int(s.get("slotCount", 0)) == slots, "S%d slotCount %d == computed %d" % [n, int(s.get("slotCount", 0)), slots])
 		_check(slots >= SLOT_FLOORS[i], "S%d slots %d >= floor %d" % [n, slots, SLOT_FLOORS[i]])
 		_draw_by_stage["slots_%d" % n] = slots
 		var obs_ok: bool = true
+		var cores_all: Array = s.get("cores", [s.get("core", [])])
 		for ob in s.get("obstacles", []):
 			var oc: Vector2i = Vector2i(int(ob["cell"][0]), int(ob["cell"][1]))
-			if union.has(oc) or oc == Vector2i(int(s["core"][0]), int(s["core"][1])):
+			if union.has(oc):
 				obs_ok = false
+			for cc in cores_all:
+				if oc == Vector2i(int(cc[0]), int(cc[1])):
+					obs_ok = false
 		_check(obs_ok, "S%d obstacles off path/core" % n)
 		# Gimmick cells must be real slots (not path / obstacle / core).
 		var gim_ok: bool = true
@@ -454,8 +464,20 @@ func _check_gimmicks(b: Battle, n: int) -> void:
 func _expected_shares(count: int, n_paths: int) -> Array:
 	if n_paths == 1:
 		return [count, 0, 0]
-	var ratios: Array = [0.6, 0.4] if n_paths == 2 else [0.5, 0.3, 0.2]
-	var shares: Array = [0, 0, 0]
+	var ratios: Array = [0.6, 0.4]
+	if n_paths == 3:
+		ratios = [0.5, 0.3, 0.2]
+	elif n_paths == 4:
+		ratios = [0.4, 0.3, 0.2, 0.1]
+	elif n_paths == 5:
+		ratios = [0.3, 0.25, 0.2, 0.15, 0.1]
+	elif n_paths >= 6:
+		ratios = [0.25, 0.2, 0.2, 0.15, 0.1, 0.1]
+	while ratios.size() < n_paths:
+		ratios.append(0.1)
+	var shares: Array = []
+	for k in range(n_paths):
+		shares.append(0)
 	var assigned: int = 0
 	for i in range(n_paths):
 		if i < n_paths - 1:
@@ -528,14 +550,22 @@ func _check_wave_split(b: Battle, n: int) -> void:
 		var eid: String = str(g.get("enemyId", ""))
 		var sh: Array = _expected_shares(int(g.get("count", 0)), n_paths)
 		if not exp_by_id.has(eid):
-			exp_by_id[eid] = [0, 0, 0]
-			first_by_id[eid] = [1e9, 1e9, 1e9]
+			var ez: Array = []
+			var inf: Array = []
+			for k in range(n_paths):
+				ez.append(0)
+				inf.append(1e9)
+			exp_by_id[eid] = ez
+			first_by_id[eid] = inf
 		for pi in range(n_paths):
 			exp_by_id[eid][pi] = int(exp_by_id[eid][pi]) + int(sh[pi])
 	for ev in b.spawn_events:
 		var eid2: String = str(ev.get("enemyId", ""))
 		if not got_by_id.has(eid2):
-			got_by_id[eid2] = [0, 0, 0]
+			var gz: Array = []
+			for k in range(n_paths):
+				gz.append(0)
+			got_by_id[eid2] = gz
 		var pi2: int = int(ev.get("pathIdx", 0))
 		got_by_id[eid2][pi2] = int(got_by_id[eid2][pi2]) + 1
 		first_by_id[eid2][pi2] = minf(float(first_by_id[eid2][pi2]), float(ev.get("time", 0.0)))
@@ -546,9 +576,8 @@ func _check_wave_split(b: Battle, n: int) -> void:
 				ok = false
 		_check(ok, "S%d wave 1 %s split %s == %s" % [n, eid3, str(got_by_id[eid3]), str(exp_by_id[eid3])])
 		if n_paths > 1:
-			_check(float(first_by_id[eid3][1]) >= 2.5, "S%d wave 1 %s entrance 2 starts >=2.5s late (%.1f)" % [n, eid3, float(first_by_id[eid3][1])])
-			if n_paths > 2:
-				_check(float(first_by_id[eid3][2]) >= 2.5, "S%d wave 1 %s entrance 3 starts >=2.5s late (%.1f)" % [n, eid3, float(first_by_id[eid3][2])])
+			for pi in range(1, n_paths):
+				_check(float(first_by_id[eid3][pi]) >= 2.5, "S%d wave 1 %s entrance %d starts >=2.5s late (%.1f)" % [n, eid3, pi + 1, float(first_by_id[eid3][pi])])
 	if n == 8:
 		_check(b.frosted_cells.is_empty(), "S8 no frost before wave 5")
 

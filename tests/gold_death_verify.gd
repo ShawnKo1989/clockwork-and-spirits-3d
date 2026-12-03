@@ -38,6 +38,7 @@ var _gs: Node = null
 var _snap: Dictionary = {}
 var _battle: Battle = null
 var _step: int = 0
+var _busy: bool = false # _process re-enters while a step awaits; guard it
 
 
 func _check(cond: bool, label: String) -> void:
@@ -121,6 +122,27 @@ func _find_button_text(root: Node, text: String) -> Button:
 	return null
 
 
+## Icon button (_make_icon_button): a Control root holding a
+## TextureRect icon, a Label with the text, and a transparent
+## Button (the Button itself carries no text).
+func _find_icon_button(root: Node, text: String) -> Control:
+	for n in root.get_children():
+		if n is Control:
+			var has_label: bool = false
+			var has_btn: bool = false
+			for c in n.get_children():
+				if c is Label and (c as Label).text == text:
+					has_label = true
+				if c is Button:
+					has_btn = true
+			if has_label and has_btn:
+				return n as Control
+		var found: Control = _find_icon_button(n, text)
+		if found != null:
+			return found
+	return null
+
+
 func _ready() -> void:
 	_gs = get_tree().root.get_node_or_null("GameState")
 	if _gs == null:
@@ -161,9 +183,13 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
+	if _busy:
+		return
+	_busy = true
 	match _step:
 		0:
 			_step = 1
+			_busy = false
 		1:
 			var b: Battle = _battle
 			# --- Speed: default 1.5x, FF cycles 1.5 -> 3 -> 1.5, play = 1x ---
@@ -236,6 +262,7 @@ func _process(_delta: float) -> void:
 			_check(b._overlay_restart_btn == null or not b._overlay_restart_btn.visible, "win button 다시 시작 hidden on fail")
 			_check(b._overlay_lobby_btn == null or not b._overlay_lobby_btn.visible, "win button 로비로 hidden on fail")
 			_step = 2
+			_busy = false
 		2:
 			# Let the overlay render a few frames, then capture.
 			await get_tree().process_frame
@@ -257,6 +284,7 @@ func _process(_delta: float) -> void:
 			add_child(lobby)
 			set_meta("lobby", lobby)
 			_step = 3
+			_busy = false
 		3:
 			await get_tree().process_frame
 			await get_tree().process_frame
@@ -277,8 +305,8 @@ func _process(_delta: float) -> void:
 			if title_l == null:
 				title_l = _find_label_text(lobby.get("_skill_overlay"), "업그레이드")
 			_check(title_l != null, "skill window title is 업그레이드")
-			var top_btn: Button = _find_button_text(lobby, "업그레이드")
-			_check(top_btn != null, "lobby top button 업그레이드 exists")
+			var top_btn: Control = _find_icon_button(lobby, "업그레이드")
+			_check(top_btn != null, "lobby top icon button 업그레이드 exists (gear icon + label)")
 			_check(_capture(OUT_DIR + "/gold_death_lobby_upgrade.png"), "captured gold_death_lobby_upgrade.png")
 			print("[lobby] skill gold label='%s' | GameState gold=%d" % [str(gold_label.text if gold_label != null else "?"), int(_gs.gold)])
 			# --- Blind tree, fresh state ---
@@ -292,6 +320,7 @@ func _process(_delta: float) -> void:
 			add_child(lobby2)
 			set_meta("lobby2", lobby2)
 			_step = 4
+			_busy = false
 		4:
 			await get_tree().process_frame
 			await get_tree().process_frame

@@ -1,71 +1,137 @@
 class_name SkillTreeView
 extends Control
-## Renders the Lucky Defense skill tree (SkillTreeData) as a compact
+## Renders the Lucky Defense skill tree (SkillTreeData) as a
 ## mind-map: center 유저, left 마법·정령, right 현대공학.
-## Connection lines are drawn in _draw(); tower nodes are circular
-## Buttons (hover AND click show the info line — PC-first, Steam).
-## Upgrade boxes (파워 / 공격속도 or 공격범위 / 용량, each 1/3)
-## sit on the midpoint of every tower-to-tower edge, including the
-## 화염 기계 merge edge. STATE (2026-12-02, worker A): the lobby
-## calls apply_state() with the GameState snapshot, and the view
-## recolors every node (locked / available / unlocked / completed),
-## shows the real upgrade levels in the edge boxes, and a status
-## label under each node. The view itself never spends anything —
-## unlocks/upgrades go through GameState from the lobby.
+## Connection lines are drawn in _draw().
 ##
-## FIT (2026-12-02, skill-window UI): the whole 34-node tree fits
-## one screen with NO scrolling. The layout is a compact grid
-## (BASE_SIZE 1100x288, node 40px, magic pitch 128 / eng pitch
-## 100, row pitch 54) derived from the lane ORDER only — the
-## diagram's 3400x960 coordinates are not used here (they live in
-## SkillTreeData for the reference diagram). The grid is sized to
-## the panel's real tree area (measured 1128x278 at 1280x720 —
-## the panel chrome takes the rest), and on resize the view scales
-## the grid down to fit its rect (scale <= 1, centered), so the
-## tree never clips even when the lobby's detail line grows to 3
-## lines. Lane headers were dropped in the compact layout (no
-## room between the 54px rows); the lane name + track still show
-## in the info line on hover/click. The two footer lines are
-## joined into one 8px line for the same reason.
+## FULLSCREEN UI (2026-12-03, user: "업그레이드창을 팝업창보다는
+## 전체화면으로 봤으면 좋겠는데"): the lobby shows this view in a
+## FULLSCREEN overlay (no more 1220x672 popup panel) — the view
+## fills the tree host and the map is bigger, so nodes are readable
+## as icons. The old "whole tree fits one screen, NO scrolling"
+## rule (2026-12-02) is SUPERSEDED by this round: the grid is
+## 1800x600 design units at a minimum zoom of 0.85 (icons stay
+## >= ~54px), and the player pans with RIGHT-CLICK + DRAG when
+## the map is larger than the host.
+##
+## ICONS (2026-12-03): nodes are ICONS, not text — each node button
+## shows its tower illustration (assets/art/towers/<stem>.webp,
+## same stems as the lobby gallery's TOWER_ART). No name text on
+## the node at all; only a one-word status label under it
+## (잠김 / 해금 가능 / 해금됨 / 완료) and a small tier pip (T1..T5).
+## A BLINDED (locked) node shows the black silhouette
+## (sil_<stem>.png, same as the gallery's locked cards) instead of
+## the color art. The two [제안] towers with no illustration yet
+## (4-H 뇌우의 거상, 5-E 템페스트) fall back to a monogram — the
+## first glyph of the name on the lane-colored disc.
+##
+## TOOLTIP (2026-12-03): hovering a node shows a floating tooltip
+## next to the mouse with the full detail — name, lane · tier,
+## status, unlock cost (진화석 1개), next-level upgrade costs
+## (gold per track), effects at the current levels, and the unlock
+## condition (prereq towers + whether each is completed). The
+## bottom info line in the lobby still updates on hover/click.
+##
+## PANNING (2026-12-03): hold the RIGHT mouse button and drag to
+## move the map up/down/left/right. The pan offset is clamped so
+## the map can never be dragged completely out of view. Call
+## reset_view() to re-center (the lobby does this every time the
+## window opens, and the "맵 중앙으로" button does it on demand).
+## Left-click still selects nodes (Button pressed) — panning never
+## interferes, because it only tracks the right button.
 ##
 ## BLIND (2026-12-02, skill-window UI — REVISED same night, user:
 ## "아예 안보이게 하면 어떡하냐"): ALL 34 nodes are ALWAYS visible
 ## so the player can see the whole tree and plan. A node whose
 ## prereqs are not COMPLETED (all 3 tracks 3/3) is BLINDED, not
-## hidden: dim grey border + faint bg + dim name + "잠김" status,
-## still clickable for its info/prereq detail. Edges to a blinded
-## node draw in a dim line color, blinded edge boxes show 0/3
-## dimmed. (The old rule hid locked nodes + their lines/boxes
+## hidden: dim grey border + faint bg + silhouette icon + "잠김"
+## status, still clickable for its info/prereq detail. Edges to a
+## blinded node draw in a dim line color, blinded edge boxes show
+## 0/3 dimmed. (The old rule hid locked nodes + their lines/boxes
 ## entirely — fresh state showed only the 9 lane-first nodes.)
+
+## PASSIVE BRANCHES (2026-12-03, user sketch + all-mob spawn
+## skills): two branches above the center 유저 node — 몹 출현
+## (13 independent nodes, no chain: S1 per-type x4 + one per
+## stage S2..S10), 생명력 강화 (P-HP-25 -> P-HP-30 -> P-HP-40,
+## chain). They are 48px monogram nodes (glyph + pip, no tower
+## art) in an 8x2 grid (rows y 60 / 150) with fan lines down to
+## 유저's top edge; the HP chain links horizontally. Defined in
+## SkillTreeData.passive_nodes() (contract: data/skill_tree.json
+## "passive_nodes"). They live in their own dicts
+## (_passive_buttons etc.) — the 34 tower-node counts in the
+## tests are untouched. Purchase / save is NOT implemented yet
+## (GameState hook pending): until then the view shows spawn
+## nodes + P-HP-25 as "해금 가능" and P-HP-30/40 as "잠김"
+## (chain prereq shown in the tooltip); feed real states via
+## set_passive_statuses().
 
 signal node_chosen(node: Dictionary)
 signal node_hovered(node: Dictionary)
 
-## Compact grid (design units — see _relayout for the fit scale).
-const BASE_SIZE := Vector2(1100, 288)
-const NODE_SIZE := 40.0
+## Design grid (design units — see _relayout for the zoom + pan).
+## 1800x480: 64px icon nodes, magic pitch 180 / eng pitch 150,
+## row pitch 88. At 1280x720 the fullscreen host is ~1168x396,
+## so the fit zoom would be ~0.65 — MIN_ZOOM 0.85 keeps icons
+## >= 54px on screen and the rest is reached by panning. The
+## 480 height is deliberate: at 0.85 the content is 408px tall
+## vs the ~396px host, so the top/bottom rows stay inside the
+## host instead of painting over the header (the old 600 height
+## put the top row over the hint row at 1280x720).
+const BASE_SIZE := Vector2(1800, 480)
+const MIN_ZOOM := 0.85
+const NODE_SIZE := 64.0
 const NODE_R := NODE_SIZE * 0.5
+const PASSIVE_SIZE := 48.0
+const PASSIVE_R := PASSIVE_SIZE * 0.5
 const LINE_COLOR := Color(0.62, 0.62, 0.62)
 const BLIND_LINE_COLOR := Color(0.32, 0.32, 0.34) # edges touching a blinded (locked) node
-const HUB_SIZE := 48.0
-const USER_SIZE := 64.0
-const MAGIC_PITCH := 128.0
-const ENG_PITCH := 100.0
-const ROW_PITCH := 54.0
-const TOP_Y := 24.0
-const ENG_ROW_OFFSET := 26.0
-const CENTER_X := 550.0
-const CENTER_Y := 132.0
-const MAGIC_HUB_X := 486.0
-const ENG_HUB_X := 614.0
-const MAGIC_COL0_X := 434.0
-const ENG_COL0_X := 666.0
-## Eng lanes fan out: each lane's first node sits 18px further
+const HUB_SIZE := 56.0
+const USER_SIZE := 72.0
+const MAGIC_PITCH := 180.0
+const ENG_PITCH := 150.0
+const ROW_PITCH := 88.0
+const TOP_Y := 40.0
+const ENG_ROW_OFFSET := 48.0
+const CENTER_X := 880.0
+const CENTER_Y := 240.0
+const MAGIC_HUB_X := 800.0
+const ENG_HUB_X := 960.0
+const MAGIC_COL0_X := 730.0
+const ENG_COL0_X := 1030.0
+## Eng lanes fan out: each lane's first node sits 20px further
 ## right than the one above it. Without the fan, the hub -> first
 ## node lines to the lower eng lanes would be nearly vertical and
 ## cross the first nodes of the lanes above (all eng first nodes
 ## share one column, only ~38px from the hub).
-const ENG_LANE_DX := 16.0
+const ENG_LANE_DX := 20.0
+## Lane-name labels: magic names sit left of the leftmost node,
+## eng names right of the rightmost node (clockwork-5's right edge
+## is 1662, so the eng labels start at 1680).
+const MAGIC_LABEL_RECT := Rect2(8, 0, 142, 18)
+const ENG_LABEL_X := 1680.0
+const ENG_LABEL_W := 112.0
+
+## Tower id -> illustration stem (mirrors the lobby gallery's
+## TOWER_ART for the 34 tree towers; keep in sync when art is
+## added). 4-H / 5-E have no illustration yet — no entry here, so
+## those nodes fall back to a monogram (see _apply_node_icon).
+const TOWER_ICON: Dictionary = {
+	"1-A": "t-rust", "1-C": "t-crystal", "1-D": "t-fire",
+	"1-E": "t-frost", "1-F": "t-spark", "1-H": "t-shadow",
+	"2-A": "t-cannon", "2-B": "t-flamespray", "2-F": "t-magma",
+	"2-G": "t-amplifier", "2-J": "t-gearcrusher",
+	"2-K": "t-abyssaltar", "2-L": "t-vibmortar",
+	"3-A": "t-ballista", "3-B": "t-furnace",
+	"3-C": "t-snowtower", "3-D": "t-golem", "3-E": "t-obelisk",
+	"3-F": "t-stele", "3-I": "t-gravlauncher", "3-J": "t-coil",
+	"4-B": "t-ifrit", "4-C": "t-zeroguardian",
+	"4-I": "t-furnaceballista", "4-J": "t-gravbombard",
+	"4-K": "t-railgun",
+	"5-A": "t-omega", "5-B": "t-ra", "5-C": "t-skadi",
+	"5-D": "t-akashic", "5-G": "t-blackhole",
+	"5-H": "t-orbitcannon",
+}
 
 var _lines: Array = [] # Array of {a, b, from_tower, to_tower, visible}
 var _nodes: Dictionary = {} # id -> node dict (SkillTreeData)
@@ -77,16 +143,27 @@ var _upgrade_labels: Dictionary = {} # from lane node id -> Label (edge box text
 var _upgrade_panels: Dictionary = {} # from lane node id -> PanelContainer (edge box)
 var _upgrade_edge_to: Dictionary = {} # from lane node id -> to tower id
 var _merge_note: Label = null
+var _passive_buttons: Dictionary = {} # passive id -> Button
+var _passive_status_labels: Dictionary = {} # passive id -> Label
+var _passive_pos: Dictionary = {} # passive id -> Vector2 (design coords)
+var _passive_statuses: Dictionary = {} # passive id -> "locked"|"available"|"unlocked"|"completed"
 var _fit_items: Array = [] # {c, pos, size, font} — base rects, scaled in _relayout
 var _scale: float = 1.0
-var _offset: Vector2 = Vector2.ZERO
+var _offset: Vector2 = Vector2.ZERO # centered base offset (no pan)
+var _pan_offset: Vector2 = Vector2.ZERO # right-drag pan (clamped)
+var _panning: bool = false
 var _statuses: Dictionary = {}
+var _icon_cache: Dictionary = {} # path -> Texture2D (or null when missing)
+var _tooltip: PanelContainer = null
+var _tooltip_label: Label = null
+var _tooltip_node: Dictionary = {}
 
 
 func _ready() -> void:
 	custom_minimum_size = Vector2(200, 100)
 	_nodes = SkillTreeData.nodes_by_id()
 	_build()
+	_build_tooltip()
 	_update_visibility()
 	_relayout()
 	queue_redraw()
@@ -96,6 +173,10 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_RESIZED:
 		_relayout()
 		queue_redraw()
+	elif what == NOTIFICATION_VISIBILITY_CHANGED:
+		if not visible:
+			_hide_tooltip()
+			_panning = false
 
 
 func _draw() -> void:
@@ -107,22 +188,84 @@ func _draw() -> void:
 
 
 func _xform(p: Vector2) -> Vector2:
-	return _offset + p * _scale
+	return _offset + _pan_offset + p * _scale
 
 
-## Fit the compact grid into the view's rect: scale down (never
-## up) and center. Called on resize and after _build.
+## Right-click + drag pans the map. Left-click is untouched (node
+## Buttons handle it), so panning never steals a node click.
+## Buttons don't consume right-button events, so a drag that
+## starts on a node still reaches this _gui_input.
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_RIGHT:
+			if mb.pressed:
+				_panning = true
+				_hide_tooltip()
+				accept_event()
+			else:
+				_panning = false
+				accept_event()
+	elif event is InputEventMouseMotion and _panning:
+		var mm: InputEventMouseMotion = event as InputEventMouseMotion
+		_pan_offset += mm.relative
+		_clamp_pan()
+		_layout_items()
+		queue_redraw()
+		accept_event()
+
+
+## Re-center the map (lobby calls this on open + the "맵 중앙으로"
+## button). Also hides any open tooltip.
+func reset_view() -> void:
+	_pan_offset = Vector2.ZERO
+	_panning = false
+	_hide_tooltip()
+	_layout_items()
+	queue_redraw()
+
+
+## Keep the map covering the host: when the scaled content is
+## larger than the host, the pan range is [host - content, 0]
+## (in total-offset terms); when it fits, the pan locks to 0 so
+## the map stays centered.
+func _clamp_pan() -> void:
+	var content: Vector2 = BASE_SIZE * _scale
+	var total: Vector2 = _offset + _pan_offset
+	if content.x <= size.x:
+		total.x = _offset.x
+	else:
+		total.x = clampf(total.x, size.x - content.x, 0.0)
+	if content.y <= size.y:
+		total.y = _offset.y
+	else:
+		total.y = clampf(total.y, size.y - content.y, 0.0)
+	_pan_offset = total - _offset
+
+
+## Zoom: fit the grid into the view's rect, but never below
+## MIN_ZOOM — below that, icons get too small to read, so the
+## map stays at 0.85 and the player pans instead. Never above
+## 1.0 (no upscaling blur). Called on resize and after _build.
 func _relayout() -> void:
 	if size.x <= 0.0 or size.y <= 0.0:
 		return
-	var s: float = minf(size.x / BASE_SIZE.x, size.y / BASE_SIZE.y)
-	_scale = minf(s, 1.0)
+	var fit: float = minf(size.x / BASE_SIZE.x, size.y / BASE_SIZE.y)
+	_scale = clampf(fit, MIN_ZOOM, 1.0)
 	_offset = (size - BASE_SIZE * _scale) * 0.5
+	_clamp_pan()
+	_layout_items()
+
+
+## Apply the current scale + offsets to every positioned child.
+## (Lines use _xform directly in _draw, so they only need
+## queue_redraw — called by the pan / resize paths.)
+func _layout_items() -> void:
 	for it in _fit_items:
 		var c: Control = it["c"] as Control
 		if c == null:
 			continue
-		c.position = _offset + (it["pos"] as Vector2) * _scale
+		c.position = _offset + _pan_offset + (it["pos"] as Vector2) * _scale
 		c.size = (it["size"] as Vector2) * _scale
 		var fs: int = int(it["font"])
 		if fs > 0:
@@ -159,7 +302,7 @@ func _build() -> void:
 	_add_hub(Vector2(ENG_HUB_X, CENTER_Y), "현대공학", Color(0.784, 0.588, 0.157))
 	_lines.append({"a": Vector2(CENTER_X - USER_SIZE * 0.5, CENTER_Y), "b": Vector2(MAGIC_HUB_X + HUB_SIZE * 0.5, CENTER_Y), "from_tower": "", "to_tower": "", "visible": true})
 	_lines.append({"a": Vector2(CENTER_X + USER_SIZE * 0.5, CENTER_Y), "b": Vector2(ENG_HUB_X - HUB_SIZE * 0.5, CENTER_Y), "from_tower": "", "to_tower": "", "visible": true})
-	# --- Lanes: nodes, edges + upgrade boxes. ---
+	# --- Lanes: lane-name labels, nodes, edges + upgrade boxes. ---
 	var magic_i: int = 0
 	var eng_i: int = 0
 	for lane in SkillTreeData.lanes():
@@ -169,6 +312,7 @@ func _build() -> void:
 			magic_i += 1
 		else:
 			eng_i += 1
+		_add_lane_label(lane, side, side_i)
 		var hub := Vector2(MAGIC_HUB_X, CENTER_Y) if side == "magic" else Vector2(ENG_HUB_X, CENTER_Y)
 		var nodes: Array = lane["nodes"]
 		var first_pos: Vector2 = _node_pos(side, side_i, 0)
@@ -198,9 +342,10 @@ func _build() -> void:
 		# The merge edge belongs to the 화염 기계 lane (공격범위 track);
 		# its upgrade box shows 플라즈마 용광로's levels. Dropped 14px
 		# below the edge midpoint so it never overlaps the
-		# 개틀링 발리스타 -> 용광로 발리스타 box above it or the
-		# 진동 lane's nodes below it.
+		# 개틀링 발리스타 -> 용광로 발리스타 box above it.
 		_add_upgrade_box((from_pos + to_pos) * 0.5, "공격범위", str(e["from"]), to_tower, "eng", 14.0)
+	# --- Passive branches above 유저 (2026-12-03). ---
+	_build_passives()
 	# --- Merge note + footer line (from the diagram, joined). ---
 	var merge_note := Label.new()
 	merge_note.add_theme_font_override("font", load("res://fonts/NotoSansKR-Bold.otf") as Font)
@@ -210,18 +355,161 @@ func _build() -> void:
 	merge_note.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(merge_note)
 	_merge_note = merge_note
-	_fit_add(merge_note, Vector2(990, 126), Vector2(100, 16), 9)
-	_add_footer_label(SkillTreeData.FOOTER_LINE_1 + " " + SkillTreeData.FOOTER_LINE_2, 276)
+	_fit_add(merge_note, Vector2(1300, 190), Vector2(120, 16), 10)
+	_add_footer_label(SkillTreeData.FOOTER_LINE_1 + " " + SkillTreeData.FOOTER_LINE_2, 452)
+
+
+## Passive branches above 유저 (2026-12-03): branch labels + the
+## 16 monogram nodes + their links. Spawn nodes each link straight
+## to a staggered point on 유저's top edge (independent — no
+## chain); the HP chain links vertically (40 -> 30 -> 25) and
+## only P-HP-25 links down to 유저.
+func _build_passives() -> void:
+	_add_branch_label("몹 출현", Vector2(770, 6), Color(0.910, 0.737, 0.416))
+	_add_branch_label("생명력 강화", Vector2(1040, 6), Color(1.000, 0.365, 0.478))
+	for n in SkillTreeData.passive_nodes():
+		var d: Dictionary = n as Dictionary
+		var pid: String = str(d["id"])
+		var pos: Vector2 = d["pos"]
+		_passive_pos[pid] = pos
+		_passive_statuses[pid] = _passive_default_status(pid)
+		var link_to: String = str(d.get("link_to", ""))
+		if link_to == "user":
+			_lines.append({"a": pos, "b": d["user_point"], "from_tower": pid, "to_tower": "user", "visible": true})
+		elif not link_to.is_empty():
+			_lines.append({"a": pos, "b": _passive_pos.get(link_to, pos), "from_tower": pid, "to_tower": link_to, "visible": true})
+		_add_passive_node(d, pos)
+	_refresh_passive_styles()
+
+
+func _add_branch_label(text: String, pos: Vector2, color: Color) -> void:
+	var l := Label.new()
+	l.add_theme_font_override("font", load("res://fonts/NotoSansKR-Bold.otf") as Font)
+	l.add_theme_color_override("font_color", color)
+	l.text = text
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(l)
+	_fit_add(l, pos, Vector2(90, 14), 10)
+
+
+## Default passive status until the purchase round feeds real
+## states via set_passive_statuses(): no-prereq nodes are
+## available, chained nodes are locked.
+func _passive_default_status(passive_id: String) -> String:
+	return "available" if SkillTreeData.passive_prereqs_for(passive_id).is_empty() else "locked"
+
+
+## Feed real passive unlock states (purchase round): id ->
+## "locked"|"available"|"unlocked"|"completed". Missing ids keep
+## their current display state.
+func set_passive_statuses(statuses: Dictionary) -> void:
+	for pid in statuses.keys():
+		_passive_statuses[str(pid)] = str(statuses[pid])
+	_refresh_passive_styles()
+	_update_visibility()
+	queue_redraw()
+
+
+func _refresh_passive_styles() -> void:
+	for n in SkillTreeData.passive_nodes():
+		var d: Dictionary = n as Dictionary
+		var pid: String = str(d["id"])
+		var status: String = str(_passive_statuses.get(pid, _passive_default_status(pid)))
+		var b: Button = _passive_buttons.get(pid, null) as Button
+		if b != null:
+			_apply_node_style(b, d["color"], status, false)
+		var sl: Label = _passive_status_labels.get(pid, null) as Label
+		if sl != null:
+			sl.text = _status_text(status, "")
+			sl.add_theme_color_override("font_color", _status_color(status))
+
+
+## Passive node: a 48px circular Button with the kind glyph as
+## its text (no tower art for passives) + a pip at the bottom-
+## right corner ("+1" gold bonus, or the target max lives
+## 25/30/40) + a one-word status label underneath. Hover shows
+## the passive tooltip; click selects it (lobby shows the passive
+## info line — no tower actions).
+func _add_passive_node(n: Dictionary, pos: Vector2) -> void:
+	var col: Color = n["color"]
+	var b := Button.new()
+	b.text = str(n.get("glyph", "?"))
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_override("font", load("res://fonts/NotoSansKR-Bold.otf") as Font)
+	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	_apply_node_style(b, col, "locked", false)
+	var node_copy: Dictionary = n
+	b.pressed.connect(func() -> void:
+		_hide_tooltip()
+		node_chosen.emit(node_copy)
+	)
+	b.mouse_entered.connect(func() -> void:
+		node_hovered.emit(node_copy)
+		_show_tooltip(node_copy)
+	)
+	b.mouse_exited.connect(func() -> void: _hide_tooltip())
+	add_child(b)
+	_fit_add(b, pos - Vector2(PASSIVE_R, PASSIVE_R), Vector2(PASSIVE_SIZE, PASSIVE_SIZE), 20)
+	var pip := Label.new()
+	pip.add_theme_font_override("font", load("res://fonts/NotoSansKR-Bold.otf") as Font)
+	pip.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
+	pip.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	pip.add_theme_constant_override("shadow_offset_x", 1)
+	pip.add_theme_constant_override("shadow_offset_y", 1)
+	pip.text = str(n.get("pip", ""))
+	pip.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	pip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pip.anchor_left = 1.0
+	pip.anchor_right = 1.0
+	pip.anchor_top = 1.0
+	pip.anchor_bottom = 1.0
+	pip.offset_left = -24.0
+	pip.offset_right = -3.0
+	pip.offset_top = -14.0
+	pip.offset_bottom = -1.0
+	pip.add_theme_font_size_override("font_size", 9)
+	b.add_child(pip)
+	_passive_buttons[str(n["id"])] = b
+	var sl := Label.new()
+	sl.add_theme_font_override("font", load("res://fonts/NotoSansKR-Bold.otf") as Font)
+	sl.add_theme_color_override("font_color", Color(0.55, 0.58, 0.62))
+	sl.text = "잠김"
+	sl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(sl)
+	_fit_add(sl, pos + Vector2(-48, PASSIVE_R + 2), Vector2(96, 12), 9)
+	_passive_status_labels[str(n["id"])] = sl
+
+
+## Lane-name label at the outer edge of its row (magic: left,
+## eng: right). The fullscreen grid has room for them — the old
+## compact layout dropped them for space.
+func _add_lane_label(lane: Dictionary, side: String, side_i: int) -> void:
+	var y: float = TOP_Y + float(side_i) * ROW_PITCH
+	var l := Label.new()
+	l.add_theme_font_override("font", load("res://fonts/NotoSansKR-Bold.otf") as Font)
+	l.add_theme_color_override("font_color", Color(0.72, 0.76, 0.81))
+	l.text = str(lane["name"])
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(l)
+	if side == "magic":
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		_fit_add(l, Vector2(MAGIC_LABEL_RECT.position.x, y - 9), Vector2(MAGIC_LABEL_RECT.size.x, MAGIC_LABEL_RECT.size.y), 11)
+	else:
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		_fit_add(l, Vector2(ENG_LABEL_X, y + ENG_ROW_OFFSET - 9), Vector2(ENG_LABEL_W, 18), 11)
 
 
 ## Apply a GameState snapshot: statuses maps tower id ->
 ## {"status": "locked"|"available"|"unlocked"|"completed",
 ## "power": int, "middle": int, "capacity": int, "selected": bool}.
 ## Missing entries default to locked / 0 (except lane-first nodes,
-## which are available). Recolors every node, rewrites every edge
-## upgrade box with the real levels, updates the status label under
-## each node, and applies the blind styling (locked nodes dimmed,
-## never hidden).
+## which are available). Recolors every node, swaps the icon
+## (silhouette while locked, color art once open), rewrites every
+## edge upgrade box with the real levels, updates the status label
+## under each node, and applies the blind styling (locked nodes
+## dimmed, never hidden).
 func apply_state(statuses: Dictionary) -> void:
 	_statuses = statuses
 	for lane in SkillTreeData.lanes():
@@ -236,6 +524,7 @@ func apply_state(statuses: Dictionary) -> void:
 			var b: Button = _node_buttons.get(lane_id, null) as Button
 			if b != null:
 				_apply_node_style(b, _node_colors.get(lane_id, Color(0.6, 0.6, 0.6)) as Color, status, selected)
+				_apply_node_icon(b, tower_id, status, str(n.get("name", "")))
 			var sl: Label = _node_status_labels.get(lane_id, null) as Label
 			if sl != null:
 				sl.text = _status_text(status, str(_node_flags.get(lane_id, "")))
@@ -267,11 +556,11 @@ func _short_track(track: String) -> String:
 
 ## Blind (not hide): every node, edge line and upgrade box is
 ## always visible. A "locked" node is BLINDED — dim style from
-## _apply_node_style (faint bg, grey border, dim name) + "잠김"
-## status, still clickable for info. Edges touching a blinded
-## node draw dim (see _draw); blinded edge boxes show 0/3 dimmed.
-## Center lines (user <-> hubs) and hub -> first-node lines are
-## never blinded — first nodes have no prereqs.
+## _apply_node_style (faint bg, grey border, dim name) + silhouette
+## icon + "잠김" status, still clickable for info. Edges touching
+## a blinded node draw dim (see _draw); blinded edge boxes show
+## 0/3 dimmed. Center lines (user <-> hubs) and hub -> first-node
+## lines are never blinded — first nodes have no prereqs.
 func _update_visibility() -> void:
 	var blind: Dictionary = {}
 	for lane in SkillTreeData.lanes():
@@ -281,6 +570,10 @@ func _update_visibility() -> void:
 			var st: Dictionary = _statuses.get(tower_id, {}) as Dictionary
 			var status: String = str(st.get("status", _default_status(tower_id)))
 			blind[tower_id] = status == "locked"
+	# Passive nodes share the blind rule: a chained node whose
+	# prereq is not unlocked yet draws its link dimmed.
+	for pid in _passive_statuses.keys():
+		blind[str(pid)] = str(_passive_statuses[pid]) == "locked"
 	for lane in SkillTreeData.lanes():
 		for n in lane["nodes"]:
 			var lane_id: String = str((n as Dictionary)["id"])
@@ -290,6 +583,13 @@ func _update_visibility() -> void:
 			var sl: Label = _node_status_labels.get(lane_id, null) as Label
 			if sl != null:
 				sl.visible = true
+	for pid in _passive_buttons.keys():
+		var pb: Button = _passive_buttons[pid] as Button
+		if pb != null:
+			pb.visible = true
+		var psl: Label = _passive_status_labels.get(pid, null) as Label
+		if psl != null:
+			psl.visible = true
 	for from_lane_id in _upgrade_edge_to.keys():
 		var from_tower: String = SkillTreeData.tower_id_for_lane_node(str(from_lane_id))
 		var to_tower: String = str(_upgrade_edge_to[from_lane_id])
@@ -336,8 +636,8 @@ func _status_color(status: String) -> Color:
 
 ## Node button style for one state. Locked nodes are BLINDED, not
 ## hidden (see _update_visibility): the locked style below is the
-## blind look — faint bg, grey border, dim name — so the whole
-## tree stays visible while locked nodes read as "not yet".
+## blind look — faint bg, grey border — so the whole tree stays
+## visible while locked nodes read as "not yet".
 func _apply_node_style(b: Button, col: Color, status: String, selected: bool) -> void:
 	var bg_a: float = 0.16
 	var border: Color = col
@@ -379,6 +679,33 @@ func _apply_node_style(b: Button, col: Color, status: String, selected: bool) ->
 	b.add_theme_color_override("font_pressed_color", DesignTokens.TEXT_PRIMARY)
 
 
+## Icon for one node: color illustration when the node is open,
+## black silhouette while blinded (locked). No illustration yet
+## (4-H / 5-E): monogram — first glyph of the name as button text.
+## Textures are cached per path; a missing file caches null.
+func _apply_node_icon(b: Button, tower_id: String, status: String, node_name: String) -> void:
+	var stem: String = str(TOWER_ICON.get(tower_id, ""))
+	if stem.is_empty():
+		b.icon = null
+		b.text = str(node_name).replace("\n", " ").strip_edges().left(1)
+		return
+	var path: String = "res://assets/art/towers/%s.webp" % stem
+	if status == "locked":
+		path = "res://assets/art/towers/sil_%s.png" % stem
+	b.text = ""
+	b.icon = _load_icon(path)
+
+
+func _load_icon(path: String) -> Texture2D:
+	if _icon_cache.has(path):
+		return _icon_cache[path] as Texture2D
+	var tex: Texture2D = null
+	if ResourceLoader.exists(path):
+		tex = load(path) as Texture2D
+	_icon_cache[path] = tex
+	return tex
+
+
 func _add_footer_label(text: String, y: float) -> void:
 	var l := Label.new()
 	l.add_theme_font_override("font", load("res://fonts/NotoSansKR-Regular.otf") as Font)
@@ -387,7 +714,7 @@ func _add_footer_label(text: String, y: float) -> void:
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(l)
-	_fit_add(l, Vector2(0, y), Vector2(BASE_SIZE.x, 12), 8)
+	_fit_add(l, Vector2(0, y), Vector2(BASE_SIZE.x, 12), 9)
 
 
 func _add_center_box() -> void:
@@ -410,7 +737,7 @@ func _add_center_box() -> void:
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(l)
-	_fit_add(l, Vector2(CENTER_X - USER_SIZE * 0.5, CENTER_Y - USER_SIZE * 0.5), Vector2(USER_SIZE, USER_SIZE), 11)
+	_fit_add(l, Vector2(CENTER_X - USER_SIZE * 0.5, CENTER_Y - USER_SIZE * 0.5), Vector2(USER_SIZE, USER_SIZE), 12)
 
 
 func _add_hub(pos: Vector2, text: String, color: Color) -> void:
@@ -432,28 +759,62 @@ func _add_hub(pos: Vector2, text: String, color: Color) -> void:
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(l)
-	_fit_add(l, pos - Vector2(HUB_SIZE * 0.5, HUB_SIZE * 0.5), Vector2(HUB_SIZE, HUB_SIZE), 9)
+	_fit_add(l, pos - Vector2(HUB_SIZE * 0.5, HUB_SIZE * 0.5), Vector2(HUB_SIZE, HUB_SIZE), 10)
 
 
+## Icon node: a circular Button with the tower illustration as its
+## icon (expand_icon scales the art to the button) and NO name
+## text — the name lives in the hover tooltip. A small tier pip
+## (T1..T5) sits at the button's bottom-right corner, and the
+## one-word status label sits under the node.
 func _add_node(n: Dictionary, pos: Vector2) -> void:
 	var col: Color = n["color"]
+	var tower_id: String = SkillTreeData.tower_id_for_lane_node(str(n["id"]))
 	var b := Button.new()
-	b.text = str(n["name"])
 	b.focus_mode = Control.FOCUS_NONE
+	b.expand_icon = true
 	b.add_theme_font_override("font", load("res://fonts/NotoSansKR-Bold.otf") as Font)
 	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 	_apply_node_style(b, col, "locked", false)
+	_apply_node_icon(b, tower_id, "locked", str(n.get("name", "")))
 	var node_copy: Dictionary = n
-	b.pressed.connect(func() -> void: node_chosen.emit(node_copy))
-	b.mouse_entered.connect(func() -> void: node_hovered.emit(node_copy))
+	b.pressed.connect(func() -> void:
+		_hide_tooltip()
+		node_chosen.emit(node_copy)
+	)
+	b.mouse_entered.connect(func() -> void:
+		node_hovered.emit(node_copy)
+		_show_tooltip(node_copy)
+	)
+	b.mouse_exited.connect(func() -> void: _hide_tooltip())
 	add_child(b)
-	_fit_add(b, pos - Vector2(NODE_R, NODE_R), Vector2(NODE_SIZE, NODE_SIZE), 9)
+	_fit_add(b, pos - Vector2(NODE_R, NODE_R), Vector2(NODE_SIZE, NODE_SIZE), 0)
+	# Tier pip, anchored to the button's bottom-right corner so it
+	# survives the fit-scale resize (the button's size is scaled).
+	var tier := Label.new()
+	tier.add_theme_font_override("font", load("res://fonts/NotoSansKR-Bold.otf") as Font)
+	tier.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
+	tier.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	tier.add_theme_constant_override("shadow_offset_x", 1)
+	tier.add_theme_constant_override("shadow_offset_y", 1)
+	tier.text = "T%d" % SkillTreeData.tier_for(tower_id)
+	tier.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	tier.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tier.anchor_left = 1.0
+	tier.anchor_right = 1.0
+	tier.anchor_top = 1.0
+	tier.anchor_bottom = 1.0
+	tier.offset_left = -22.0
+	tier.offset_right = -3.0
+	tier.offset_top = -15.0
+	tier.offset_bottom = -1.0
+	tier.add_theme_font_size_override("font_size", 10)
+	b.add_child(tier)
 	_node_buttons[str(n["id"])] = b
 	_node_colors[str(n["id"])] = col
 	_node_flags[str(n["id"])] = str(n.get("flag", ""))
 	# Status label under the node (apply_state fills the text; the
-	# [제안]/신규 flag is appended to the same line — there is no
-	# room for a second tag row at the 54px row pitch).
+	# [제안]/신규 flag is appended to the same line).
 	var sl := Label.new()
 	sl.add_theme_font_override("font", load("res://fonts/NotoSansKR-Bold.otf") as Font)
 	sl.add_theme_color_override("font_color", Color(0.55, 0.58, 0.62))
@@ -461,13 +822,13 @@ func _add_node(n: Dictionary, pos: Vector2) -> void:
 	sl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(sl)
-	_fit_add(sl, pos + Vector2(-48, NODE_R + 2), Vector2(96, 11), 9)
+	_fit_add(sl, pos + Vector2(-60, NODE_R + 2), Vector2(120, 13), 10)
 	_node_status_labels[str(n["id"])] = sl
 
 
 ## One panel with the 3 upgrade lines for one edge, centered on
 ## `mid` (the edge midpoint, plus `y_offset` for the merge edge).
-## Width follows the side's node pitch (magic 76 / eng 48); the
+## Width follows the side's node pitch (magic 104 / eng 76); the
 ## text is the short form ("파워 0/3" — no "+" or "·", the detail
 ## line keeps the full wording). One Label, not three — Korean text
 ## shaping is ~7ms per Label (see lobby recipe book note), and 26
@@ -475,9 +836,9 @@ func _add_node(n: Dictionary, pos: Vector2) -> void:
 ## `from_lane_id` is the lane node the edge leaves: apply_state()
 ## writes THAT node's real levels into this label.
 func _add_upgrade_box(mid: Vector2, track: String, from_lane_id: String, to_tower: String, side: String, y_offset: float) -> void:
-	var box_w: float = 80.0 if side == "magic" else 56.0
-	var box_h: float = 40.0 if side == "magic" else 36.0
-	var font_size: int = 9 if side == "magic" else 8
+	var box_w: float = 104.0 if side == "magic" else 76.0
+	var box_h: float = 46.0 if side == "magic" else 42.0
+	var font_size: int = 10 if side == "magic" else 9
 	var box_pos: Vector2 = mid + Vector2(0, y_offset) - Vector2(box_w * 0.5, box_h * 0.5)
 	var panel := PanelContainer.new()
 	var sb := StyleBoxFlat.new()
@@ -501,3 +862,157 @@ func _add_upgrade_box(mid: Vector2, track: String, from_lane_id: String, to_towe
 	_upgrade_labels[from_lane_id] = l
 	_upgrade_panels[from_lane_id] = panel
 	_upgrade_edge_to[from_lane_id] = to_tower
+
+
+# ---------------------------------------------------------------- tooltip
+
+## Floating detail panel, built once and reused: a dark panel with
+## a gold border + one wrapped label. Added last in _ready so it
+## draws above the nodes; mouse_filter IGNORE so it never blocks
+## hover on the node underneath it.
+func _build_tooltip() -> void:
+	var panel := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.09, 0.08, 0.07, 0.97)
+	sb.border_color = DesignTokens.BRASS
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(6)
+	sb.content_margin_left = 10.0
+	sb.content_margin_right = 10.0
+	sb.content_margin_top = 8.0
+	sb.content_margin_bottom = 8.0
+	panel.add_theme_stylebox_override("panel", sb)
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.visible = false
+	var l := Label.new()
+	l.add_theme_font_override("font", load("res://fonts/NotoSansKR-Regular.otf") as Font)
+	l.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size = Vector2(300, 0)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(l)
+	add_child(panel)
+	_tooltip = panel
+	_tooltip_label = l
+
+
+func _show_tooltip(node: Dictionary) -> void:
+	if _tooltip == null or _tooltip_label == null:
+		return
+	_tooltip_node = node
+	_tooltip_label.text = _tooltip_text(node)
+	_tooltip.visible = true
+	_tooltip.size = _tooltip.get_combined_minimum_size()
+	# Next to the mouse, clamped inside the view so the panel
+	# never runs off the right / bottom edge.
+	var mp: Vector2 = get_global_mouse_position() - global_position
+	var pos: Vector2 = mp + Vector2(18, 20)
+	pos.x = clampf(pos.x, 8.0, maxf(8.0, size.x - _tooltip.size.x - 8.0))
+	pos.y = clampf(pos.y, 8.0, maxf(8.0, size.y - _tooltip.size.y - 8.0))
+	_tooltip.position = pos
+
+
+func _hide_tooltip() -> void:
+	_tooltip_node = {}
+	if _tooltip != null:
+		_tooltip.visible = false
+
+
+## Tooltip body: name, lane · tier, status, unlock cost, the next
+## level's gold cost per track, the effects at the current levels,
+## and the unlock condition (prereq towers + completed or not).
+## Levels/status come from the last apply_state() snapshot.
+func _tooltip_text(node: Dictionary) -> String:
+	if bool(node.get("passive", false)):
+		return _passive_tooltip_text(node)
+	var full: Dictionary = node
+	if not node.has("lane"):
+		var found: Variant = _nodes.get(str(node.get("id", "")), null)
+		if found is Dictionary:
+			full = found
+	var tower_id: String = SkillTreeData.tower_id_for_lane_node(str(full.get("id", "")))
+	var tier: int = SkillTreeData.tier_for(tower_id)
+	var single_name: String = str(full.get("name", "?")).replace("\n", " ")
+	var flag_note: String = ""
+	if str(full.get("flag", "")) == SkillTreeData.FLAG_PROPOSAL:
+		flag_note = " [제안 타워]"
+	elif str(full.get("flag", "")) == SkillTreeData.FLAG_NEW:
+		flag_note = " [신규 타워]"
+	var st: Dictionary = _statuses.get(tower_id, {}) as Dictionary
+	var status: String = str(st.get("status", _default_status(tower_id)))
+	var status_kr: Dictionary = {"locked": "잠김", "available": "해금 가능", "unlocked": "해금됨", "completed": "완료"}
+	var power_lv: int = int(st.get("power", 0))
+	var middle_lv: int = int(st.get("middle", 0))
+	var cap_lv: int = int(st.get("capacity", 0))
+	var cap_max: int = SkillTreeData.capacity_max_level(tier)
+	var mid_name: String = "공격속도" if SkillTreeData.middle_track_for(tower_id) == "attack_speed" else "공격범위"
+	var lines: Array = []
+	lines.append("%s%s" % [single_name, flag_note])
+	lines.append("%s · %d티어 · 상태: %s" % [str(full.get("lane", "?")), tier, str(status_kr.get(status, status))])
+	lines.append("타워 오픈: 진화석 1개 (스테이지 첫 클리어 시 1개, 스테이지당 1회성)")
+	if status == "locked":
+		var missing: Array = []
+		for pre in SkillTreeData.prereqs_for(tower_id):
+			var pre_st: Dictionary = _statuses.get(str(pre), {}) as Dictionary
+			var pre_status: String = str(pre_st.get("status", _default_status(str(pre))))
+			missing.append("%s (%s)" % [str(pre), "완료" if pre_status == "completed" else "미완료"])
+		if missing.is_empty():
+			lines.append("해금 조건: 없음 — 바로 해금할 수 있습니다")
+		else:
+			lines.append("해금 조건: 선행 타워 완료 필요 — %s" % " · ".join(missing))
+	else:
+		lines.append("해금 조건: 충족됨 (진화석 1개로 오픈)")
+	lines.append("효과: 파워 Lv %d/3 (피해 +%d%%) · %s Lv %d/3 (+%d%%) · 용량 Lv %d/%d (최대 %d기)" % [
+		power_lv, power_lv * 10, mid_name, middle_lv, middle_lv * 10,
+		cap_lv, cap_max, SkillTreeData.capacity_max_units(tier, cap_lv),
+	])
+	lines.append("다음 업그레이드 비용: %s" % _next_cost_text(tier, power_lv, middle_lv, cap_lv, cap_max, mid_name))
+	return "\n".join(lines)
+
+
+## Tooltip body for a passive node: name, kind, status, gold
+## cost, effect, and the unlock condition (chain prereqs + whether
+## each is unlocked yet, from _passive_statuses).
+func _passive_tooltip_text(node: Dictionary) -> String:
+	var full: Dictionary = node
+	if not node.has("cost_gold"):
+		var found: Variant = SkillTreeData.passive_nodes_by_id().get(str(node.get("id", "")), null)
+		if found is Dictionary:
+			full = found
+	var pid: String = str(full.get("id", "?"))
+	var status: String = str(_passive_statuses.get(pid, _passive_default_status(pid)))
+	var status_kr: Dictionary = {"locked": "잠김", "available": "해금 가능", "unlocked": "해금됨", "completed": "완료"}
+	var lines: Array = []
+	lines.append(str(full.get("name", "?")))
+	lines.append("패시브 스킬 · %s · 상태: %s" % [str(full.get("kind_label", "?")), str(status_kr.get(status, status))])
+	lines.append("비용: %d금화" % int(full.get("cost_gold", 0)))
+	lines.append("효과: %s" % str(full.get("effect_text", "?")))
+	var prereqs: Array = full.get("prereqs", []) as Array
+	if prereqs.is_empty():
+		lines.append("해금 조건: 없음 — 바로 해금할 수 있습니다")
+	else:
+		var parts: Array = []
+		for pre in prereqs:
+			var pre_status: String = str(_passive_statuses.get(str(pre), _passive_default_status(str(pre))))
+			var pre_name: String = str((SkillTreeData.passive_nodes_by_id().get(str(pre), {}) as Dictionary).get("name", pre))
+			parts.append("%s (%s)" % [pre_name, "해금됨" if pre_status in ["unlocked", "completed"] else "미해금"])
+		lines.append("해금 조건: 선행 패시브 필요 — %s" % " · ".join(parts))
+	if status == "locked":
+		lines.append("선행 패시브를 먼저 해금해야 구매할 수 있습니다")
+	elif status == "available":
+		lines.append("노드를 클릭하면 아래 해금 버튼으로 구매할 수 있습니다")
+	return "\n".join(lines)
+
+
+func _next_cost_text(tier: int, power_lv: int, middle_lv: int, cap_lv: int, cap_max: int, mid_name: String) -> String:
+	var parts: Array = []
+	parts.append("파워 %s" % _cost_part(tier, power_lv, SkillTreeData.UPGRADE_MAX_LEVEL))
+	parts.append("%s %s" % [mid_name, _cost_part(tier, middle_lv, SkillTreeData.UPGRADE_MAX_LEVEL)])
+	parts.append("용량 %s" % _cost_part(tier, cap_lv, cap_max))
+	return " · ".join(parts)
+
+
+func _cost_part(tier: int, level: int, max_level: int) -> String:
+	if level >= max_level:
+		return "최대"
+	return "%d금화" % SkillTreeData.upgrade_cost(tier, level + 1)

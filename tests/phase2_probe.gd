@@ -206,13 +206,15 @@ func _run_all() -> void:
 	_check(e6b.alive and is_equal_approx(e6b.hp, 1399.0), "execute: boss at 14%% hp does NOT die")
 	e6.queue_free()
 	e6b.queue_free()
-	# Time stop: NOT reduced by controlResist.
+	# Time stop REMOVED 2026-12-03 with all actives (6-E timeStop):
+	# Enemy no longer has apply_time_stop / _time_stop_time. Stun
+	# still freezes movement (controlResist does not reduce stun).
 	var e7 := Enemy.new()
 	e7.def = {"controlResist": 0.65}
 	e7.max_hp = 10000.0
 	e7.hp = 10000.0
-	e7.apply_time_stop(1.5)
-	_check(is_equal_approx(e7._time_stop_time, 1.5) and e7.speed_now() == 0.0, "timeStop 1.5s NOT reduced by controlResist 0.65, speed 0")
+	e7.apply_stun(1.5)
+	_check(e7.speed_now() == 0.0, "stun 1.5s freezes movement, speed 0")
 	e7.queue_free()
 
 	# ---- Floater sizes (40 normal / 56 crit). ----

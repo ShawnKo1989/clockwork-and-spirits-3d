@@ -31,7 +31,8 @@ var tier_upgrades: Dictionary = {"attack": [0, 0, 0, 0, 0, 0], "speed": [0, 0, 0
 ## "skill_tree" key: {"unlocked": [tower ids], "upgrades": {tower id:
 ## {"power": 0..3, "middle": 0..3, "capacity": 0..3}},
 ## "evolution_stones": int, "gold": int, "evo_stone_stages":
-## [stage ids whose one-time stone was already paid]}. Old saves
+## [stage ids whose one-time stone was already paid],
+## "passives": [passive ids]}. Old saves
 ## lack the key -> defaults (nothing unlocked, 0 gold,
 ## STARTING_EVOLUTION_STONES stones, no stages claimed). Rules live
 ## in SkillTreeData (data/skill_tree.json is the shared contract).
@@ -49,6 +50,13 @@ var tier_upgrades: Dictionary = {"attack": [0, 0, 0, 0, 0, 0], "speed": [0, 0, 0
 ## or unlocks are never topped up.
 var skill_unlocked: Dictionary = {} # towerId -> true
 var skill_upgrades: Dictionary = {} # towerId -> {"power": int, "middle": int, "capacity": int}
+## Passive skill unlocks (2026-12-03, skill-reset round):
+## passiveId -> true. No code buys passives yet (purchase
+## wiring is a later round), but battle.gd already honors this
+## dict — and skill_unlocked as a fallback — in
+## _passive_unlocked(), so the reset below must clear both,
+## and the save must carry this dict.
+var passive_unlocked: Dictionary = {} # passiveId -> true
 var evolution_stones: int = SkillTreeData.STARTING_EVOLUTION_STONES
 var gold: int = 0
 ## Stages whose one-time evolution stone was already paid
@@ -111,6 +119,7 @@ func load_save() -> void:
 	# Skill tree (2026-12-02): old saves lack the key -> defaults.
 	skill_unlocked = {}
 	skill_upgrades = {}
+	passive_unlocked = {}
 	evolution_stones = SkillTreeData.STARTING_EVOLUTION_STONES
 	gold = 0
 	evo_stone_stages = []
@@ -169,6 +178,14 @@ func load_save() -> void:
 		evo_stone_stages = []
 		for s in (st as Dictionary).get("evo_stone_stages", []):
 			evo_stone_stages.append(str(s))
+		# Passives (2026-12-03, reset round): only known passive
+		# ids survive the load — unknown/corrupt ids are dropped,
+		# never crash, never refund.
+		passive_unlocked = {}
+		for pid in (st as Dictionary).get("passives", []):
+			var pid_str: String = str(pid)
+			if SkillTreeData.passive_nodes_by_id().has(pid_str):
+				passive_unlocked[pid_str] = true
 	# Deadlock grant (2026-12-02, user decision — starting stones,
 	# 2 since the same-night revert from 3):
 	# a save with NOTHING unlocked and 0 stones can never reach a
@@ -301,9 +318,12 @@ func _normalize_tier_upgrades(v: Variant) -> Dictionary:
 func skill_tree_dict() -> Dictionary:
 	var unlocked: Array = skill_unlocked.keys()
 	unlocked.sort()
+	var passives: Array = passive_unlocked.keys()
+	passives.sort()
 	return {
 		"unlocked": unlocked,
 		"upgrades": skill_upgrades.duplicate(true),
+		"passives": passives,
 		"evolution_stones": evolution_stones,
 		"gold": gold,
 		"evo_stone_stages": evo_stone_stages.duplicate(),
@@ -392,6 +412,40 @@ func unlock_tower(tower_id: String) -> bool:
 	return true
 
 
+## Passive purchase (2026-12-03, Ch.49 round): gold-only unlock,
+## reusing the tower-unlock flow. Cost + prereqs come from
+## SkillTreeData.passive_nodes_by_id() (contract: data/skill_tree.json
+## "passive_nodes"); evolution stones stay tower-only.
+func passive_cost_for(passive_id: String) -> int:
+	var found: Variant = SkillTreeData.passive_nodes_by_id().get(passive_id, null)
+	if found is Dictionary:
+		return int((found as Dictionary).get("cost_gold", 0))
+	return 0
+
+
+func can_unlock_passive(passive_id: String) -> bool:
+	if passive_id.is_empty() or is_passive_unlocked(passive_id):
+		return false
+	if not SkillTreeData.passive_nodes_by_id().has(passive_id):
+		return false
+	for pre in SkillTreeData.passive_prereqs_for(passive_id):
+		if not is_passive_unlocked(str(pre)):
+			return false
+	return gold >= passive_cost_for(passive_id)
+
+
+## Buy a passive node: spends gold, marks it unlocked, saves.
+## Returns false when the node is unknown, prereqs are unmet,
+## or gold is short.
+func unlock_passive(passive_id: String) -> bool:
+	if not can_unlock_passive(passive_id):
+		return false
+	gold -= passive_cost_for(passive_id)
+	passive_unlocked[passive_id] = true
+	save_game()
+	return true
+
+
 ## Gold cost of the NEXT level of one track (0 when already maxed
 ## or the node is locked). Level n cost = round(base[tier] *
 ## 1.2^(n-1)); base T1..T5 = 200/300/450/650/900 (2026-12-02:
@@ -439,6 +493,88 @@ func tower_max_units(tower_id: String) -> int:
 		return 0
 	var cap: int = skill_upgrade_level(tower_id, SkillTreeData.TRACK_CAPACITY)
 	return SkillTreeData.capacity_max_units(SkillTreeData.tier_for(tower_id), cap)
+
+
+## Passive unlock state (2026-12-03, reset round): battle.gd
+## reads this via _passive_unlocked() — it ALSO checks
+## skill_unlocked as a fallback, so a passive id stored in
+## either dict counts as unlocked (and the refund below covers
+## both, without ever double-counting one id).
+func is_passive_unlocked(passive_id: String) -> bool:
+	return passive_unlocked.has(passive_id) or skill_unlocked.has(passive_id)
+
+
+## Refund for a full skill-tree reset (2026-12-03, reset round).
+## Pure computation — changes nothing. Every tower unlock refunds
+## its 1 evolution stone; every upgrade level refunds exactly
+## what that level cost when bought (round(base[tier] *
+## 1.2^(n-1)) per level, summed over the levels actually bought);
+## every passive refunds its gold cost from SkillTreeData. A
+## passive id is refunded once even if it sits in both dicts.
+## Returns {"gold": int, "stones": int, "towers": int,
+## "upgrade_levels": int, "passives": int}.
+func skill_reset_refund() -> Dictionary:
+	var passives_by_id: Dictionary = SkillTreeData.passive_nodes_by_id()
+	var gold_refund: int = 0
+	var stone_refund: int = 0
+	var tower_count: int = 0
+	var upgrade_levels: int = 0
+	var passive_count: int = 0
+	var seen_passives: Dictionary = {}
+	for tid in skill_unlocked.keys():
+		var id_str: String = str(tid)
+		if passives_by_id.has(id_str):
+			if not seen_passives.has(id_str):
+				seen_passives[id_str] = true
+				passive_count += 1
+				gold_refund += int((passives_by_id[id_str] as Dictionary).get("cost_gold", 0))
+			continue
+		tower_count += 1
+		stone_refund += SkillTreeData.UNLOCK_COST_EVOLUTION_STONES
+	for tid in skill_upgrades.keys():
+		var up_id: String = str(tid)
+		if passives_by_id.has(up_id):
+			continue
+		var tier: int = SkillTreeData.tier_for(up_id)
+		var entry: Variant = skill_upgrades[tid]
+		if not (entry is Dictionary):
+			continue
+		for track in SkillTreeData.TRACKS:
+			var lv: int = clampi(int((entry as Dictionary).get(track, 0)), 0, SkillTreeData.track_max_level(tier, track))
+			for n in range(1, lv + 1):
+				gold_refund += SkillTreeData.upgrade_cost(tier, n)
+			upgrade_levels += lv
+	for pid in passive_unlocked.keys():
+		var pid_str: String = str(pid)
+		if seen_passives.has(pid_str) or not passives_by_id.has(pid_str):
+			continue
+		seen_passives[pid_str] = true
+		passive_count += 1
+		gold_refund += int((passives_by_id[pid_str] as Dictionary).get("cost_gold", 0))
+	return {"gold": gold_refund, "stones": stone_refund, "towers": tower_count, "upgrade_levels": upgrade_levels, "passives": passive_count}
+
+
+## Full skill-tree reset (2026-12-03, user): clears every tower
+## unlock + upgrade level + passive unlock, refunds everything
+## spent (see skill_reset_refund), and saves at once. ONLY the
+## skill-tree state is touched: the gold / evolution-stone
+## BALANCES grow by the refund, but cleared_stages,
+## evo_stone_stages (one-time stage stones already claimed),
+## tier_upgrades, obtained_towers, discovered_recipes and the
+## settings are never modified. The starting stones are NOT
+## re-granted — the refund already returns every stone spent,
+## so a reset field always holds at least the 2 starting stones
+## (a fresh save starts with 2 and every unlock is refunded).
+## Returns the refund dict (same shape as skill_reset_refund).
+func reset_skill_tree() -> Dictionary:
+	var refund: Dictionary = skill_reset_refund()
+	gold += int(refund["gold"])
+	evolution_stones += int(refund["stones"])
+	skill_unlocked = {}
+	skill_upgrades = {}
+	passive_unlocked = {}
+	save_game()
+	return refund
 
 
 ## Stat multipliers from upgrades (temporary +10%/level each).

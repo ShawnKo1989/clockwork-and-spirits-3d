@@ -1,6 +1,6 @@
 {
  "version": 4,
- "note": "Sheet patch Phase 1 (2026-11-30, direction B): ADOPT 19 tower swaps per patch-plan §2-4 with decision-29(a) crit-x2.0 re-fit; 6 new towers 1-G/1-H/2-J/2-K/6-E/H-5 (sheet IDs remapped — game 1-D is taken; sheet 7-E is game tier 6). 6-D keeps damageType \"none\" + auras while gaining sheet 7-D attack numbers (fires on attackSpeed>0, aura gate unchanged). Pending Phase 2: curse, zones/splash, summons, time-stop, per-tower DoT. Towers with status \"proposed\" (3-G, 3-H, 4-G, 4-H, 5-E, 5-F) are [제안] and excluded from summon/fusion until confirmed. Phase 2 (2026-12-01): splash/zone/summon/resist fields per patch-plan §2-4 + grade field (커먼~에픽); 5-D resourcePerWave deleted per 결-12; H-5 maxHpPct + 6-E timeStop are active-only. Lucky Defense round (2026-12-02): 8 new towers 2-L/3-I/3-J/4-I/4-J/4-K/5-G/5-H (vibration + gear lines, clockwork/flame merge at 4-I); attackSpeed set by worker A — draft §6 gives damage/range only. Balance patch 2026-12-02 (user: towers too strong, fitted to tier DPS bands): dealer damage refit T2 11-26 / T3 28-55 / T4 99-141 / T5 390-450 DPS (T1 untouched, T6/Hidden untouched — not reachable in Lucky Defense); T1/T2 AoE tower range halved (1-G 2.0->1.0, 2-H 3.0->1.5, 2-J 2.0->1.0, 2-L 4.0->2.0); splash radii unchanged.",
+ "note": "Balance patch 2026-12-02 (user: towers too strong, fitted to tier DPS bands): dealer damage refit T2 11-26 / T3 28-55 / T4 99-141 / T5 390-450 DPS (T1 untouched, T6/Hidden untouched — not reachable in Lucky Defense); T1/T2 AoE tower range halved (1-G 2.0->1.0, 2-H 3.0->1.5, 2-J 2.0->1.0, 2-L 4.0->2.0); splash radii unchanged. Balance tuning 2026-12-03 (user: AS massively up, AoE down, actives removed, nerf relief): attackSpeed x1.75 for every tower with attackSpeed>0; damage re-fit so single-target DPS x2.0 vs post-nerf (partial revert toward pre-nerf) and multi-target (AoE/splash/chain/zone) direct DPS x1.25 (the AoE cut — multi ~37% weaker relative to single-target); zoneDps/burnDps/splash radii unchanged; 2-J range partially restored 1.0->1.5 (still -25% vs original 2.0; 2-J is melee/chain, not an AoE tower, and 1.0 left it covering only 18/61 path cells); all activeSkill/active fields removed (6-E keeps its passive slow aura; auto summons kept).",
  "towers": [
   {
    "id": "1-A",
@@ -10,8 +10,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "physical",
-   "damage": 7.7,
-   "attackSpeed": 1.47,
+   "damage": 8.8,
+   "attackSpeed": 2.57,
    "range": 3.0,
    "occupancy": 1,
    "tags": [
@@ -30,8 +30,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "physical",
-   "damage": 19.4,
-   "attackSpeed": 0.74,
+   "damage": 22.2,
+   "attackSpeed": 1.29,
    "range": 2.5,
    "occupancy": 1,
    "tags": [
@@ -73,8 +73,8 @@
    "faction": "spirit",
    "role": "dealer",
    "damageType": "fire",
-   "damage": 10,
-   "attackSpeed": 1.0,
+   "damage": 7.1,
+   "attackSpeed": 1.75,
    "range": 3.0,
    "occupancy": 1,
    "tags": [
@@ -101,8 +101,8 @@
    "faction": "spirit",
    "role": "support",
    "damageType": "frost",
-   "damage": 8.7,
-   "attackSpeed": 0.99,
+   "damage": 9.9,
+   "attackSpeed": 1.73,
    "range": 3.0,
    "occupancy": 1,
    "tags": [
@@ -126,8 +126,8 @@
    "faction": "spirit",
    "role": "dealer",
    "damageType": "spark",
-   "damage": 5.8,
-   "attackSpeed": 1.17,
+   "damage": 4.1,
+   "attackSpeed": 2.05,
    "range": 3.5,
    "occupancy": 1,
    "tags": [
@@ -148,8 +148,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "physical",
-   "damage": 6.8,
-   "attackSpeed": 0.98,
+   "damage": 4.9,
+   "attackSpeed": 1.71,
    "range": 1.0,
    "occupancy": 1,
    "tags": [
@@ -171,8 +171,8 @@
    "faction": "spirit",
    "role": "dealer",
    "damageType": "frost",
-   "damage": 10.6,
-   "attackSpeed": 0.91,
+   "damage": 12.1,
+   "attackSpeed": 1.59,
    "range": 3.0,
    "occupancy": 1,
    "tags": [
@@ -194,8 +194,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "physical",
-   "damage": 11.0,
-   "attackSpeed": 2.15,
+   "damage": 12.6,
+   "attackSpeed": 3.76,
    "range": 3.5,
    "occupancy": 1,
    "tags": [
@@ -215,8 +215,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "fire",
-   "damage": 16,
-   "attackSpeed": 1.2,
+   "damage": 11.4,
+   "attackSpeed": 2.1,
    "range": 2.5,
    "occupancy": 1,
    "tags": [
@@ -243,8 +243,8 @@
    "faction": "clockwork",
    "role": "support",
    "damageType": "frost",
-   "damage": 10,
-   "attackSpeed": 1.5,
+   "damage": 7.1,
+   "attackSpeed": 2.62,
    "range": 3.0,
    "occupancy": 1,
    "tags": [
@@ -271,8 +271,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "physical",
-   "damage": 26.5,
-   "attackSpeed": 0.94,
+   "damage": 30.3,
+   "attackSpeed": 1.65,
    "range": 2.5,
    "occupancy": 1,
    "tags": [
@@ -293,8 +293,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "spark",
-   "damage": 21.9,
-   "attackSpeed": 1.18,
+   "damage": 25.0,
+   "attackSpeed": 2.06,
    "range": 2.5,
    "occupancy": 1,
    "tags": [
@@ -319,8 +319,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "fire",
-   "damage": 22,
-   "attackSpeed": 0.8,
+   "damage": 15.7,
+   "attackSpeed": 1.4,
    "range": 3.0,
    "occupancy": 1,
    "tags": [
@@ -370,8 +370,8 @@
    "faction": "clockwork",
    "role": "support",
    "damageType": "frost",
-   "damage": 19.1,
-   "attackSpeed": 0.97,
+   "damage": 13.6,
+   "attackSpeed": 1.7,
    "range": 1.5,
    "occupancy": 1,
    "tags": [
@@ -396,8 +396,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "spark",
-   "damage": 6.6,
-   "attackSpeed": 1.65,
+   "damage": 4.7,
+   "attackSpeed": 2.89,
    "range": 3.5,
    "occupancy": 1,
    "tags": [
@@ -418,9 +418,9 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "physical",
-   "damage": 7.6,
-   "attackSpeed": 1.46,
-   "range": 1.0,
+   "damage": 5.4,
+   "attackSpeed": 2.55,
+   "range": 1.5,
    "occupancy": 1,
    "tags": [
     "gear",
@@ -470,8 +470,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "physical",
-   "damage": 20,
-   "attackSpeed": 0.8,
+   "damage": 14.3,
+   "attackSpeed": 1.4,
    "range": 2.0,
    "occupancy": 1,
    "tags": [
@@ -491,8 +491,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "physical",
-   "damage": 15.5,
-   "attackSpeed": 3.26,
+   "damage": 11.1,
+   "attackSpeed": 5.71,
    "range": 4.0,
    "occupancy": 1,
    "tags": [
@@ -514,8 +514,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "fire",
-   "damage": 55,
-   "attackSpeed": 1.0,
+   "damage": 39.3,
+   "attackSpeed": 1.75,
    "range": 3.0,
    "occupancy": 1,
    "tags": [
@@ -543,8 +543,8 @@
    "faction": "spirit",
    "role": "support",
    "damageType": "frost",
-   "damage": 40,
-   "attackSpeed": 1.2,
+   "damage": 28.6,
+   "attackSpeed": 2.1,
    "range": 3.5,
    "occupancy": 1,
    "tags": [
@@ -574,8 +574,8 @@
    "faction": "spirit",
    "role": "dealer",
    "damageType": "spark",
-   "damage": 17.6,
-   "attackSpeed": 1.59,
+   "damage": 12.6,
+   "attackSpeed": 2.78,
    "range": 3.5,
    "occupancy": 1,
    "tags": [
@@ -627,8 +627,8 @@
    "faction": "spirit",
    "role": "dealer",
    "damageType": "frost",
-   "damage": 45,
-   "attackSpeed": 0.8,
+   "damage": 51.4,
+   "attackSpeed": 1.4,
    "range": 3.0,
    "occupancy": 1,
    "tags": [
@@ -639,7 +639,6 @@
     "slow"
    ],
    "color": "#6EC6FF",
-   "activeSkill": "영혼 추격병 소환",
    "summonDamage": 48,
    "summonDurationSeconds": 6,
    "summonCooldownSeconds": 10.2,
@@ -656,8 +655,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "fire",
-   "damage": 50,
-   "attackSpeed": 1.1,
+   "damage": 35.7,
+   "attackSpeed": 1.93,
    "range": 3.0,
    "occupancy": 1,
    "tags": [
@@ -670,7 +669,6 @@
    ],
    "color": "#FF7A29",
    "status": "proposed",
-   "activeSkill": "증기 폭발 + 넉백",
    "grade": "레어"
   },
   {
@@ -681,8 +679,8 @@
    "faction": "spirit",
    "role": "support",
    "damageType": "spark",
-   "damage": 40,
-   "attackSpeed": 1.0,
+   "damage": 45.7,
+   "attackSpeed": 1.75,
    "range": 3.0,
    "occupancy": 1,
    "tags": [
@@ -695,7 +693,6 @@
    ],
    "color": "#FFD83D",
    "status": "proposed",
-   "activeSkill": "회오리 끌어모음",
    "grade": "레어"
   },
   {
@@ -706,8 +703,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "physical",
-   "damage": 40,
-   "attackSpeed": 1.0,
+   "damage": 28.6,
+   "attackSpeed": 1.75,
    "range": 4.0,
    "occupancy": 1,
    "tags": [
@@ -731,8 +728,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "spark",
-   "damage": 45,
-   "attackSpeed": 1.2,
+   "damage": 32.1,
+   "attackSpeed": 2.1,
    "range": 3.5,
    "occupancy": 1,
    "tags": [
@@ -757,8 +754,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "physical",
-   "damage": 46.2,
-   "attackSpeed": 2.16,
+   "damage": 33.0,
+   "attackSpeed": 3.78,
    "range": 4.5,
    "occupancy": 1,
    "tags": [
@@ -783,8 +780,8 @@
    "faction": "spirit",
    "role": "dealer",
    "damageType": "fire",
-   "damage": 150,
-   "attackSpeed": 0.9,
+   "damage": 107.1,
+   "attackSpeed": 1.57,
    "range": 3.5,
    "occupancy": 1,
    "tags": [
@@ -813,8 +810,8 @@
    "faction": "spirit",
    "role": "support",
    "damageType": "frost",
-   "damage": 130,
-   "attackSpeed": 1.0,
+   "damage": 92.9,
+   "attackSpeed": 1.75,
    "range": 3.5,
    "occupancy": 1,
    "tags": [
@@ -844,8 +841,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "physical",
-   "damage": 88,
-   "attackSpeed": 1.6,
+   "damage": 100.6,
+   "attackSpeed": 2.8,
    "range": 3.5,
    "occupancy": 1,
    "tags": [
@@ -867,8 +864,8 @@
    "faction": "spirit",
    "role": "support",
    "damageType": "spark",
-   "damage": 60,
-   "attackSpeed": 2.17,
+   "damage": 42.9,
+   "attackSpeed": 3.8,
    "range": 4.0,
    "occupancy": 1,
    "tags": [
@@ -892,8 +889,8 @@
    "faction": "spirit",
    "role": "dealer",
    "damageType": "spark",
-   "damage": 140,
-   "attackSpeed": 1.0,
+   "damage": 160.0,
+   "attackSpeed": 1.75,
    "range": 3.0,
    "occupancy": 1,
    "tags": [
@@ -905,7 +902,6 @@
    ],
    "color": "#FFD83D",
    "stunChance": 0.2,
-   "activeSkill": "심판의 망령 소환",
    "summonDurationSeconds": 7,
    "summonCooldownSeconds": 9.0,
    "summonMax": 2,
@@ -920,8 +916,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "fire",
-   "damage": 150,
-   "attackSpeed": 0.9,
+   "damage": 107.1,
+   "attackSpeed": 1.57,
    "range": 3.5,
    "occupancy": 1,
    "tags": [
@@ -934,7 +930,6 @@
    ],
    "color": "#FF7A29",
    "status": "proposed",
-   "activeSkill": "전방위 증기 폭발",
    "grade": "슈페리어"
   },
   {
@@ -945,8 +940,8 @@
    "faction": "spirit",
    "role": "dealer",
    "damageType": "spark",
-   "damage": 130,
-   "attackSpeed": 1.0,
+   "damage": 92.9,
+   "attackSpeed": 1.75,
    "range": 3.5,
    "occupancy": 1,
    "tags": [
@@ -958,7 +953,6 @@
    "color": "#FFD83D",
    "chainTargets": 5,
    "status": "proposed",
-   "activeSkill": "낙뢰 소나기",
    "grade": "슈페리어"
   },
   {
@@ -969,8 +963,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "fire",
-   "damage": 120,
-   "attackSpeed": 1.0,
+   "damage": 85.7,
+   "attackSpeed": 1.75,
    "range": 4.5,
    "occupancy": 1,
    "tags": [
@@ -998,8 +992,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "physical",
-   "damage": 110,
-   "attackSpeed": 0.9,
+   "damage": 78.6,
+   "attackSpeed": 1.57,
    "range": 4.5,
    "occupancy": 1,
    "tags": [
@@ -1019,8 +1013,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "physical",
-   "damage": 150,
-   "attackSpeed": 0.7,
+   "damage": 171.4,
+   "attackSpeed": 1.22,
    "range": 5.0,
    "occupancy": 1,
    "tags": [
@@ -1039,8 +1033,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "physical",
-   "damage": 550,
-   "attackSpeed": 0.8,
+   "damage": 628.6,
+   "attackSpeed": 1.4,
    "range": 4.5,
    "occupancy": 1,
    "tags": [
@@ -1062,8 +1056,8 @@
    "faction": "spirit",
    "role": "dealer",
    "damageType": "fire",
-   "damage": 450,
-   "attackSpeed": 1.0,
+   "damage": 321.4,
+   "attackSpeed": 1.75,
    "range": 4.0,
    "occupancy": 1,
    "tags": [
@@ -1091,8 +1085,8 @@
    "faction": "spirit",
    "role": "support",
    "damageType": "frost",
-   "damage": 400,
-   "attackSpeed": 1.1,
+   "damage": 285.7,
+   "attackSpeed": 1.93,
    "range": 4.0,
    "occupancy": 1,
    "tags": [
@@ -1143,8 +1137,8 @@
    "faction": "spirit",
    "role": "dealer",
    "damageType": "spark",
-   "damage": 450,
-   "attackSpeed": 1.0,
+   "damage": 321.4,
+   "attackSpeed": 1.75,
    "range": 4.0,
    "occupancy": 1,
    "tags": [
@@ -1157,7 +1151,6 @@
    ],
    "color": "#FFD83D",
    "status": "proposed",
-   "activeSkill": "기후 폭발",
    "grade": "유니크"
   },
   {
@@ -1168,8 +1161,8 @@
    "faction": "spirit",
    "role": "dealer",
    "damageType": "spark",
-   "damage": 450,
-   "attackSpeed": 1.0,
+   "damage": 514.3,
+   "attackSpeed": 1.75,
    "range": 3.5,
    "occupancy": 1,
    "tags": [
@@ -1181,7 +1174,6 @@
    "color": "#FFD83D",
    "stunChance": 0.25,
    "status": "proposed",
-   "activeSkill": "정령 기사단 소환",
    "grade": "유니크"
   },
   {
@@ -1192,8 +1184,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "physical",
-   "damage": 550,
-   "attackSpeed": 0.8,
+   "damage": 392.9,
+   "attackSpeed": 1.4,
    "range": 4.5,
    "occupancy": 1,
    "tags": [
@@ -1218,8 +1210,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "physical",
-   "damage": 650,
-   "attackSpeed": 0.6,
+   "damage": 464.3,
+   "attackSpeed": 1.05,
    "range": 5.0,
    "occupancy": 1,
    "tags": [
@@ -1240,8 +1232,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "physical",
-   "damage": 119.2,
-   "attackSpeed": 3.45,
+   "damage": 85.1,
+   "attackSpeed": 6.04,
    "range": 5.0,
    "occupancy": 1,
    "tags": [
@@ -1250,15 +1242,6 @@
    ],
    "statusEffects": [],
    "color": "#FFD83D",
-   "activeSkill": "천공의 군단",
-   "active": {
-    "kind": "asgardLegion",
-    "name": "천공의 군단",
-    "cooldownSeconds": 45,
-    "durationSeconds": 5,
-    "damage": 1200,
-    "placeholder": true
-   },
    "critChance": 0.5,
    "chainTargets": 4,
    "defenseDownPct": 30,
@@ -1274,8 +1257,8 @@
    "faction": "spirit",
    "role": "dealer",
    "damageType": "fire",
-   "damage": 1600,
-   "attackSpeed": 1.0,
+   "damage": 1142.9,
+   "attackSpeed": 1.75,
    "range": 5.0,
    "occupancy": 1,
    "tags": [
@@ -1286,16 +1269,6 @@
     "burn"
    ],
    "color": "#FF7A29",
-   "activeSkill": "라그나로크의 업화",
-   "active": {
-    "kind": "fireBurst",
-    "name": "라그나로크의 업화",
-    "cooldownSeconds": 45,
-    "damage": 1600,
-    "burnSeconds": 5,
-    "burnDps": 20,
-    "placeholder": true
-   },
    "zoneDps": 922.2,
    "zoneSeconds": 4.0,
    "defenseDownPct": 100,
@@ -1313,8 +1286,8 @@
    "faction": "spirit",
    "role": "support",
    "damageType": "frost",
-   "damage": 1100,
-   "attackSpeed": 1.1,
+   "damage": 785.7,
+   "attackSpeed": 1.93,
    "range": 5.0,
    "occupancy": 1,
    "tags": [
@@ -1326,15 +1299,6 @@
     "slow"
    ],
    "color": "#6EC6FF",
-   "activeSkill": "절대 영도의 포효",
-   "active": {
-    "kind": "freeze",
-    "name": "절대 영도의 포효",
-    "cooldownSeconds": 45,
-    "freezeSeconds": 3,
-    "slowSeconds": 5,
-    "placeholder": true
-   },
    "zoneDps": 537.9,
    "zoneSeconds": 4.0,
    "slowPct": 70,
@@ -1351,8 +1315,8 @@
    "faction": "clockwork",
    "role": "support",
    "damageType": "none",
-   "damage": 100.0,
-   "attackSpeed": 3.6,
+   "damage": 71.4,
+   "attackSpeed": 6.3,
    "range": 5.0,
    "occupancy": 1,
    "tags": [
@@ -1363,15 +1327,6 @@
    "color": "#A78BFA",
    "buffAttackSpeed": 0.6,
    "buffDamage": 0.5,
-   "activeSkill": "신성 프로토콜: 과부하",
-   "active": {
-    "kind": "timeWarp",
-    "name": "신성 프로토콜: 과부하",
-    "cooldownSeconds": 60,
-    "durationSeconds": 10,
-    "attackSpeedMultiplier": 2.0,
-    "placeholder": true
-   },
    "critChance": 0.5,
    "chainTargets": 4,
    "curseTakenDamageUp": 20,
@@ -1397,15 +1352,8 @@
    ],
    "statusEffects": [],
    "color": "#A78BFA",
-   "activeSkill": "타임 루프",
    "slowAuraPct": 60,
-   "grade": "에픽",
-   "active": {
-    "kind": "timeStop",
-    "name": "타임 루프",
-    "cooldownSeconds": 45,
-    "timeStopSeconds": 1.5
-   }
+   "grade": "에픽"
   },
   {
    "id": "H-1",
@@ -1415,8 +1363,8 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "physical",
-   "damage": 212.9,
-   "attackSpeed": 3.28,
+   "damage": 152.1,
+   "attackSpeed": 5.74,
    "range": 4.0,
    "occupancy": 1,
    "tags": [
@@ -1425,14 +1373,6 @@
    ],
    "statusEffects": [],
    "color": "#8E99A4",
-   "activeSkill": "스크랩 폭풍",
-   "active": {
-    "kind": "scrapStorm",
-    "name": "스크랩 폭풍",
-    "cooldownSeconds": 45,
-    "damagePerTier": 400,
-    "placeholder": true
-   },
    "critChance": 0.267,
    "chainTargets": 2,
    "killResourceEvery": 10,
@@ -1447,8 +1387,8 @@
    "faction": "spirit",
    "role": "dealer",
    "damageType": "frost",
-   "damage": 1000,
-   "attackSpeed": 1.0,
+   "damage": 714.3,
+   "attackSpeed": 1.75,
    "range": 4.0,
    "occupancy": 1,
    "tags": [
@@ -1459,14 +1399,6 @@
     "defenseDown"
    ],
    "color": "#A78BFA",
-   "activeSkill": "망자의 공명",
-   "active": {
-    "kind": "charm",
-    "name": "망자의 공명",
-    "cooldownSeconds": 45,
-    "durationSeconds": 5,
-    "placeholder": true
-   },
    "splashRadius": 2.5,
    "curseTakenDamageUp": 17.2,
    "curseSeconds": 4.5,
@@ -1480,8 +1412,8 @@
    "faction": "spirit",
    "role": "dealer",
    "damageType": "fire",
-   "damage": 1400,
-   "attackSpeed": 1.0,
+   "damage": 1000.0,
+   "attackSpeed": 1.75,
    "range": 4.0,
    "occupancy": 1,
    "tags": [
@@ -1492,18 +1424,6 @@
     "burn"
    ],
    "color": "#FF7A29",
-   "activeSkill": "트리플 카타클리즘",
-   "active": {
-    "kind": "chimera",
-    "name": "트리플 카타클리즘",
-    "cooldownSeconds": 45,
-    "damage": 1400,
-    "burnSeconds": 5,
-    "burnDps": 20,
-    "freezeSeconds": 2,
-    "slowSeconds": 3,
-    "placeholder": true
-   },
    "zoneDps": 885.0,
    "zoneSeconds": 3.0,
    "zoneRadius": 2.8,
@@ -1520,8 +1440,8 @@
    "faction": "clockwork",
    "role": "support",
    "damageType": "frost",
-   "damage": 900,
-   "attackSpeed": 1.0,
+   "damage": 642.9,
+   "attackSpeed": 1.75,
    "range": 4.0,
    "occupancy": 1,
    "tags": [
@@ -1532,14 +1452,6 @@
     "slow"
    ],
    "color": "#6EC6FF",
-   "activeSkill": "공간 붕괴",
-   "active": {
-    "kind": "pushback",
-    "name": "공간 붕괴",
-    "cooldownSeconds": 45,
-    "pushbackFraction": 0.25,
-    "placeholder": true
-   },
    "splashRadius": 3.5,
    "slowPct": 53,
    "defenseDownPct": 28.5,
@@ -1555,8 +1467,8 @@
    "faction": "spirit",
    "role": "dealer",
    "damageType": "physical",
-   "damage": 447.0,
-   "attackSpeed": 3.3,
+   "damage": 319.3,
+   "attackSpeed": 5.77,
    "range": 4.0,
    "occupancy": 1,
    "tags": [
@@ -1564,18 +1476,11 @@
    ],
    "statusEffects": [],
    "color": "#A78BFA",
-   "activeSkill": "어비스 커널",
    "zoneDps": 1475.0,
    "zoneSeconds": 4.0,
    "curseTakenDamageUp": 50,
    "curseSeconds": 3.0,
-   "grade": "에픽",
-   "active": {
-    "kind": "abyssKernel",
-    "name": "어비스 커널",
-    "cooldownSeconds": 45,
-    "maxHpPct": 0.08
-   }
+   "grade": "에픽"
   }
  ]
 }

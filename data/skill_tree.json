@@ -6,7 +6,11 @@
   "middle_track: 노드의 가운데 업그레이드 트랙. 태엽 라인('clockwork')과 번개 마법('lightning')은 attack_speed, 나머지 7개 라인은 attack_range.",
   "tier: 타워의 실제 티어(towers.json 기준). 라인 내 순서가 아니다(예: 화염 마법 라인은 1-D, 2-F, 4-B, 5-B — 티어 3이 비어 있다).",
   "세이브 필드(GameState, user://save.json의 'skill_tree' 키): unlocked(해금한 노드 id 배열), upgrades(노드 id -> {power, middle, capacity} 각 0..3), evolution_stones, gold, evo_stone_stages(1회성 진화석을 이미 받은 스테이지 id 배열). 진화석은 스테이지 첫 클리어 시 1개만(1회성) 지급되며, 보스 처치로는 강화석(전투 내 재화)만 준다(2026-12-02 규칙 변경).",
-  "세이브 필드(GameState, user://save.json의 'skill_tree' 키): unlocked(해금한 노드 id 배열), upgrades(노드 id -> {power, middle, capacity} 각 0..3), evolution_stones, gold."
+  "세이브 필드(GameState, user://save.json의 'skill_tree' 키): unlocked(해금한 노드 id 배열), upgrades(노드 id -> {power, middle, capacity} 각 0..3), evolution_stones, gold.",
+  "패시브 노드 (2026-12-03, 사용자 스케치 + 전 몹 스킬화): 'passive_nodes' 16개 — 타워 노드('nodes' 34개)와 별도 배열. ID는 고정(P-SPAWN-WINGED / P-SPAWN-MUSHROOM / P-SPAWN-BOAR / P-SPAWN-RABBIT / P-SPAWN-S2..S10 / P-HP-25 / P-HP-30 / P-HP-40) — 전투 작업자(battle.gd 스폰 게이팅·최대 생명력 적용)와 공유한다. 기본몹(슬라임 계열 + 각 스테이지 basic 아키타입)은 스킬 없이도 스폰되고, fast/tank/special 몹은 해당 출현 스킬 해금 시에만 스폰된다.",
+  "몹 출현 노드는 각각 독립 노드(체인 아님, prereqs []). 해당 몹 처치 시 골드 +1~2 (기본 킬당 ~1골드에 추가; fast/special 2원, tank/비행 3원). 'mob'은 몹 종류 키 — 'mushroom'은 포자 버섯 계열(e-s1-special), 'boar'는 초원 멧돼지 계열(e-s1-tank), 'winged_mushroom'은 enemies.json에 독립 몹이 없어 S1 말벌(e-s1-flying)이 대역한다. 'rabbit'은 초원 토끼(e-s1-fast), 'stage_N'은 N스테이지 fast/tank/special 몹 전종이다. 스테이지 노드 비용은 스테이지별 800~2400금화.",
+  "생명력 강화 3개는 체인: P-HP-25(선행 없음) -> P-HP-30(전제 P-HP-25) -> P-HP-40(전제 P-HP-30). 효과는 최대 핵 생명(기본 20, battle.gd lives / balance.json startLife)을 25/30/40으로 증가.",
+  "패시브 비용 (2026-12-03, 임시 — 사용자가 정하지 않아 금화로 책정): 출현 800금화, 생명력 1000/1500/2000금화. 진화석은 타워 해금 전용(총 12개로 34개 타워와 경쟁)이라 패시브에는 쓰지 않는다(unlock_cost_evolution_stones 0). 구매/저장(GameState)은 아직 미구현 — UI 표시·툴팁까지만 이 라운드 범위, 후속 라운드에서 GameState 저장 + 로비 구매 버튼 연결 필요."
  ],
  "economy": {
   "capacity_max_units_by_level": [
@@ -522,6 +526,265 @@
    "unlock_cost_evolution_stones": 1
   }
  ],
+ "passive_nodes": [
+  {
+   "description": "날개달린 버섯 처치 시 더 많은 골드를 얻습니다",
+   "effect": {
+    "bonus_gold": 1,
+    "kind": "gold_bonus_on_kill",
+    "mob": "winged_mushroom"
+   },
+   "id": "P-SPAWN-WINGED",
+   "kind": "passive",
+   "name": "날개달린 버섯",
+   "nameEn": "Winged Mushroom",
+   "passive_kind": "spawn_gold",
+   "prereqs": [],
+   "unlock_cost_evolution_stones": 0,
+   "unlock_cost_gold": 800
+  },
+  {
+   "description": "버섯 처치 시 더 많은 골드를 얻습니다",
+   "effect": {
+    "bonus_gold": 1,
+    "kind": "gold_bonus_on_kill",
+    "mob": "mushroom"
+   },
+   "id": "P-SPAWN-MUSHROOM",
+   "kind": "passive",
+   "name": "버섯 출현",
+   "nameEn": "Mushroom Spawn",
+   "passive_kind": "spawn_gold",
+   "prereqs": [],
+   "unlock_cost_evolution_stones": 0,
+   "unlock_cost_gold": 800
+  },
+  {
+   "description": "멧돼지 처치 시 더 많은 골드를 얻습니다",
+   "effect": {
+    "bonus_gold": 1,
+    "kind": "gold_bonus_on_kill",
+    "mob": "boar"
+   },
+   "id": "P-SPAWN-BOAR",
+   "kind": "passive",
+   "name": "멧돼지 출현",
+   "nameEn": "Boar Spawn",
+   "passive_kind": "spawn_gold",
+   "prereqs": [],
+   "unlock_cost_evolution_stones": 0,
+   "unlock_cost_gold": 800
+  },
+  {
+   "description": "최대 핵 생명 20에서 25로 증가",
+   "effect": {
+    "kind": "max_lives",
+    "max_lives": 25
+   },
+   "id": "P-HP-25",
+   "kind": "passive",
+   "name": "생명력 강화(20 -> 25)",
+   "nameEn": "Vitality 20 -> 25",
+   "passive_kind": "max_lives",
+   "prereqs": [],
+   "unlock_cost_evolution_stones": 0,
+   "unlock_cost_gold": 1000
+  },
+  {
+   "description": "최대 핵 생명 25에서 30으로 증가",
+   "effect": {
+    "kind": "max_lives",
+    "max_lives": 30
+   },
+   "id": "P-HP-30",
+   "kind": "passive",
+   "name": "생명력 강화(25 -> 30)",
+   "nameEn": "Vitality 25 -> 30",
+   "passive_kind": "max_lives",
+   "prereqs": [
+    "P-HP-25"
+   ],
+   "unlock_cost_evolution_stones": 0,
+   "unlock_cost_gold": 1500
+  },
+  {
+   "description": "최대 핵 생명 30에서 40으로 증가",
+   "effect": {
+    "kind": "max_lives",
+    "max_lives": 40
+   },
+   "id": "P-HP-40",
+   "kind": "passive",
+   "name": "생명력 강화(30 -> 40)",
+   "nameEn": "Vitality 30 -> 40",
+   "passive_kind": "max_lives",
+   "prereqs": [
+    "P-HP-30"
+   ],
+   "unlock_cost_evolution_stones": 0,
+   "unlock_cost_gold": 2000
+  },
+  {
+   "description": "토끼 처치 시 더 많은 골드를 얻습니다",
+   "effect": {
+    "bonus_gold": 1,
+    "kind": "gold_bonus_on_kill",
+    "mob": "rabbit"
+   },
+   "id": "P-SPAWN-RABBIT",
+   "kind": "passive",
+   "name": "토끼 출현",
+   "nameEn": "Rabbit Spawn",
+   "passive_kind": "spawn_gold",
+   "prereqs": [],
+   "unlock_cost_evolution_stones": 0,
+   "unlock_cost_gold": 800
+  },
+  {
+   "description": "2스테이지 몹 처치 시 더 많은 골드를 얻습니다",
+   "effect": {
+    "bonus_gold": 1,
+    "kind": "gold_bonus_on_kill",
+    "mob": "stage_2"
+   },
+   "id": "P-SPAWN-S2",
+   "kind": "passive",
+   "name": "2스테이지 몹 출현",
+   "nameEn": "Stage 2 Mob Spawn",
+   "passive_kind": "spawn_gold",
+   "prereqs": [],
+   "unlock_cost_evolution_stones": 0,
+   "unlock_cost_gold": 800
+  },
+  {
+   "description": "3스테이지 몹 처치 시 더 많은 골드를 얻습니다",
+   "effect": {
+    "bonus_gold": 1,
+    "kind": "gold_bonus_on_kill",
+    "mob": "stage_3"
+   },
+   "id": "P-SPAWN-S3",
+   "kind": "passive",
+   "name": "3스테이지 몹 출현",
+   "nameEn": "Stage 3 Mob Spawn",
+   "passive_kind": "spawn_gold",
+   "prereqs": [],
+   "unlock_cost_evolution_stones": 0,
+   "unlock_cost_gold": 1000
+  },
+  {
+   "description": "4스테이지 몹 처치 시 더 많은 골드를 얻습니다",
+   "effect": {
+    "bonus_gold": 1,
+    "kind": "gold_bonus_on_kill",
+    "mob": "stage_4"
+   },
+   "id": "P-SPAWN-S4",
+   "kind": "passive",
+   "name": "4스테이지 몹 출현",
+   "nameEn": "Stage 4 Mob Spawn",
+   "passive_kind": "spawn_gold",
+   "prereqs": [],
+   "unlock_cost_evolution_stones": 0,
+   "unlock_cost_gold": 1200
+  },
+  {
+   "description": "5스테이지 몹 처치 시 더 많은 골드를 얻습니다",
+   "effect": {
+    "bonus_gold": 1,
+    "kind": "gold_bonus_on_kill",
+    "mob": "stage_5"
+   },
+   "id": "P-SPAWN-S5",
+   "kind": "passive",
+   "name": "5스테이지 몹 출현",
+   "nameEn": "Stage 5 Mob Spawn",
+   "passive_kind": "spawn_gold",
+   "prereqs": [],
+   "unlock_cost_evolution_stones": 0,
+   "unlock_cost_gold": 1400
+  },
+  {
+   "description": "6스테이지 몹 처치 시 더 많은 골드를 얻습니다",
+   "effect": {
+    "bonus_gold": 1,
+    "kind": "gold_bonus_on_kill",
+    "mob": "stage_6"
+   },
+   "id": "P-SPAWN-S6",
+   "kind": "passive",
+   "name": "6스테이지 몹 출현",
+   "nameEn": "Stage 6 Mob Spawn",
+   "passive_kind": "spawn_gold",
+   "prereqs": [],
+   "unlock_cost_evolution_stones": 0,
+   "unlock_cost_gold": 1600
+  },
+  {
+   "description": "7스테이지 몹 처치 시 더 많은 골드를 얻습니다",
+   "effect": {
+    "bonus_gold": 1,
+    "kind": "gold_bonus_on_kill",
+    "mob": "stage_7"
+   },
+   "id": "P-SPAWN-S7",
+   "kind": "passive",
+   "name": "7스테이지 몹 출현",
+   "nameEn": "Stage 7 Mob Spawn",
+   "passive_kind": "spawn_gold",
+   "prereqs": [],
+   "unlock_cost_evolution_stones": 0,
+   "unlock_cost_gold": 1800
+  },
+  {
+   "description": "8스테이지 몹 처치 시 더 많은 골드를 얻습니다",
+   "effect": {
+    "bonus_gold": 1,
+    "kind": "gold_bonus_on_kill",
+    "mob": "stage_8"
+   },
+   "id": "P-SPAWN-S8",
+   "kind": "passive",
+   "name": "8스테이지 몹 출현",
+   "nameEn": "Stage 8 Mob Spawn",
+   "passive_kind": "spawn_gold",
+   "prereqs": [],
+   "unlock_cost_evolution_stones": 0,
+   "unlock_cost_gold": 2000
+  },
+  {
+   "description": "9스테이지 몹 처치 시 더 많은 골드를 얻습니다",
+   "effect": {
+    "bonus_gold": 1,
+    "kind": "gold_bonus_on_kill",
+    "mob": "stage_9"
+   },
+   "id": "P-SPAWN-S9",
+   "kind": "passive",
+   "name": "9스테이지 몹 출현",
+   "nameEn": "Stage 9 Mob Spawn",
+   "passive_kind": "spawn_gold",
+   "prereqs": [],
+   "unlock_cost_evolution_stones": 0,
+   "unlock_cost_gold": 2200
+  },
+  {
+   "description": "10스테이지 몹 처치 시 더 많은 골드를 얻습니다",
+   "effect": {
+    "bonus_gold": 1,
+    "kind": "gold_bonus_on_kill",
+    "mob": "stage_10"
+   },
+   "id": "P-SPAWN-S10",
+   "kind": "passive",
+   "name": "10스테이지 몹 출현",
+   "nameEn": "Stage 10 Mob Spawn",
+   "passive_kind": "spawn_gold",
+   "prereqs": [],
+   "unlock_cost_evolution_stones": 0,
+   "unlock_cost_gold": 2400
+  }
+ ],
  "pacing_check": {
   "note": "T1 1개 트랙 3레벨 = 200+240+288=728, 3개 트랙 = 2184. 첫 타워 완료까지 스테이지 1 풀 클리어(약 502금화/판)를 약 4.3번 돌아야 한다. T5 완료 7452금화(약 14.8판; 용량 상한으로 7레벨분).",
   "stage1_gold_high": 502,
@@ -530,5 +793,5 @@
   "t1_full_completion_gold": 2184,
   "t5_full_completion_gold": 7452
  },
- "version": 1
+ "version": 2
 }

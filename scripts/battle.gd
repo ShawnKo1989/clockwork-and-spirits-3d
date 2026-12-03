@@ -46,6 +46,8 @@ var path_worlds: Array = [] # Array[Array[Vector3]] — one per entrance (paths[
 var path_union: Dictionary = {} # Vector2i -> true, union of ALL path cells (slots exclude these)
 var obstacle_cells: Dictionary = {} # Vector2i -> String kind
 var core_cell: Vector2i = Vector2i.ZERO
+var core_cells: Dictionary = {} # Vector2i -> true; EVERY core in the stage (stages.json "cores"). core_cell is cores[0] (main path end).
+var tall_pad_cells: Dictionary = {} # Vector2i -> true; tall hill pads (stages.json "tallPads": S6 squares, S9 corner squares, S10 core ring)
 # --- M4: stage gimmicks (GDD 9.6 / 11장) ---
 var altar_cells: Dictionary = {} # S3: Vector2i -> true; towers here deal +20% damage
 var high_ground_cells: Dictionary = {} # S5: Vector2i -> true; towers here keep full range
@@ -64,6 +66,7 @@ var mana: int = 105 # startManaStone (balance.json; loosened 90 -> 105 on 2026-1
 var ether: int = 0
 var enhance_stones: int = 0 # 강화석: final-boss kill only, +2 (mid bosses are gone)
 var lives: int = 20
+var max_lives: int = 20 # P-HP passives raise the cap (20 -> 25 -> 30 -> 40); lives starts at max_lives
 var wave_index: int = 0 # RETIRED counter, kept for test compat: 0 = not started, 1 = flood running. There are no waves anymore.
 var phase: String = "prep" # prep | fighting | won | lost
 var prep_time_left: float = -1.0 # Lucky Defense: -1 = build phase (no timer); never counts down
@@ -75,9 +78,9 @@ var spawn_timer: float = 0.0
 var wave_time: float = 0.0 # combat clock since the flood started (Flutter _waveTime; resets at start, never per wave now)
 ## No-wave flood state (2026-12-02): one continuous spawn queue
 ## built at start from every wave def of the stage (mid bosses
-## dropped, final boss appended last). Stage totals: S1 500
-## (PREVIEW ONLY, user feedback — was ~100), S2+ clamped to
-## 300-500 (see _flood_target_total).
+## dropped, final boss appended last). Stage totals (2026-12-03,
+## user: +200 mobs per stage): S1 500, S2 700, ... S10 2300
+## (see _flood_target_total).
 const FLOOD_BURST_SIZE := 10 # PREVIEW ONLY (2026-12-02, user feedback): mobs per burst — was 4; the flood pours in groups, never single-file
 const FLOOD_LANES: Array[float] = [-1.7, -0.85, 0.0, 0.85, 1.7] # lateral lanes across the WIDER pilot ribbon (half-width 1.9)
 ## STAGE-1 PILOT size/width tuning (2026-12-02, user final spec):
@@ -93,6 +96,12 @@ const FLOOD_LANES: Array[float] = [-1.7, -0.85, 0.0, 0.85, 1.7] # lateral lanes 
 const FLOOD_MOB_SCALE := 0.7
 const FLOOD_TOWER_SCALE := 0.8
 const FLOOD_RIBBON_HALF_W := 1.9 # PREVIEW ONLY (2026-12-02, user feedback): path wider still — was 1.35 (pilot), 0.95 before. Pads are raised above the ribbon (y 0.14) so the wider road never buries them.
+## Classic stages (2-10, 2026-12-03): hill-pad top heights. The
+## pads are raised hills, clearly above the path ribbon (0.12) and
+## the mob waypoints (0.35); tall pads higher still. Stage 1 keeps
+## flat pads (pad_top_y returns 0 there).
+const PAD_HILL_TOP_Y := 0.5
+const PAD_TALL_TOP_Y := 0.85
 const FLOOD_BOSS_DELAY := 3.0 # seconds after the last mob burst before the final boss walks in
 const CHOKE_FROM_FRAC := 0.55 # choke window along the main path (ribbon narrows + lanes converge here)
 const CHOKE_TO_FRAC := 0.70
@@ -128,18 +137,6 @@ var _frost_rerolled: bool = false # S8: frost re-rolls once at 50% flood progres
 var kills: int = 0
 var _next_instance_id: int = 1
 
-# --- M2: field-wide actives (6-tier / hidden, per-tower cooldowns) ---
-var _active_cooldowns: Dictionary = {} # instance_id -> wave_time when ready again
-var _atk_buff_until: float = 0.0 # 6-D: attack speed x2 while wave_time < this
-var _dummies_until: float = 0.0 # 6-A: dummy window end (wave time)
-var _dummy_cells: Array = [] # Array[Vector2i] empty slots holding Asgard dummies
-var _dummy_cooldowns: Dictionary = {} # Vector2i cell -> seconds until next dummy shot
-var _dummy_mm: MultiMesh = null # one instanced draw for ALL dummy bodies
-var _dummy_glow_mm: MultiMesh = null
-var _dummy_mesh: Mesh = null
-var _dummy_glow_mesh: Mesh = null
-var _dummy_mm_node: MultiMeshInstance3D = null
-var _dummy_glow_mm_node: MultiMeshInstance3D = null
 # --- Phase 2 (2026-12-01): splash / zones / summons / auras / resources ---
 var _zones: Array = [] # Array[Dictionary] {node, center, radius, whole_field, dps, time_left, tower_def}
 var _chasers: Array = [] # Array[Dictionary] {node, tower_key, tower_def, target, time_left, attack_cd}
@@ -357,10 +354,13 @@ var _build_hover_id: String = "" # tower id under the mouse (hover brighten)
 var _select_panel: PanelContainer = null
 var _select_name: Label = null
 var _select_stats: Label = null
-var _active_button: Button = null # 6-tier / hidden active (selection panel)
-var _active_name: String = ""
 var _enhance_button: Button = null # 강화: +10% damage per level, max +5, costs 1 강화석
 var _sell_button: Button = null # field sell button (label carries the refund)
+var _enemy_panel: PanelContainer = null # mob info panel (2026-12-03): right side, same spot as _select_panel — the two are mutually exclusive
+var _enemy_name: Label = null
+var _enemy_stats: Label = null
+var _selected_enemy: Enemy = null # mob whose info panel is open (null = closed)
+var _enemy_info_t: float = 0.0 # live HP refresh timer for the panel (0.25s)
 var _overlay: CenterContainer = null
 var _overlay_title: Label = null
 var _overlay_text: Label = null
@@ -393,7 +393,10 @@ func _ready() -> void:
 	if _gs != null:
 		stage_id = str(_gs.get("selected_stage") if _gs.get("selected_stage") != null else "stage-1")
 	mana = int(data.balance.get("startManaStone", 90))
-	lives = int(data.balance.get("startLife", 20))
+	# Passive HP chain (2026-12-03): the highest unlocked P-HP node
+	# raises max core lives (default = balance startLife 20).
+	max_lives = _max_lives_from_passives()
+	lives = max_lives
 	stage = data.stage(stage_id)
 	if stage.is_empty():
 		push_warning("Battle: unknown stage %s, falling back to stage-1" % stage_id)
@@ -414,6 +417,19 @@ func _ready() -> void:
 	rows = int(stage.get("rows", 10))
 	path_cells = DataLoader._stage_path_cells(stage)
 	core_cell = Vector2i(int(stage.get("core", [0, 3])[0]), int(stage.get("core", [0, 3])[1]))
+	# Multi-core (stages 2-10, 2026-12-03): "cores" is every path's
+	# end cell; "core" (kept for compat) is cores[0], the main
+	# path's end. Stages with a single core omit "cores".
+	core_cells.clear()
+	var cores_def: Array = stage.get("cores", [])
+	if cores_def.is_empty():
+		cores_def = [stage.get("core", [0, 3])]
+	for c in cores_def:
+		core_cells[Vector2i(int(c[0]), int(c[1]))] = true
+	# Tall hill pads (stages.json "tallPads").
+	tall_pad_cells.clear()
+	for c in stage.get("tallPads", []):
+		tall_pad_cells[Vector2i(int(c[0]), int(c[1]))] = true
 	for ob in stage.get("obstacles", []):
 		var c: Array = ob.get("cell", [])
 		obstacle_cells[Vector2i(int(c[0]), int(c[1]))] = str(ob.get("kind", "rock"))
@@ -544,7 +560,18 @@ func is_path_cell(cell: Vector2i) -> bool:
 
 
 func is_slot_cell(cell: Vector2i) -> bool:
-	return is_inside(cell) and not is_path_cell(cell) and not obstacle_cells.has(cell) and cell != core_cell and not locked_cells.has(cell)
+	return is_inside(cell) and not is_path_cell(cell) and not obstacle_cells.has(cell) and not core_cells.has(cell) and not locked_cells.has(cell)
+
+
+## Top height of the hill pad under a cell: the ground towers,
+## ghosts, frost discs, locked rocks and dummies sit on. Stage-1
+## pilot pads are flat (0.0); classic stages build on hills.
+func pad_top_y(cell: Vector2i) -> float:
+	if _is_flood_stage:
+		return 0.0
+	if tall_pad_cells.has(cell):
+		return PAD_TALL_TOP_Y
+	return PAD_HILL_TOP_Y
 
 
 ## Smooth 2D value noise (hash lattice + smoothstep interpolation).
@@ -888,34 +915,39 @@ func _build_terrain() -> void:
 		var w2: Vector3 = cell_to_world(cell)
 		_build_obstacle(kind, Vector3(w2.x, 0.0, w2.z), statics)
 
-	# Core: glowing crystal at the path end. STAGE-1 PILOT: the core
-	# is the CORE (핵) — RED crystal + red ring, 20 HP, -1 per
-	# leaked mob (see the rune bar's 핵 HP display). Classic stages
-	# keep the ether-teal crystal.
-	var core_pos: Vector3 = cell_to_world(core_cell)
-	var core: MeshInstance3D = MeshInstance3D.new()
-	var core_mesh: CylinderMesh = CylinderMesh.new()
-	core_mesh.top_radius = 0.35
-	core_mesh.bottom_radius = 0.55
-	core_mesh.height = 1.6
-	core.mesh = core_mesh
-	var core_col: Color = DesignTokens.DANGER if _is_flood_stage else DesignTokens.ETHER
-	# Low emission (0.25, was 1.8): at 1.8 the red crystal blew
-	# out to white in the render and did not read as RED; even
-	# 0.9 rendered pink-white under ACES. The red must read RED.
-	core.material_override = Tower.make_material(core_col, 0.1, 0.3, 0.25)
-	core.position = Vector3(core_pos.x, 0.8, core_pos.z)
-	statics.add_child(core)
-	var core_ring: MeshInstance3D = MeshInstance3D.new()
-	var core_ring_mesh: TorusMesh = TorusMesh.new()
-	core_ring_mesh.inner_radius = 0.9
-	core_ring_mesh.outer_radius = 1.1
-	core_ring.mesh = core_ring_mesh
-	core_ring.material_override = Tower.make_material(core_col, 0.0, 0.4, 0.25)
-	# TorusMesh already lies flat (ring in the XZ plane) — no
-	# rotation; the old 90-degree rotation stood it up vertically.
-	core_ring.position = Vector3(core_pos.x, 0.1, core_pos.z)
-	statics.add_child(core_ring)
+	# Cores: one glowing crystal + ring per core cell. Stages 2-10
+	# have a LINE of cores (stages.json "cores"); any core reached
+	# costs 1 life. STAGE-1 PILOT: the core is the CORE (핵) — RED
+	# crystal + red ring, 20 HP, -1 per leaked mob (see the rune
+	# bar's 핵 HP display). Classic stages keep the ether-teal crystal.
+	var core_nodes: Array = []
+	for core_c in core_cells.keys():
+		var core_pos: Vector3 = cell_to_world(core_c)
+		var core: MeshInstance3D = MeshInstance3D.new()
+		var core_mesh: CylinderMesh = CylinderMesh.new()
+		core_mesh.top_radius = 0.35
+		core_mesh.bottom_radius = 0.55
+		core_mesh.height = 1.6
+		core.mesh = core_mesh
+		var core_col: Color = DesignTokens.DANGER if _is_flood_stage else DesignTokens.ETHER
+		# Low emission (0.25, was 1.8): at 1.8 the red crystal blew
+		# out to white in the render and did not read as RED; even
+		# 0.9 rendered pink-white under ACES. The red must read RED.
+		core.material_override = Tower.make_material(core_col, 0.1, 0.3, 0.25)
+		core.position = Vector3(core_pos.x, 0.8, core_pos.z)
+		statics.add_child(core)
+		var core_ring: MeshInstance3D = MeshInstance3D.new()
+		var core_ring_mesh: TorusMesh = TorusMesh.new()
+		core_ring_mesh.inner_radius = 0.9
+		core_ring_mesh.outer_radius = 1.1
+		core_ring.mesh = core_ring_mesh
+		core_ring.material_override = Tower.make_material(core_col, 0.0, 0.4, 0.25)
+		# TorusMesh already lies flat (ring in the XZ plane) — no
+		# rotation; the old 90-degree rotation stood it up vertically.
+		core_ring.position = Vector3(core_pos.x, 0.1, core_pos.z)
+		statics.add_child(core_ring)
+		core_nodes.append(core)
+		core_nodes.append(core_ring)
 
 	# Entrance gates at every path start (GDD 9.6: a portal visual
 	# per entrance). The posts flank the route, perpendicular to its
@@ -948,20 +980,19 @@ func _build_terrain() -> void:
 	# keep the merged teal core (merge color stays ETHER, no
 	# exclude) — their render is untouched. Cost on S1: 2 extra
 	# draw calls (informational only since the Steam switch).
-	var exclude_from_merge: Array = [core, core_ring] if _is_flood_stage else []
+	var exclude_from_merge: Array = core_nodes if _is_flood_stage else []
 	var merged_statics: Dictionary = MeshMerge.merge_groups(statics, exclude_from_merge, [], DesignTokens.ETHER)
 	for key in merged_statics:
 		var smi: MeshInstance3D = merged_statics[key]
 		if smi != null:
 			statics.remove_child(smi)
 			add_child(smi)
-	# The excluded core + ring must be reparented too — the
+	# The excluded cores + rings must be reparented too — the
 	# statics container is freed below, and they are its children.
 	if _is_flood_stage:
-		statics.remove_child(core)
-		add_child(core)
-		statics.remove_child(core_ring)
-		add_child(core_ring)
+		for cn in core_nodes:
+			statics.remove_child(cn)
+			add_child(cn)
 	statics.queue_free()
 
 
@@ -974,6 +1005,23 @@ func _build_pad_mesh() -> void:
 	_pad_mesh = MeshInstance3D.new()
 	var pst := SurfaceTool.new()
 	pst.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Classic stages (2-10): raised hill pads — the build spots read
+	# as definite hills above the path ribbon (see _add_pad_hill).
+	# Stage-1 pilot keeps the flat semi-transparent discs below.
+	if not _is_flood_stage:
+		for y in range(rows):
+			for x in range(cols):
+				var cell: Vector2i = Vector2i(x, y)
+				if not is_slot_cell(cell):
+					continue
+				var v: float = 0.94 + 0.06 * sin(float(x * 7 + y * 13) * 1.7)
+				var base_col := DesignTokens.PAD_WOOD
+				var col := Color(base_col.r * v, base_col.g * v, base_col.b * v)
+				if tall_pad_cells.has(cell):
+					col = col * Color(0.82, 0.78, 0.72) # tall pads read warmer/darker
+				_add_pad_hill(pst, cell, pad_top_y(cell), col)
+		_build_pad_mesh_finish(pst)
+		return
 	var pad_segments := 12
 	for y in range(rows):
 		for x in range(cols):
@@ -1003,17 +1051,69 @@ func _build_pad_mesh() -> void:
 				pst.set_normal(Vector3.UP)
 				pst.set_color(col)
 				pst.add_vertex(p1)
+	_build_pad_mesh_finish(pst, true)
+
+
+## Shared tail of _build_pad_mesh: commit the SurfaceTool into the
+## merged pad mesh. `transparent` = the Stage-1 pilot discs (vertex
+## alpha 0.55); hill pads are opaque. Hills are terrain, so they
+## stay visible; discs show only while placing a tower.
+func _build_pad_mesh_finish(pst: SurfaceTool, transparent: bool = false) -> void:
 	var pad_mat2 := StandardMaterial3D.new()
 	pad_mat2.vertex_color_use_as_albedo = true
-	pad_mat2.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA # PREVIEW ONLY: semi-transparent pads (vertex alpha 0.55)
+	if transparent:
+		pad_mat2.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA # PREVIEW ONLY: semi-transparent pads (vertex alpha 0.55)
 	pad_mat2.metallic = 0.1
 	pad_mat2.roughness = 0.9
 	pad_mat2.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_pad_mesh.mesh = pst.commit()
 	_pad_mesh.material_override = pad_mat2
 	_pad_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_pad_mesh.visible = not placing_def.is_empty()
+	_pad_mesh.visible = (not _is_flood_stage) or not placing_def.is_empty()
 	add_child(_pad_mesh)
+
+
+## One raised hill pad (classic stages 2-10): a frustum with a
+## full-cell base at ground level and a smaller flat top at top_y,
+## so the build spots read as definite hills above the path ribbon
+## (0.12) and the mob waypoints (0.35). Adjacent pads share edges,
+## so a block of pads reads as one raised block of ground.
+func _add_pad_hill(pst: SurfaceTool, cell: Vector2i, top_y: float, col: Color) -> void:
+	var w: Vector3 = cell_to_world(cell)
+	var cx: float = w.x
+	var cz: float = w.z
+	var b := 1.0 # base half-size: full cell
+	var t := 0.72 # top half-size
+	var y0 := 0.02
+	var y1 := top_y
+	var b0 := Vector3(cx - b, y0, cz - b)
+	var b1 := Vector3(cx + b, y0, cz - b)
+	var b2 := Vector3(cx + b, y0, cz + b)
+	var b3 := Vector3(cx - b, y0, cz + b)
+	var t0 := Vector3(cx - t, y1, cz - t)
+	var t1 := Vector3(cx + t, y1, cz - t)
+	var t2 := Vector3(cx + t, y1, cz + t)
+	var t3 := Vector3(cx - t, y1, cz + t)
+	var run: float = b - t
+	var rise: float = y1 - y0
+	var k: float = 1.0 / sqrt(run * run + rise * rise)
+	_pad_quad(pst, b0, b1, t1, t0, Vector3(0.0, rise * k, -run * k), col) # north
+	_pad_quad(pst, b2, b3, t3, t2, Vector3(0.0, rise * k, run * k), col) # south
+	_pad_quad(pst, b3, b0, t0, t3, Vector3(-run * k, rise * k, 0.0), col) # west
+	_pad_quad(pst, b1, b2, t2, t1, Vector3(run * k, rise * k, 0.0), col) # east
+	_pad_quad(pst, t0, t1, t2, t3, Vector3.UP, col) # flat top
+
+
+func _pad_quad(pst: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, normal: Vector3, col: Color) -> void:
+	_pad_tri(pst, a, b, c, normal, col)
+	_pad_tri(pst, a, c, d, normal, col)
+
+
+func _pad_tri(pst: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, normal: Vector3, col: Color) -> void:
+	for v in [a, b, c]:
+		pst.set_normal(normal)
+		pst.set_color(col)
+		pst.add_vertex(v)
 
 
 ## S6 sealed rockfall: one MultiMesh of cracked boulders over the
@@ -1037,7 +1137,7 @@ func _build_locked_rocks() -> void:
 		var w: Vector3 = cell_to_world(cell)
 		var yaw := Basis(Vector3.UP, rr.randf_range(0.0, TAU))
 		var sc: float = rr.randf_range(0.9, 1.2)
-		mm.set_instance_transform(i, Transform3D(yaw.scaled(Vector3(sc, sc * 0.7, sc * 0.9)), w + Vector3(0, 0.3, 0)))
+		mm.set_instance_transform(i, Transform3D(yaw.scaled(Vector3(sc, sc * 0.7, sc * 0.9)), w + Vector3(0, pad_top_y(cell) + 0.3, 0)))
 	_locked_rocks_mm = MultiMeshInstance3D.new()
 	_locked_rocks_mm.multimesh = mm
 	_locked_rocks_mm.material_override = rock_mat
@@ -3044,12 +3144,8 @@ func _build_hud() -> void:
 	_select_stats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sel_box.add_child(_select_stats)
 	# (Lucky Defense, 2026-12-02) No fusion anymore — the panel goes
-	# straight from the stats to 액티브 / 강화 / 판매.
-	# M2: active button — only for towers that have an active (6-tier
-	# and hidden); its label/cooldown are refreshed in _update_hud.
-	_active_button = _make_button("액티브", true)
-	_active_button.pressed.connect(_on_active_pressed)
-	sel_box.add_child(_active_button)
+	# straight from the stats to 강화 / 판매. (Actives removed
+	# 2026-12-03, user: "이젠 필요없어".)
 	# 강화 button — 1 강화석 for +1 level (+10% damage, max +5).
 	# Label/disabled state refresh in _refresh_selection.
 	_enhance_button = _make_button("강화", true)
@@ -3061,6 +3157,36 @@ func _build_hud() -> void:
 	var close_btn: Button = _make_button("닫기")
 	close_btn.pressed.connect(_deselect)
 	sel_box.add_child(close_btn)
+
+	# Mob info panel (2026-12-03, user: click a mob to see what it
+	# is). Same right-side spot + style as the tower panel; the two
+	# are mutually exclusive (selecting one closes the other), so
+	# they can never overlap. HP refreshes live (0.25s in _process).
+	_enemy_panel = PanelContainer.new()
+	_enemy_panel.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	_enemy_panel.clip_contents = true
+	_enemy_panel.z_index = 2
+	_enemy_panel.visible = false
+	_enemy_panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE_RAISED, DesignTokens.OUTLINE_STRONG, 1, 12))
+	layer.add_child(_enemy_panel)
+	_layout_enemy_panel()
+	get_viewport().size_changed.connect(_layout_enemy_panel)
+	var en_box: VBoxContainer = VBoxContainer.new()
+	en_box.add_theme_constant_override("separation", 8)
+	_enemy_panel.add_child(en_box)
+	_enemy_name = _make_label()
+	_enemy_name.add_theme_font_override("font", FONT_KR_BOLD)
+	_enemy_name.add_theme_font_size_override("font_size", 18)
+	_enemy_name.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
+	_enemy_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	en_box.add_child(_enemy_name)
+	_enemy_stats = _make_label()
+	_enemy_stats.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
+	_enemy_stats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	en_box.add_child(_enemy_stats)
+	var en_close_btn: Button = _make_button("닫기")
+	en_close_btn.pressed.connect(_deselect_enemy)
+	en_box.add_child(en_close_btn)
 
 	# Win / lose overlay.
 	_overlay = CenterContainer.new()
@@ -3189,7 +3315,7 @@ func _on_settings_hp_changed(_on: bool) -> void:
 ## so the HUD buttons keep working; _process gets delta 0 and every
 ## timer/combat tick freezes — there is no `/ delta` in the loop).
 ## Play = x1, fast-forward cycles x1.5 <-> x3 (max 3x; default
-## x1.5 — see speed_level). The active button reads gold; _sync_speed_buttons runs from _update_hud (cheap: only
+## x1.5 — see speed_level). _sync_speed_buttons runs from _update_hud (cheap: only
 ## redraws when the state string changes).
 func _on_pause_pressed() -> void:
 	if phase == "won" or phase == "lost":
@@ -3234,7 +3360,7 @@ func _sync_speed_buttons() -> void:
 	if _ff_btn != null:
 		var ff_btn: Button = _ff_btn.get_meta("button") as Button
 		if ff_btn != null:
-			ff_btn.tooltip_text = "빨리감기 (x%g)" % speed_level
+			ff_btn.tooltip_text = "빨리감기 (x%.1f)" % speed_level
 
 
 ## Build bar (Lucky Defense, 2026-12-02): one fixed height — the
@@ -3365,6 +3491,20 @@ func _layout_select_panel() -> void:
 	_select_panel.offset_bottom = h * 0.5
 
 
+## Mob info panel layout (2026-12-03): same right-side spot as the
+## tower panel (mutually exclusive, so they never overlap).
+func _layout_enemy_panel() -> void:
+	if _enemy_panel == null:
+		return
+	var vp: Vector2 = get_viewport().get_visible_rect().size
+	var w: float = clampf(vp.x * 0.30, 320.0, 460.0)
+	var h: float = clampf(vp.y * 0.66, 300.0, 620.0)
+	_enemy_panel.offset_left = -w - 12.0
+	_enemy_panel.offset_right = -12.0
+	_enemy_panel.offset_top = -h * 0.5
+	_enemy_panel.offset_bottom = h * 0.5
+
+
 func _update_hud() -> void:
 	if _mana_label == null:
 		return
@@ -3395,7 +3535,7 @@ func _update_hud() -> void:
 		# Stage-1 pilot: the image bar shows the CORE's HP (핵 HP
 		# 20/20) instead of the old lives-as-1000 display.
 		_core_bar.core_mode = _is_flood_stage
-		_core_bar.set_state(lives, 20)
+		_core_bar.set_state(lives, max_lives)
 		_layout_bottom_hud()
 	# Boss HP bar (ch. 10.2/12): shown while a boss is alive.
 	if _boss_bar != null:
@@ -3437,15 +3577,6 @@ func _update_hud() -> void:
 			_start_button.modulate = Color.WHITE
 	# Speed buttons: active state follows pause / speed_level.
 	_sync_speed_buttons()
-	# M2: active button cooldown (selection panel, 6-tier / hidden only).
-	if _active_button != null and selected_tower != null and is_instance_valid(selected_tower):
-		var left: float = _active_remaining(selected_tower.instance_id)
-		if left > 0.0:
-			_active_button.text = "액티브: %s (%.0f초)" % [_active_name, left]
-			_active_button.disabled = true
-		else:
-			_active_button.text = "액티브: %s" % _active_name
-			_active_button.disabled = phase != "fighting"
 
 
 ## Bench mini-card text fit (2026-12-01): shrink the font from
@@ -3482,9 +3613,21 @@ func _process(delta: float) -> void:
 	# No FPS / draw-call display (final HUD design 2026-12-02):
 	# the perf overlay was removed with the top bar.
 	if phase == "won" or phase == "lost":
+		_deselect_enemy()
 		_tick_effects(delta)
 		_tick_floaters(delta)
 		return
+	# Mob info panel (2026-12-03): live HP refresh while open; close
+	# it if the mob is gone (freed, or dead without _on_enemy_died —
+	# e.g. a corpse that was freed after its ~1s).
+	if _selected_enemy != null:
+		if not is_instance_valid(_selected_enemy) or not _selected_enemy.alive:
+			_deselect_enemy()
+		else:
+			_enemy_info_t += delta
+			if _enemy_info_t >= 0.25:
+				_enemy_info_t = 0.0
+				_refresh_enemy_info()
 	if _message_timer > 0.0:
 		_message_timer -= delta
 		if _message_timer <= 0.0 and _message_label != null:
@@ -3549,7 +3692,7 @@ func _tick_effects(delta: float) -> void:
 ## What shows (all real events from take_damage):
 ##   damage number (white; crit = gold + bigger), "회피" (dodge,
 ##   blue), "보호막" (shield absorbed everything, teal).
-## Deliberately NOT shown: DoT ticks and charmed-enemy hits (they
+## Deliberately NOT shown: DoT ticks (they
 ## bypass take_damage and would spam every frame), and "면역/저항" —
 ## no such roll exists in code (slowResist only weakens the slow
 ## factor; controlResist is Phase 2, not implemented), so there is
@@ -3719,7 +3862,20 @@ func _spawn_enemy(enemy_id: String, path_idx: int = 0, lane: float = 0.0, hp_sca
 ## (never multiplied), and when count >= entrances no entrance gets
 ## 0 — otherwise the first `count` entrances get one each.
 func _split_spawn_count(count: int, n_paths: int) -> Array:
-	var ratios: Array = [0.6, 0.4] if n_paths == 2 else [0.5, 0.3, 0.2]
+	# Main entrance takes the biggest share; the rest split down.
+	# 4-6 paths (2026-12-03, stages 2-10 maps): the old table only
+	# covered 2-3 paths, and 5+ paths indexed past its end.
+	var ratios: Array = [0.6, 0.4]
+	if n_paths == 3:
+		ratios = [0.5, 0.3, 0.2]
+	elif n_paths == 4:
+		ratios = [0.4, 0.3, 0.2, 0.1]
+	elif n_paths == 5:
+		ratios = [0.3, 0.25, 0.2, 0.15, 0.1]
+	elif n_paths >= 6:
+		ratios = [0.25, 0.2, 0.2, 0.15, 0.1, 0.1]
+	while ratios.size() < n_paths:
+		ratios.append(0.1)
 	var shares: Array = []
 	var assigned: int = 0
 	for i in range(n_paths):
@@ -3778,6 +3934,123 @@ func start_wave(early_bonus: int = -1) -> void:
 ## one wave def at a time, split across entrances, S8 frost
 ## re-roll every 5th wave. Build still closes at the first start
 ## (Lucky Defense) and never reopens.
+## ---- Passive skills (2026-12-03, user) ----
+## P-SPAWN-* gates mob spawns; P-HP-* raises max core lives.
+## Unlocks live in GameState.passive_unlocked (bought in the
+## lobby upgrade window for gold — Ch.49 wired the purchase:
+## GameState.unlock_passive + the lobby unlock button); the
+## tower skill_unlocked dict is also honored as a fallback.
+## (2026-12-03, user: all non-slime mobs are spawn skills.)
+## Only archetype-"basic" mobs spawn without a skill — they are
+## each stage's filler (S1's happens to be a slime; S2's is an
+## iguana, S5's a scorpion, ...). Gating the basics too would
+## leave stages 3/5/6/7/9/10 with NO ungated mob at all (they
+## have no slime in their wave defs) — an empty flood + boss
+## only. basic-archetype defs are therefore NOT in this map:
+## e-s1-basic, e-s2-basic, e-s2-variant-slime-wind, e-s3-basic,
+## e-s4-basic, e-s4-flying-swarm, e-s4-variant-slime-mist,
+## e-s5-basic, e-s5-variant-iguana-heat, e-s6-basic,
+## e-s6-basic-raider, e-s7-basic, e-s7-variant-wanderer,
+## e-s8-basic, e-s8-variant-slime-frost, e-s9-basic, e-s10-basic,
+## e-s10-basic-elite (18 defs). Bosses are never gated either.
+## S1 has per-type nodes (rabbit/mushroom/boar/winged); S2..S10
+## have one node per stage. "날개달린 버섯" has no enemy def of
+## its own — the S1 wasp (e-s1-flying, 초원 말벌) is the only
+## flying S1 mob, so it is gated by P-SPAWN-WINGED as its
+## stand-in (flagged in report).
+const SPAWN_GATE: Dictionary = {
+	"e-s1-fast": "P-SPAWN-RABBIT",
+	"e-s1-flying": "P-SPAWN-WINGED",
+	"e-s1-flying-elite": "P-SPAWN-WINGED",
+	"e-s1-special": "P-SPAWN-MUSHROOM",
+	"e-s1-tank": "P-SPAWN-BOAR",
+	"e-s1-tank-elite": "P-SPAWN-BOAR",
+	"e-s2-fast": "P-SPAWN-S2",
+	"e-s2-fast-elite": "P-SPAWN-S2",
+	"e-s2-special": "P-SPAWN-S2",
+	"e-s2-special-elite": "P-SPAWN-S2",
+	"e-s2-tank": "P-SPAWN-S2",
+	"e-s3-fast": "P-SPAWN-S3",
+	"e-s3-special": "P-SPAWN-S3",
+	"e-s3-tank": "P-SPAWN-S3",
+	"e-s3-tank-elite": "P-SPAWN-S3",
+	"e-s3-flying-elite": "P-SPAWN-S3",
+	"e-s4-fast": "P-SPAWN-S4",
+	"e-s4-special": "P-SPAWN-S4",
+	"e-s4-tank": "P-SPAWN-S4",
+	"e-s4-tank-elite": "P-SPAWN-S4",
+	"e-s5-fast": "P-SPAWN-S5",
+	"e-s5-special": "P-SPAWN-S5",
+	"e-s5-tank": "P-SPAWN-S5",
+	"e-s5-tank-elite": "P-SPAWN-S5",
+	"e-s5-flying": "P-SPAWN-S5",
+	"e-s5-flying-elite": "P-SPAWN-S5",
+	"e-s6-fast": "P-SPAWN-S6",
+	"e-s6-fast-elite": "P-SPAWN-S6",
+	"e-s6-special": "P-SPAWN-S6",
+	"e-s6-tank": "P-SPAWN-S6",
+	"e-s6-tank-golem-rock": "P-SPAWN-S6",
+	"e-s6-elite-whelp": "P-SPAWN-S6",
+	"e-s7-fast": "P-SPAWN-S7",
+	"e-s7-special": "P-SPAWN-S7",
+	"e-s7-tank": "P-SPAWN-S7",
+	"e-s7-tank-elite": "P-SPAWN-S7",
+	"e-s7-flying-elite": "P-SPAWN-S7",
+	"e-s8-fast": "P-SPAWN-S8",
+	"e-s8-fast-elite": "P-SPAWN-S8",
+	"e-s8-special": "P-SPAWN-S8",
+	"e-s8-tank": "P-SPAWN-S8",
+	"e-s8-tank-elite": "P-SPAWN-S8",
+	"e-s8-flying": "P-SPAWN-S8",
+	"e-s8-flying-elite": "P-SPAWN-S8",
+	"e-s9-fast": "P-SPAWN-S9",
+	"e-s9-fast-elite": "P-SPAWN-S9",
+	"e-s9-special": "P-SPAWN-S9",
+	"e-s9-tank": "P-SPAWN-S9",
+	"e-s9-tank-golem-fire": "P-SPAWN-S9",
+	"e-s9-flying": "P-SPAWN-S9",
+	"e-s9-flying-elite": "P-SPAWN-S9",
+	"e-s9-elite-dragon": "P-SPAWN-S9",
+	"e-s10-fast": "P-SPAWN-S10",
+	"e-s10-special": "P-SPAWN-S10",
+	"e-s10-special-elite": "P-SPAWN-S10",
+	"e-s10-tank": "P-SPAWN-S10",
+	"e-s10-tank-golem-abyss": "P-SPAWN-S10",
+	"e-s10-flying": "P-SPAWN-S10",
+	"e-s10-flying-elite": "P-SPAWN-S10",
+}
+
+
+func _passive_unlocked(passive_id: String) -> bool:
+	if _gs == null:
+		return false
+	if _gs.has_method("is_tower_unlocked") and bool(_gs.call("is_tower_unlocked", passive_id)):
+		return true
+	var pu: Variant = _gs.get("passive_unlocked") if "passive_unlocked" in _gs else null
+	if pu is Dictionary:
+		return bool((pu as Dictionary).get(passive_id, false))
+	return false
+
+
+## Highest unlocked P-HP node wins (chain 25 -> 30 -> 40).
+func _max_lives_from_passives() -> int:
+	if _passive_unlocked("P-HP-40"):
+		return 40
+	if _passive_unlocked("P-HP-30"):
+		return 30
+	if _passive_unlocked("P-HP-25"):
+		return 25
+	return int(data.balance.get("startLife", 20))
+
+
+## True when this enemy id may spawn (bosses are never gated).
+func _mob_spawn_allowed(enemy_id: String) -> bool:
+	var gate: String = str(SPAWN_GATE.get(enemy_id, ""))
+	if gate.is_empty():
+		return true
+	return _passive_unlocked(gate)
+
+
 func _start_wave_classic(early_bonus: int = -1) -> void:
 	# Lucky Defense (2026-12-02): no early-start bonus anymore —
 	# there is no prep timer to be early against. The parameter
@@ -3791,7 +4064,6 @@ func _start_wave_classic(early_bonus: int = -1) -> void:
 	phase = "fighting"
 	spawn_timer = 0.0
 	wave_time = 0.0 # Flutter _waveTime resets per wave (cooldowns/buffs are wave-relative)
-	_atk_buff_until = 0.0
 	# Phase 2: wave-relative per-tower state resets (self-accel stacks,
 	# summon cooldowns, curse-pulse timers are all wave_time-based).
 	_self_accel.clear()
@@ -3814,6 +4086,10 @@ func _start_wave_classic(early_bonus: int = -1) -> void:
 		var interval: float = float(group.get("interval", 1.0))
 		var eid: String = str(group.get("enemyId", ""))
 		var count: int = int(group.get("count", 0))
+		# Passive spawn gate (2026-12-03): mushroom / boar / winged
+		# mobs spawn only for players who unlocked the node.
+		if not _mob_spawn_allowed(eid):
+			continue
 		var is_boss: bool = bool(data.enemy(eid).get("isBoss", false))
 		if n_paths <= 1 or is_boss:
 			for i in range(count):
@@ -3849,7 +4125,6 @@ func _start_flood() -> void:
 	phase = "fighting"
 	spawn_timer = 0.0
 	wave_time = 0.0 # combat clock (cooldowns/buffs are wave_time-based)
-	_atk_buff_until = 0.0
 	# Phase 2: per-tower state resets (self-accel stacks,
 	# summon cooldowns, curse-pulse timers are all wave_time-based).
 	_self_accel.clear()
@@ -3903,17 +4178,13 @@ func _current_scale() -> Vector2:
 	return Vector2(hp, spd)
 
 
-## Flood target: S1 500 mobs (PREVIEW ONLY, user feedback — was ~100),
-## later stages 300-500 (draft §3).
-## The raw wave defs hold more than that (S1 185, S10 1147
-## non-boss), so the queue is stride-sampled down to target —
-## the mix of archetypes is preserved, nothing is invented.
-## When the defs hold FEWER than the target (S1: 185 < 500), the
-## sampled mix is cycled (repeated in order) up to the target.
+## Flood target (2026-12-03, user): +200 mobs per stage — S1 500,
+## S2 700, S3 900, ... S10 2300 (500 + 200*(n-1)).
+## The raw wave defs hold the composition; the queue is
+## stride-sampled (or cycled, when the defs hold fewer) to the
+## target, so the mix of archetypes is preserved, nothing invented.
 func _flood_target_total(stage_n: int, nonboss_total: int) -> int:
-	if stage_n <= 1:
-		return 500
-	return clampi(nonboss_total, 300, 500)
+	return 500 + 200 * maxi(0, stage_n - 1)
 
 
 ## Build the flood queue from the stage's wave defs (waves.json
@@ -3953,6 +4224,12 @@ func _build_flood_queue() -> void:
 					boss_wave = wi
 					boss_id = eid
 				continue # mid bosses (and the final boss here) are not flood mobs
+			# Passive spawn gate (2026-12-03): mushroom / boar /
+			# winged mobs enter the flood only when unlocked.
+			# (Elite swaps below derive from these ids, so gated
+			# elites are excluded automatically.)
+			if not _mob_spawn_allowed(eid):
+				continue
 			for i in range(int(group.get("count", 0))):
 				ids.append(eid)
 	_final_boss_id = boss_id
@@ -4040,9 +4317,6 @@ func _grant_stage_evo_stone() -> bool:
 ## persists is the skill tree (gold was banked per kill) + the
 ## cleared-stage unlock. The overlay reports the run's kills and gold.
 func _stage_cleared() -> void:
-	# 6-A dummies never survive the stage — clean them here so
-	# they can't leak into the next stage.
-	_clear_dummies()
 	_clear_zones()
 	_clear_chasers()
 	phase = "won"
@@ -4068,9 +4342,6 @@ func _wave_cleared() -> void:
 		_final_boss_dead = true
 		_stage_cleared()
 		return
-	# 6-A dummies never survive the wave — clean them here (and on
-	# stage clear) so they can't leak into the next stage.
-	_clear_dummies()
 	# Phase 2: zones and chasers are wave-scoped; per-wave resource
 	# (resourcePerWave on field towers — 5-D's was deleted per 결-12,
 	# so this is a no-op until a tower carries the field again).
@@ -4144,18 +4415,20 @@ func _show_overlay(won: bool, title: String, text: String) -> void:
 
 func _on_enemy_died(enemy: Enemy) -> void:
 	enemies.erase(enemy)
+	if enemy == _selected_enemy:
+		_deselect_enemy()
 	kills += 1
 	var reward: int = int(enemy.def.get("reward", 1))
 	var ether_reward: int = int(enemy.def.get("etherReward", 0))
 	mana += reward
 	ether += ether_reward
-	# Lucky Defense (2026-12-02): kill gold — every mob 1, boss 2
-	# (SkillTreeData.GOLD_PER_KILL + SKILL_GOLD_BOSS; elites pay the
-	# base archetype value, no doubling). GameState.add_gold
-	# persists at once (see GameState: "the combat worker wires
-	# the calls").
+	# Lucky Defense (2026-12-02): kill gold — the enemy def's
+	# goldReward wins when present (2026-12-03: slime 1, mushroom
+	# 2, boar 3, winged 3); defs without one fall back to the
+	# archetype table (every mob 1, boss 2). Elites pay their def
+	# value, no doubling. GameState.add_gold persists at once.
 	var arch: String = str(enemy.def.get("archetype", "basic"))
-	var gold_gain: int = int(SkillTreeData.GOLD_PER_KILL.get(arch, SKILL_GOLD_BOSS))
+	var gold_gain: int = int(enemy.def.get("goldReward", int(SkillTreeData.GOLD_PER_KILL.get(arch, SKILL_GOLD_BOSS))))
 	# Run counter first: the game-over screen reports exactly what
 	# this run earned, from the same number that gets banked below.
 	_run_gold_earned += gold_gain
@@ -4245,6 +4518,8 @@ func _show_game_over(reason: String) -> void:
 
 func _on_enemy_reached_core(enemy: Enemy) -> void:
 	enemies.erase(enemy)
+	if enemy == _selected_enemy:
+		_deselect_enemy()
 	# Stage-1 pilot: the final boss IS the stage — if it reaches
 	# the core, the stage is lost at once (it cannot "leak" and
 	# still clear). Classic stages keep -1 life for every mob,
@@ -4339,7 +4614,7 @@ func _roll_frost_debuff() -> void:
 		if i < frosted_cells.size():
 			var cell: Vector2i = frosted_cells.keys()[i]
 			var w: Vector3 = cell_to_world(cell)
-			marker.position = Vector3(w.x, 0.06, w.z)
+			marker.position = Vector3(w.x, pad_top_y(cell) + 0.06, w.z)
 			marker.visible = true
 		else:
 			marker.visible = false
@@ -4381,10 +4656,6 @@ func _field_cell_of(tower: Tower) -> Vector2i:
 
 func _tick_combat(delta: float) -> void:
 	wave_time += delta
-	# 6-A Asgard dummies expire after their window (also cleaned on
-	# wave/stage clear); their attack cooldowns go with them.
-	if _dummies_until > 0.0 and wave_time >= _dummies_until:
-		_clear_dummies()
 	# Move enemies, check core arrival.
 	for i in range(enemies.size() - 1, -1, -1):
 		var e: Enemy = enemies[i]
@@ -4403,23 +4674,6 @@ func _tick_combat(delta: float) -> void:
 		for e in enemies:
 			if is_instance_valid(e) and e.alive:
 				e.heal(heal_rate * delta)
-	# H-2 Dollmaker: charmed enemies attack the nearest other enemy
-	# (10% of their max HP per second, shield only, no dodge — Flutter
-	# applies shield directly).
-	for c in enemies.duplicate():
-		if not is_instance_valid(c) or not c.alive or not c.charmed:
-			continue
-		var victim: Enemy = null
-		var best_dist: float = 1e9
-		for o in enemies:
-			if o == c or not is_instance_valid(o) or not o.alive or o.charmed:
-				continue
-			var d: float = absf(o.distance - c.distance)
-			if d < best_dist:
-				best_dist = d
-				victim = o
-		if victim != null:
-			victim.take_direct_damage(c.max_hp * 0.10 * delta)
 	# Towers fire.
 	for cell in field.keys():
 		var tower: Tower = field[cell]
@@ -4434,38 +4688,19 @@ func _tick_combat(delta: float) -> void:
 			tower.aim_at(target.global_position)
 			if tower.cooldown <= 0.0:
 				var mult: Vector2 = _support_multipliers(tower)
-				# 6-D Deus Ex Machina: attack speed x2 during the buff window.
 				# S8 frost: x0.6 on frosted slots.
+				# (6-D active AS x2 buff removed 2026-12-03 with all
+				# actives; the 6-D passive slow aura is untouched.)
 				# Lucky Defense skill tree: +10% attack speed per middle-
 				# track level, but only on attack_speed lanes
 				# (GameState.tower_attack_speed_mult).
 				var spd_mul: float = mult.x * _gimmick_attack_speed_mult(cell) * _skill_speed_mult(tower) * _self_accel_mult(tower)
-				if wave_time < _atk_buff_until:
-					spd_mul *= 2.0
 				tower.cooldown = 1.0 / (atk_speed * spd_mul)
 				# S3 altar: +20% damage on altar cells.
 				_fire_tower(tower, target, mult.y * _gimmick_damage_mult(cell))
 				# Phase 2: summon attempt + self-accel stack, once per attack.
 				_try_summon(tower)
 				_note_self_accel(tower)
-	# 6-A Asgard dummies fire with the real 6-A stats (data-driven,
-	# rendered by one MultiMesh — see _spawn_asgard_dummies).
-	if not _dummy_cells.is_empty():
-		var def6a: Dictionary = data.tower("6-A")
-		for cell in _dummy_cells.duplicate():
-			var cd: float = float(_dummy_cooldowns.get(cell, 0.0)) - delta
-			if cd > 0.0:
-				_dummy_cooldowns[cell] = cd
-				continue
-			var pos: Vector3 = cell_to_world(cell)
-			var target: Enemy = _find_target_at(pos, float(def6a.get("range", 5.0)), def6a.get("tags", []))
-			if target == null:
-				_dummy_cooldowns[cell] = 0.0
-				continue
-			# 6-A dummies have "identical stats to real Asgard" — but
-			# 6-A is not in the skill tree, so no skill multiplier.
-			_dummy_cooldowns[cell] = 1.0 / float(def6a.get("attackSpeed", 1.2))
-			_fire_at(pos + Vector3(0, 1.5, 0), target, def6a, 1.0)
 	# Phase 2 ticks: zones, chasers, aura pulses.
 	_tick_zones(delta)
 	_tick_chasers(delta)
@@ -4542,7 +4777,7 @@ func _enhance_damage_mult(tower: Tower) -> float:
 
 
 ## ---- Upgrade Merchant: tier bonus multipliers (2026-11-26) ----
-## Shared fire path for real towers and 6-A dummies. Chain lightning
+## Shared fire path for all towers. Chain lightning
 ## hits chainTargets enemies TOTAL (primary + nearest others) — the
 ## old code added chainTargets extras on top of the primary.
 func _fire_at(muzzle_pos: Vector3, target: Enemy, tower_def: Dictionary, damage_mult: float) -> void:
@@ -4552,9 +4787,12 @@ func _fire_at(muzzle_pos: Vector3, target: Enemy, tower_def: Dictionary, damage_
 		hits.append_array(_chain_targets(muzzle_pos, target, float(tower_def.get("range", 3.0)), tower_def.get("tags", []), chain - 1))
 		for h in hits:
 			_apply_hit(h, tower_def, damage_mult, h != target)
-		_spawn_hit_effect(target.global_position + Vector3(0, 0.8, 0), DesignTokens.ATTR_SPARK, 0.9, "spark", int(tower_def.get("tier", 1)))
+		# Chain hit effect + bolts use the tower's pastel element
+		# color (2026-12-03: light pastel tones, never dark).
+		var bolt_color: Color = DesignTokens.projectile_color(str(tower_def.get("damageType", "physical")))
+		_spawn_hit_effect(target.global_position + Vector3(0, 0.8, 0), bolt_color, 0.9, str(tower_def.get("damageType", "physical")), int(tower_def.get("tier", 1)))
 		for h in hits:
-			_spawn_bolt(muzzle_pos, h.global_position + Vector3(0, 0.8, 0), int(tower_def.get("tier", 1)))
+			_spawn_bolt(muzzle_pos, h.global_position + Vector3(0, 0.8, 0), int(tower_def.get("tier", 1)), bolt_color)
 		# Phase 2: one splash + one zone per attack, centered on the primary target.
 		_fire_splash(target.global_position, tower_def, float(tower_def.get("damage", 0)) * damage_mult, target)
 		_maybe_spawn_zone(target.global_position, tower_def)
@@ -4580,7 +4818,7 @@ func _on_projectile_hit(proj: Projectile, target: Enemy) -> void:
 	# Recompute with the projectile's stored damage (already includes mult).
 	target.take_damage(dmg, proj.damage_type, tower_def)
 	_note_direct_kill(tower_def, target)
-	var color: Color = DesignTokens.element_color(proj.damage_type)
+	var color: Color = DesignTokens.projectile_color(proj.damage_type)
 	_spawn_hit_effect(target.global_position + Vector3(0, 0.7, 0), color, 0.55, proj.damage_type, int(proj.attacker_def.get("tier", 1)))
 	# Phase 2: splash + zone from the impact point.
 	_fire_splash(target.global_position, tower_def, dmg, target)
@@ -4818,7 +5056,7 @@ func _note_self_accel(tower: Tower) -> void:
 
 
 ## ---- H-1 kill resource: every killResourceEvery direct-tower kills
-## (hit sites only — zone / charmed / active kills do not count) grant
+## (hit sites only — zone kills do not count) grant
 ## killResourceAmount mana stones. Counter is shared per tower id.
 func _note_direct_kill(tower_def: Dictionary, victim: Enemy) -> void:
 	if victim == null or not is_instance_valid(victim) or victim.alive:
@@ -4902,242 +5140,15 @@ func _on_gameover_upgrade_pressed() -> void:
 	get_tree().change_scene_to_file("res://scenes/lobby.tscn")
 
 
-## ---- M2: field-wide actives (6-tier / hidden) ----
+## Actives removed 2026-12-03 (user: "액티브 스킬은 전부 제거해줘. 이젠 필요없어").
+## Removed: _active_remaining / _on_active_pressed / _damage_all_enemies /
+## _activate_selected_active (6-A asgardLegion, 6-B fireBurst, 6-C freeze,
+## 6-D timeWarp, 6-E timeStop, H-1 scrapStorm, H-2 charm, H-3 chimera,
+## H-4 pushback, H-5 abyssKernel) + the 6-A Asgard dummy system
+## (_build_dummy_meshes / _update_dummy_multimesh / _spawn_asgard_dummies /
+## _clear_dummies). Passive effects (debuffs, buff auras — incl. the 6-E
+## slow aura) and auto summons (3-F/4-F) are untouched.
 
-## Remaining cooldown (seconds) for a tower instance's active; 0 = ready.
-func _active_remaining(instance_id: int) -> float:
-	var ready: float = float(_active_cooldowns.get(instance_id, 0.0))
-	return maxf(0.0, ready - wave_time)
-
-
-func _on_active_pressed() -> void:
-	if selected_tower == null or not is_instance_valid(selected_tower):
-		return
-	if phase != "fighting":
-		_show_message("전투 중에만 발동할 수 있습니다")
-		return
-	var active: Dictionary = selected_tower.def.get("active", {})
-	if active.is_empty():
-		return
-	if _active_remaining(selected_tower.instance_id) > 0.0:
-		_show_message("%s 재사용 대기 중입니다" % str(active.get("name", "")))
-		return
-	# H-1 scrapStorm used to consume a BENCH tower via a picker —
-	# the bench is gone (Lucky Defense) and hidden towers are not
-	# in the skill tree, so this path is unreachable in normal play;
-	# fail safe with a message and no cooldown spent.
-	if str(active.get("kind", "")) == "scrapStorm":
-		_show_message("소모할 대기석 타워가 없습니다")
-		return
-	_activate_selected_active()
-
-
-## Whole-field damage that cannot be dodged (GDD: whole-field actives,
-## like ground DoT zones and applied DoTs, are never dodged).
-## Optional status riders apply after the hit, only to survivors.
-func _damage_all_enemies(amount: float, damage_type: String, burn_dps: float = 0.0, burn_seconds: float = 0.0, stun_seconds: float = 0.0, slow_seconds: float = 0.0) -> void:
-	var color: Color = DesignTokens.element_color(damage_type)
-	for e in enemies.duplicate():
-		if not is_instance_valid(e) or not e.alive:
-			continue
-		e.take_damage(amount, damage_type, {}, false)
-		if not e.alive:
-			continue
-		if burn_seconds > 0.0:
-			e.apply_burn(burn_dps, burn_seconds)
-		if stun_seconds > 0.0:
-			e.apply_stun(stun_seconds)
-		if slow_seconds > 0.0:
-			e.apply_slow(slow_seconds)
-		# M5: whole-field actives are T6/H ultimates — tier 6 bursts.
-		_spawn_hit_effect(e.global_position + Vector3(0, 0.8, 0), color, 1.2, damage_type, 6)
-
-
-func _activate_selected_active() -> void:
-	if selected_tower == null or not is_instance_valid(selected_tower):
-		return
-	if phase != "fighting":
-		return
-	var tower_def: Dictionary = selected_tower.def
-	var active: Dictionary = tower_def.get("active", {})
-	if active.is_empty():
-		return
-	if _active_remaining(selected_tower.instance_id) > 0.0:
-		return
-	var kind: String = str(active.get("kind", ""))
-	var message: String = "%s 발동! %s" % [str(tower_def.get("name", "")), str(active.get("name", ""))]
-	match kind:
-		"asgardLegion":
-			# 6-A Asgard (reworked 2026-11-25): whole-field lightning
-			# damage + a temporary Asgard dummy in EVERY empty
-			# buildable slot for [durationSeconds]. Dummies share the
-			# real 6-A stats; the original towers are untouched.
-			_damage_all_enemies(float(active.get("damage", 1200)), "spark")
-			_spawn_asgard_dummies()
-			_dummies_until = wave_time + float(active.get("durationSeconds", 5))
-			message += " (전격 + 아스가르드 %d기 소환)" % _dummy_cells.size()
-		"fireBurst":
-			# 6-B Surtr: whole-field fire damage + 5s burn.
-			_damage_all_enemies(float(active.get("damage", 1600)), "fire", float(active.get("burnDps", 20)), float(active.get("burnSeconds", 5)))
-		"freeze":
-			# 6-C Jormungandr: freeze 3s, then slow 5s after the thaw.
-			for e in enemies.duplicate():
-				if is_instance_valid(e) and e.alive:
-					e.apply_stun(float(active.get("freezeSeconds", 3)))
-					e.apply_slow(float(active.get("freezeSeconds", 3)) + float(active.get("slowSeconds", 5)))
-					_spawn_hit_effect(e.global_position + Vector3(0, 0.8, 0), DesignTokens.ATTR_FROST, 1.0, "frost", 6) # 6-C: tier 6 burst
-		"timeWarp":
-			# 6-D Deus Ex Machina: reset all tower cooldowns + attack
-			# speed x2 for [durationSeconds].
-			for cell in field.keys():
-				var t: Tower = field[cell]
-				if is_instance_valid(t):
-					t.cooldown = 0.0
-			for cell in _dummy_cooldowns.keys():
-				_dummy_cooldowns[cell] = 0.0
-			_atk_buff_until = wave_time + float(active.get("durationSeconds", 10))
-		"scrapStorm":
-			# H-1 scrapStorm: the bench it consumed is gone (Lucky
-			# Defense) — unreachable; _on_active_pressed refuses
-			# it before this is reached. Fail safe, no effect.
-			_show_message("소모할 대기석 타워가 없습니다")
-			return
-
-		"charm":
-			# H-2 Dollmaker: charm the furthest-progress enemy for 5s.
-			var target: Enemy = null
-			var best: float = -1.0
-			for e in enemies:
-				if is_instance_valid(e) and e.alive and e.distance > best:
-					best = e.distance
-					target = e
-			if target == null:
-				_show_message("매혹할 적이 없습니다")
-				return
-			target.apply_charm(float(active.get("durationSeconds", 5)), target.max_hp * 0.10)
-		"chimera":
-			# H-3 Chimera: one random element per activation.
-			# fire -> burn 5s; frost -> freeze 2s + slow 3s;
-			# spark -> stun 1s (no chain target for a whole-field hit).
-			var element: String = ["fire", "frost", "spark"][_rng.randi_range(0, 2)]
-			match element:
-				"fire":
-					_damage_all_enemies(float(active.get("damage", 1400)), "fire", float(active.get("burnDps", 20)), float(active.get("burnSeconds", 5)))
-					message += " (화염)"
-				"frost":
-					_damage_all_enemies(float(active.get("damage", 1400)), "frost", 0.0, 0.0, float(active.get("freezeSeconds", 2)), float(active.get("freezeSeconds", 2)) + float(active.get("slowSeconds", 3)))
-					message += " (서리)"
-				"spark":
-					_damage_all_enemies(float(active.get("damage", 1400)), "spark", 0.0, 0.0, 1.0)
-					message += " (번개)"
-		"pushback":
-			# H-4 Dimensional Rift Ark: push every enemy back toward
-			# its entrance; pushbackResist reduces it (결-34/35:
-			# elite 0.5x, mid-boss 0.3x, final boss immune 0x).
-			# Missing field = old behavior (boss 0.5x, others 1.0x).
-			# Progress never drops below 0.
-			var frac: float = float(active.get("pushbackFraction", 0.25))
-			for e in enemies:
-				if not is_instance_valid(e) or not e.alive:
-					continue
-				var resist: float = float(e.def.get("pushbackResist", 0.5 if bool(e.def.get("isBoss", false)) else 0.0))
-				var back: float = e.path_total * frac * (1.0 - resist)
-				e.distance = maxf(0.0, e.distance - back)
-		"timeStop":
-			# 6-E Chronos: freeze ALL enemies for timeStopSeconds.
-			# Time stop is not a stun — controlResist does not reduce it.
-			for e in enemies:
-				if is_instance_valid(e) and e.alive:
-					e.apply_time_stop(float(active.get("timeStopSeconds", 1.5)))
-		"abyssKernel":
-			# H-5 Belphegor: whole-field damage = maxHpPct of max HP.
-			for e in enemies.duplicate():
-				if not is_instance_valid(e) or not e.alive:
-					continue
-				e.take_direct_damage(e.max_hp * float(active.get("maxHpPct", 0.08)))
-		_:
-			return
-	_active_cooldowns[selected_tower.instance_id] = wave_time + float(active.get("cooldownSeconds", 45))
-	sound.play_active(kind)
-	_show_message(message)
-	_update_hud()
-
-
-## ---- 6-A Asgard dummies ----
-
-## One simple Asgard totem mesh (stacked boxes, vertex colors) + one
-## glow-core mesh, rendered as two MultiMeshes — 2 draw calls TOTAL
-## no matter how many dummies (a full Tower node per dummy would be
-## ~5 draws each and blow the <200 budget with 70+ empty slots).
-func _build_dummy_meshes() -> void:
-	if _dummy_mesh != null:
-		return
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_st_box(st, Vector3(0, 0.7, 0), Vector3(0.9, 1.2, 0.9), Color(0.45, 0.3, 0.75)) # violet body
-	_st_box(st, Vector3(0, 0.25, 0), Vector3(1.0, 0.12, 1.0), Color(0.8, 0.65, 0.25)) # gold base band
-	_st_box(st, Vector3(0, 1.35, 0), Vector3(0.7, 0.25, 0.7), Color(0.8, 0.65, 0.25)) # gold cap
-	_dummy_mesh = st.commit()
-	var st2 := SurfaceTool.new()
-	st2.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_st_box(st2, Vector3(0, 0.85, 0), Vector3(0.4, 0.5, 0.4), Color(0.7, 0.85, 1.0)) # bright core
-	_dummy_glow_mesh = st2.commit()
-	_dummy_mm = MultiMesh.new()
-	_dummy_mm.transform_format = MultiMesh.TRANSFORM_3D
-	_dummy_mm.mesh = _dummy_mesh
-	_dummy_glow_mm = MultiMesh.new()
-	_dummy_glow_mm.transform_format = MultiMesh.TRANSFORM_3D
-	_dummy_glow_mm.mesh = _dummy_glow_mesh
-	_dummy_mm_node = MultiMeshInstance3D.new()
-	_dummy_mm_node.multimesh = _dummy_mm
-	_dummy_mm_node.material_override = _vertex_color_material(0.35, 0.55)
-	_dummy_mm_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_dummy_mm_node.visible = false
-	add_child(_dummy_mm_node)
-	_dummy_glow_mm_node = MultiMeshInstance3D.new()
-	_dummy_glow_mm_node.multimesh = _dummy_glow_mm
-	var glow_mat := StandardMaterial3D.new()
-	glow_mat.albedo_color = Color(0.7, 0.85, 1.0)
-	glow_mat.emission_enabled = true
-	glow_mat.emission = Color(0.7, 0.85, 1.0)
-	glow_mat.emission_energy_multiplier = 2.0
-	_dummy_glow_mm_node.material_override = glow_mat
-	_dummy_glow_mm_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_dummy_glow_mm_node.visible = false
-	add_child(_dummy_glow_mm_node)
-
-
-func _update_dummy_multimesh() -> void:
-	if _dummy_mm == null or _dummy_mm_node == null:
-		return
-	var n: int = _dummy_cells.size()
-	_dummy_mm.instance_count = n
-	_dummy_glow_mm.instance_count = n
-	for i in range(n):
-		var t := Transform3D(Basis(), cell_to_world(_dummy_cells[i]))
-		_dummy_mm.set_instance_transform(i, t)
-		_dummy_glow_mm.set_instance_transform(i, t)
-	_dummy_mm_node.visible = n > 0
-	_dummy_glow_mm_node.visible = n > 0
-
-
-func _spawn_asgard_dummies() -> void:
-	_clear_dummies()
-	_build_dummy_meshes()
-	for y in range(rows):
-		for x in range(cols):
-			var cell: Vector2i = Vector2i(x, y)
-			if is_slot_cell(cell) and not field.has(cell):
-				_dummy_cells.append(cell)
-				_dummy_cooldowns[cell] = 0.0
-	_update_dummy_multimesh()
-
-
-func _clear_dummies() -> void:
-	_dummy_cells.clear()
-	_dummy_cooldowns.clear()
-	_dummies_until = 0.0
-	_update_dummy_multimesh()
 
 
 ## Per-element impact burst. Fire: big + long + bright core.
@@ -5149,8 +5160,8 @@ func _spawn_hit_effect(pos: Vector3, color: Color, size: float, damage_type: Str
 	if _effects.size() >= 24:
 		return
 	# M5 tier scaling: higher tiers burst bigger (element coloring
-	# unchanged). Callers pass the attacking tower's tier; whole-
-	# field actives pass 6, enemy death bursts stay tier 1.
+	# unchanged). Callers pass the attacking tower's tier; enemy
+	# death bursts stay tier 1.
 	var s: float = size * tier_visual_scale(tier)
 	match damage_type:
 		"fire":
@@ -5188,17 +5199,19 @@ func _spawn_burst(pos: Vector3, color: Color, size: float, life: float, flat: bo
 ## Lightning arc between two points: a thin emissive box that only
 ## fades (it never scales — its length IS the distance). 1 draw.
 ## M5: the bolt's THICKNESS scales with the attacking tower's tier.
-func _spawn_bolt(from_pos: Vector3, to_pos: Vector3, tier: int = 1) -> void:
+## Chain bolt: a thin glowing box between two points. Color is the
+## firing tower's pastel element color (default: pale-yellow spark).
+func _spawn_bolt(from_pos: Vector3, to_pos: Vector3, tier: int = 1, color: Color = Color(1.0, 0.93, 0.62)) -> void:
 	if _effects.size() >= 24:
 		return
 	var dist: float = from_pos.distance_to(to_pos)
 	if dist < 0.2:
 		return
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	mat.albedo_color = Color(1.0, 0.98, 0.85, 0.9)
+	mat.albedo_color = Color(color.r, color.g, color.b, 0.9)
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.emission_enabled = true
-	mat.emission = Color(1.0, 0.95, 0.6)
+	mat.emission = color
 	mat.emission_energy_multiplier = 3.0
 	var mesh: MeshInstance3D = MeshInstance3D.new()
 	var box: BoxMesh = BoxMesh.new()
@@ -5296,21 +5309,6 @@ func _tower_stats_text(tdef: Dictionary, enh_lv: int) -> String:
 	var skill_note2: String = _skill_bonus_text(tdef)
 	if skill_note2 != "":
 		lines.append(skill_note2)
-	var active: Dictionary = tdef.get("active", {})
-	if not active.is_empty():
-		var aline: String = "액티브: %s (재사용 %d초" % [str(active.get("name", "")), int(active.get("cooldownSeconds", 45))]
-		if float(active.get("timeStopSeconds", 0.0)) > 0.0:
-			aline += " · 적 시간정지 %s초" % _fmt_num(float(active.get("timeStopSeconds", 0.0)))
-		if float(active.get("maxHpPct", 0.0)) > 0.0:
-			aline += " · 전장 최대체력 %s%% 피해" % _fmt_num(float(active.get("maxHpPct", 0.0)) * 100.0)
-		if float(active.get("damage", 0.0)) > 0.0:
-			aline += " · 전장 피해 %s" % _fmt_num(float(active.get("damage", 0.0)))
-		if float(active.get("freezeSeconds", 0.0)) > 0.0:
-			aline += " · 빙결 %s초" % _fmt_num(float(active.get("freezeSeconds", 0.0)))
-		if float(active.get("durationSeconds", 0.0)) > 0.0:
-			aline += " · 지속 %s초" % _fmt_num(float(active.get("durationSeconds", 0.0)))
-		aline += ")"
-		lines.append(aline)
 	return "\n".join(lines)
 
 
@@ -5341,10 +5339,12 @@ func _show_ghost() -> void:
 
 
 func _update_pad_visibility() -> void:
-	# Slot pads are hidden by default (the field reads as a normal
-	# map, not a checkerboard) and appear only while placing a tower.
+	# Stage-1 pilot: slot pads are hidden by default (the field
+	# reads as a normal map, not a checkerboard) and appear only
+	# while placing a tower. Classic stages: hill pads ARE the
+	# terrain — always visible.
 	if _pad_mesh != null:
-		_pad_mesh.visible = not placing_def.is_empty()
+		_pad_mesh.visible = (not _is_flood_stage) or not placing_def.is_empty()
 
 
 func _hide_ghost() -> void:
@@ -5383,7 +5383,7 @@ func _place_tower_at(cell: Vector2i) -> bool:
 	# Node scale only — range/damage math is untouched.
 	if _is_flood_stage:
 		tower.scale = Vector3.ONE * FLOOD_TOWER_SCALE
-	tower.position = cell_to_world(cell)
+	tower.position = cell_to_world(cell) + Vector3(0, pad_top_y(cell), 0) # hill pads (classic stages): the tower stands on the hilltop
 	field[cell] = tower
 	# Gallery unlock: a built tower counts as obtained.
 	if _gs != null and _gs.has_method("mark_tower_obtained"):
@@ -5761,7 +5761,156 @@ func _deselect() -> void:
 	selected_tower = null
 	if _select_panel != null:
 		_select_panel.visible = false
+	_deselect_enemy()
 	_update_range_aura()
+
+
+## Mob info (2026-12-03, user: click a mob to see what it is).
+## Selecting a mob closes the tower panel (mutual exclusion — see
+## _deselect), and vice versa. The panel shows live HP (refreshed
+## every 0.25s in _process) and closes itself when the mob dies,
+## leaks, or the stage ends.
+func _select_enemy(enemy: Enemy) -> void:
+	_deselect()
+	_selected_enemy = enemy
+	_enemy_info_t = 0.0
+	_refresh_enemy_info()
+	if _enemy_panel != null:
+		_enemy_panel.visible = true
+
+
+func _deselect_enemy() -> void:
+	_selected_enemy = null
+	if _enemy_panel != null:
+		_enemy_panel.visible = false
+
+
+## Nearest alive mob to a screen point, by SCREEN distance (36px).
+## Screen-space, not ground-space: flying mobs hover at y~1.1, so
+## a click on their visible body raycasts to a ground point ~1.2
+## units away from their XZ — outside any sane ground radius. The
+## body center is what the player actually clicks, so project it
+## and compare on screen. Corpses are not in `enemies` (erased at
+## death in _on_enemy_died), so they can never be picked.
+func _enemy_at_screen(screen_pos: Vector2) -> Enemy:
+	if camera == null:
+		return null
+	var best: Enemy = null
+	var best_d: float = 36.0
+	for e in enemies:
+		if e == null or not is_instance_valid(e) or not e.alive:
+			continue
+		var d: float = camera.unproject_position(e.global_position).distance_to(screen_pos)
+		if d < best_d:
+			best_d = d
+			best = e
+	return best
+
+
+const _ENEMY_ARCH_KO: Dictionary = {"basic": "기본", "fast": "신속", "tank": "탱커", "special": "특수", "boss": "보스"}
+const _ENEMY_TRAIT_KO: Dictionary = {
+	"swarm": "무리", "fast": "신속", "dodge": "회피", "bulky": "거구",
+	"split": "분열", "armored": "장갑", "flying": "비행", "regen": "재생",
+	"stealth": "은신", "fireResist": "화염 저항", "shield": "보호막",
+	"heavyArmor": "중장갑", "frostResist": "빙결 저항", "slowResist": "둔화 저항",
+	"heal": "치유", "resilient": "강인", "boss": "보스", "burrow": "굴착",
+	"enrage": "격노", "aura": "오라", "seal": "봉인", "freeze": "빙결", "elite": "정예",
+}
+
+
+func _enemy_trait_labels(enemy: Enemy) -> Array:
+	var out: Array = []
+	var seen: Dictionary = {}
+	for t in (enemy.def.get("traits", []) as Array):
+		var label: String = str(_ENEMY_TRAIT_KO.get(str(t), str(t)))
+		if not seen.has(label):
+			seen[label] = true
+			out.append(label)
+	# Derived flags (defs are inconsistent about listing these in
+	# `traits`, so derive them too — duplicates are skipped above).
+	if bool(enemy.def.get("flying", false)) and not seen.has("비행"):
+		out.append("비행")
+	if bool(enemy.def.get("stealth", false)) and not seen.has("은신"):
+		out.append("은신")
+	if float(enemy.def.get("shield", 0)) > 0.0 and not seen.has("보호막"):
+		out.append("보호막")
+	if float(enemy.def.get("regenPerSec", 0.0)) > 0.0 and not seen.has("재생"):
+		out.append("재생")
+	if float(enemy.def.get("healPerSec", 0.0)) > 0.0 and not seen.has("치유"):
+		out.append("치유")
+	if float(enemy.def.get("dodgeChance", 0.0)) > 0.0 and not seen.has("회피"):
+		out.append("회피")
+	if float(enemy.def.get("armor", 0)) > 0.0 and not seen.has("장갑"):
+		out.append("장갑")
+	return out
+
+
+func _enemy_gold(enemy: Enemy) -> int:
+	var arch: String = str(enemy.def.get("archetype", "basic"))
+	return int(enemy.def.get("goldReward", int(SkillTreeData.GOLD_PER_KILL.get(arch, SKILL_GOLD_BOSS))))
+
+
+func _refresh_enemy_info() -> void:
+	if _selected_enemy == null or not is_instance_valid(_selected_enemy) or _enemy_name == null or _enemy_stats == null:
+		return
+	var enemy: Enemy = _selected_enemy
+	var def: Dictionary = enemy.def
+	var arch: String = str(def.get("archetype", "basic"))
+	_enemy_name.text = "%s (%s)" % [str(def.get("name", "?")), str(_ENEMY_ARCH_KO.get(arch, arch))]
+	var lines: Array = []
+	lines.append("종류: %s · %d스테이지" % [str(_ENEMY_ARCH_KO.get(arch, arch)), int(def.get("stage", 0))])
+	# Live HP + shield (refreshed every 0.25s while the panel is open).
+	var hp_line: String = "체력: %d / %d" % [maxi(0, int(ceil(enemy.hp))), maxi(1, int(ceil(enemy.max_hp)))]
+	if enemy.shield_pool > 0.0:
+		hp_line += "  (보호막 %d)" % maxi(0, int(ceil(enemy.shield_pool)))
+	lines.append(hp_line)
+	# Speed: base from the def, plus the live value when a slow or
+	# stun is changing it (speed_now is world units/sec — /TILE for
+	# cells/sec, the same unit as moveSpeed).
+	var base_spd: float = float(def.get("moveSpeed", 0.0))
+	var cur_spd: float = enemy.speed_now() / TILE
+	var spd_line: String = "이동속도: %.1f칸/초" % base_spd
+	if absf(cur_spd - base_spd) > 0.05:
+		spd_line += "  (현재 %.1f%s)" % [cur_spd, ", 기절" if cur_spd <= 0.0 else ", 둔화 중"]
+	lines.append(spd_line)
+	# Flat reduction (armor vs physical, magicResist vs everything
+	# else — see enemy.take_damage) + dodge.
+	var def_line: String = ""
+	var armor: float = float(def.get("armor", 0))
+	var mres: float = float(def.get("magicResist", 0))
+	if armor > 0.0:
+		def_line += "물리 방어 %d" % int(armor)
+	if mres > 0.0:
+		def_line += (" · " if def_line != "" else "") + "마법 방어 %d" % int(mres)
+	var dodge: float = float(def.get("dodgeChance", 0.0))
+	if dodge > 0.0:
+		def_line += (" · " if def_line != "" else "") + "회피 %d%%" % int(round(dodge * 100.0))
+	if def_line != "":
+		lines.append("방어: " + def_line)
+	# Fractional resists — only the nonzero ones (max 90% in code).
+	var res_parts: Array = []
+	for key in ["fireResist", "frostResist", "physicalResist"]:
+		var v: float = float(def.get(key, 0.0))
+		if v > 0.0:
+			var ko: String = {"fireResist": "화염", "frostResist": "빙결", "physicalResist": "물리"}[key]
+			res_parts.append("%s %d%%" % [ko, int(round(v * 100.0))])
+	if not res_parts.is_empty():
+		lines.append("저항: " + " · ".join(res_parts))
+	var traits: Array = _enemy_trait_labels(enemy)
+	if not traits.is_empty():
+		lines.append("특성: " + " · ".join(traits))
+	# Rewards: gold (same rule as _on_enemy_died) + mana stones.
+	var reward_line: String = "처치 보상: 골드 %d" % _enemy_gold(enemy)
+	var mana: int = int(def.get("reward", 0))
+	if mana > 0:
+		reward_line += " · 마력석 %d" % mana
+	var stones: int = int(def.get("stoneDrop", 0))
+	if stones > 0:
+		reward_line += " · 강화석 %d" % stones
+	lines.append(reward_line)
+	if bool(def.get("isBoss", false)):
+		lines.append("보스 — 핵에 도달하면 즉시 패배")
+	_enemy_stats.text = "\n".join(lines)
 func _refresh_selection() -> void:
 	if selected_tower == null or _select_name == null:
 		return
@@ -5803,14 +5952,6 @@ func _refresh_selection() -> void:
 		else:
 			_enhance_button.text = "강화 +%d → +%d (강화석 1)" % [enh_lv, enh_lv + 1]
 			_enhance_button.disabled = enhance_stones < int(enh.get("stoneCost", 1))
-	# M2: active button — visible only for towers with an active
-	# (6-tier and hidden). Its label/cooldown refresh in _update_hud.
-	if _active_button != null:
-		var active: Dictionary = tdef.get("active", {})
-		_active_button.visible = not active.is_empty()
-		if not active.is_empty():
-			_active_name = str(active.get("name", ""))
-			_active_button.text = "액티브: %s" % _active_name
 	# Lucky Defense: no fusion anymore. Show the skill-tree upgrade
 	# bonus for this tower instead (power / middle, +10%/level).
 	var skill_note: String = _skill_bonus_text(tdef)
@@ -5825,8 +5966,7 @@ func _on_enhance_pressed() -> void:
 	if selected_tower == null or not is_instance_valid(selected_tower):
 		return
 	# NOTE: no is_temporary guard — Tower has no such property, and
-	# 6-A dummies live in the MultiMesh, never in the field dict, so a
-	# selected tower is always a real tower. (The old sell guard had
+	# a selected tower is always a real tower. (The old sell guard had
 	# the same latent crash; removed there too.)
 	var enh: Dictionary = data.balance.get("enhance", {})
 	var max_level: int = int(enh.get("maxLevel", 5))
@@ -5985,7 +6125,7 @@ func _update_ghost_hover(screen_pos: Vector2) -> void:
 	ghost.visible = true
 	var cell: Vector2i = world_to_cell(ground)
 	if is_slot_cell(cell) and not field.has(cell):
-		ghost.global_position = cell_to_world(cell)
+		ghost.global_position = cell_to_world(cell) + Vector3(0, pad_top_y(cell), 0)
 	else:
 		ghost.global_position = Vector3(ground.x, 0.0, ground.z)
 	_update_range_aura()
@@ -5997,10 +6137,12 @@ func _update_ghost_hover(screen_pos: Vector2) -> void:
 ## always agree about which tower the cursor means.
 
 ## The tower whose ground point is within 1.1 of `ground`, or null.
+## XZ distance only: on hill pads the tower stands 0.5 above the
+## ground plane, and a 3D distance would miss clicks at the pad edge.
 func _tower_at_ground(ground: Vector3) -> Tower:
 	for key in field.keys():
 		var t: Tower = field[key]
-		if is_instance_valid(t) and t.global_position.distance_to(ground) < 1.1:
+		if is_instance_valid(t) and Vector2(t.global_position.x, t.global_position.z).distance_to(Vector2(ground.x, ground.z)) < 1.1:
 			return t
 	return null
 
@@ -6103,7 +6245,7 @@ func _update_range_aura() -> void:
 	if not placing_def.is_empty() and ghost != null and is_instance_valid(ghost) and ghost.visible:
 		var cell: Vector2i = world_to_cell(ghost.global_position)
 		var r: float = _range_cells_for_def(placing_def, cell) * TILE
-		_range_aura.global_position = Vector3(ghost.global_position.x, 0.05, ghost.global_position.z)
+		_range_aura.global_position = Vector3(ghost.global_position.x, ghost.global_position.y + 0.05, ghost.global_position.z)
 		_range_aura.scale = Vector3(r, 1.0, r * 0.5)
 		_range_aura.visible = true
 		return
@@ -6140,6 +6282,14 @@ func _on_click(screen_pos: Vector2) -> void:
 		return
 	if not placing_def.is_empty():
 		_place_tower_at(cell)
+		return
+	# Clicked a mob? Show its info (2026-12-03). Placing wins over
+	# mob clicks (handled above), so in the build phase a click
+	# always places — mob info is a combat-phase action.
+	var clicked_enemy: Enemy = _enemy_at_screen(screen_pos)
+	if clicked_enemy != null:
+		_select_enemy(clicked_enemy)
+		sound.play("click")
 		return
 	# Clicked empty ground: deselect.
 	_deselect()

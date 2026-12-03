@@ -251,6 +251,8 @@ static func grade_color_for(tdef: Dictionary) -> Color:
 
 
 ## Element color from damage type (ch. 5 attribute tokens).
+## "none" maps to the physical gray (user rule 2026-12-03: physical or
+## no-attribute reads gray, not the mana purple).
 static func element_color(damage_type: String) -> Color:
 	match damage_type:
 		"fire":
@@ -262,9 +264,25 @@ static func element_color(damage_type: String) -> Color:
 		"physical":
 			return ATTR_PHYSICAL
 		"none":
-			return MANA
+			return ATTR_PHYSICAL
 		_:
 			return ATTR_PHYSICAL
+
+
+## Pastel projectile color from damage type (user rule 2026-12-03:
+## projectiles use LIGHT pastel tones, never dark/saturated colors).
+## fire = light apricot #FFC38F, frost = light sky #BFE3FF,
+## spark = pale yellow #FFED9E, physical/none = light gray #D9DBE0.
+static func projectile_color(damage_type: String) -> Color:
+	match damage_type:
+		"fire":
+			return Color(1.0, 0.765, 0.561)
+		"frost":
+			return Color(0.75, 0.89, 1.0)
+		"spark":
+			return Color(1.0, 0.93, 0.62)
+		_:
+			return Color(0.85, 0.86, 0.88)
 
 
 ## Body material for a clockwork tower: the tier's material story

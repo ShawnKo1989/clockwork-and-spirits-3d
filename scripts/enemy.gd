@@ -56,18 +56,22 @@ var _defense_down_time: float = 0.0
 var _defense_down_pct: float = 0.25 # current taken-damage bonus (fraction); per-tower defenseDownPct overrides (Phase 2)
 var _curse_time: float = 0.0
 var _curse_pct: float = 0.0 # taken-damage-up fraction (Phase 2 curse)
-var _time_stop_time: float = 0.0 # 6-E time stop: movement frozen, NOT reduced by controlResist
-var _charm_time: float = 0.0 # H-2 Dollmaker: charmed, does not move, attacks others
-var _charm_dps: float = 0.0 # 10% of max HP per second (set by Battle)
-var charmed: bool = false
 var speed_scale: float = 1.0 # per-wave speed scale (Flutter: 1 + (wave-1)*0.045)
-var burn_dps: float = 3.0 # balance burnDps (tower attacks); actives override per hit
+var burn_dps: float = 3.0 # balance burnDps (tower attacks)
 var burn_seconds: float = 3.0 # balance burnSeconds
 var slow_seconds: float = 2.0 # balance slowSeconds
 var stun_seconds: float = 1.0 # balance stunSeconds
 var _regen_accum: float = 0.0 # reserved for heal-aura ticks (M2)
 var _bob_phase: float = 0.0
 var _flash_time: float = 0.0
+# Death animation + corpse (2026-12-03, user): the mob stays visible
+# as a simplified corpse — falls flat in ~0.3s, holds, sinks below
+# the ground in the last 0.2s, frees at ~1.0s (see _process / _die).
+const CORPSE_MAX: int = 40 # max simultaneous corpses (flood safety valve)
+static var _corpse_count: int = 0 # corpses currently on the floor
+var _dying: bool = false # death animation running (corpse on the floor)
+var _death_t: float = 0.0 # seconds since death (corpse frees at ~1.0s)
+var _corpse_counted: bool = false # this corpse holds one budget slot
 var _jolt: Vector3 = Vector3.ZERO # visual-only hit knockback (no gameplay effect)
 var _jolt_time: float = 0.0
 var _body: MeshInstance3D = null
@@ -236,7 +240,6 @@ func _build_model() -> void:
 		# mobs do not — their shadows cost more than they add.
 		_body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if bool(def.get("isBoss", false)) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(_body)
-		_add_boss_label(s)
 		return
 
 	match archetype:
@@ -436,24 +439,6 @@ func _build_model() -> void:
 	# stay separate (flap animation).
 	var _merged: Dictionary = MeshMerge.merge_groups(self, [_body, _wing_l, _wing_r], [], DesignTokens.ETHER)
 
-	_add_boss_label(s)
-
-
-## Name label (bosses only, to keep the field clean).
-func _add_boss_label(s: float) -> void:
-	if bool(def.get("isBoss", false)):
-		var label: Label3D = Label3D.new()
-		label.font = FONT_KR
-		label.text = str(def.get("name", ""))
-		label.font_size = 72
-		label.pixel_size = 0.014
-		label.modulate = Color(DesignTokens.BRASS_LIGHT, 0.95)
-		label.outline_size = 14
-		label.outline_modulate = Color(0, 0, 0, 0.9)
-		label.position = Vector3(0, 2.4 * s, 0)
-		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		add_child(label)
-
 
 func _make_wing(s: float, side: float) -> MeshInstance3D:
 	# Blender wing model (tools/build_enemies.py): a tapered wing
@@ -548,8 +533,6 @@ func speed_now() -> float:
 	# Flutter WaveService.scaledSpeed + CombatService.slowFactorAfterResist:
 	# slow resist moves the slow factor toward 1.0 (never to 0 speed).
 	var s: float = base_speed * TILE * speed_scale
-	if _time_stop_time > 0.0:
-		return 0.0 # 6-E time stop freezes movement outright
 	if _slow_time > 0.0:
 		s *= 1.0 - _slow_pct * (1.0 - float(def.get("slowResist", 0.0)))
 	if _stun_time > 0.0:
@@ -558,7 +541,7 @@ func speed_now() -> float:
 
 
 ## Direct damage: shield first, then HP. No dodge, no defense math —
-## used for charmed-enemy attacks (Flutter applies shield only).
+## used for zone DoT ticks (Flutter applies shield only).
 func take_direct_damage(amount: float) -> void:
 	if not alive or amount <= 0.0:
 		return
@@ -624,19 +607,23 @@ func apply_curse(pct: float, seconds: float) -> void:
 	_curse_time = seconds
 
 
-## 6-E time stop: movement frozen; not a stun, so controlResist
-## does not reduce it.
-func apply_time_stop(seconds: float) -> void:
-	_time_stop_time = maxf(_time_stop_time, seconds)
-
-
-func apply_charm(seconds: float, dps: float) -> void:
-	_charm_time = seconds
-	_charm_dps = dps
-	charmed = true
-
-
 func _process(delta: float) -> void:
+	# Death animation (corpse): fall flat in ~0.3s, hold, sink in
+	# the last 0.2s, free at ~1.0s. Runs while not alive — the
+	# normal branch below returns early for dead mobs.
+	if _dying:
+		_death_t += delta
+		var k: float = clampf(_death_t / 0.3, 0.0, 1.0)
+		if _body != null:
+			_body.scale = Vector3(_body_base_scale.x * (1.0 + 0.2 * k), _body_base_scale.y * (1.0 - 0.88 * k), _body_base_scale.z * (1.0 + 0.2 * k))
+		# Drop flying corpses to the ground, then sink below it.
+		if _death_t < 0.8:
+			global_position.y = move_toward(global_position.y, 0.0, delta * 4.0)
+		else:
+			global_position.y = -((_death_t - 0.8) / 0.2) * 0.6
+		if _death_t >= 1.0:
+			queue_free()
+		return
 	if not alive:
 		return
 	# Status timers.
@@ -661,25 +648,18 @@ func _process(delta: float) -> void:
 		_stun_time -= delta
 	if _curse_time > 0.0:
 		_curse_time -= delta
-	if _time_stop_time > 0.0:
-		_time_stop_time -= delta
-	if _charm_time > 0.0:
-		_charm_time -= delta
-	charmed = _charm_time > 0.0
 	if _defense_down_time > 0.0:
 		_defense_down_time -= delta
 	var regen: float = float(def.get("regenPerSec", 0.0))
 	if regen > 0.0:
 		hp = minf(max_hp, hp + regen * max_hp * delta)
-	# Move along the path — charmed enemies stop and attack others
-	# instead (Flutter: no movement while charmed).
-	if not charmed:
-		distance += speed_now() * delta
-		if distance >= path_total:
-			distance = path_total
-			reached_core = true
-			alive = false
-			return
+	# Move along the path.
+	distance += speed_now() * delta
+	if distance >= path_total:
+		distance = path_total
+		reached_core = true
+		alive = false
+		return
 	var pos: Vector3 = _pos_at(distance)
 	var next_pos: Vector3 = _pos_at(minf(distance + 0.5, path_total))
 	var dir: Vector3 = next_pos - pos
@@ -748,8 +728,8 @@ func _pos_at(dist: float) -> Vector3:
 ## Matches Flutter CombatService.damageAfterDefense exactly: flat
 ## reduction first (armor for physical, magicResist otherwise, min 1),
 ## then the fractional element resist (physical/fire/frost; spark has
-## none). Whole-field actives pass allow_dodge=false (GDD: they cannot
-## be dodged, like ground DoT zones and already-applied DoTs).
+## none). Ground DoT zones and already-applied DoTs pass
+## allow_dodge=false (GDD: they cannot be dodged).
 func take_damage(amount: float, damage_type: String, attacker_def: Dictionary = {}, allow_dodge: bool = true) -> float:
 	if not alive:
 		return 0.0
@@ -838,17 +818,38 @@ func take_damage(amount: float, damage_type: String, attacker_def: Dictionary = 
 	return dmg
 
 
+func _notification(what: int) -> void:
+	# Return the corpse budget slot even if the node is freed by a
+	# scene change before the 1.0s death timer runs out.
+	if what == NOTIFICATION_PREDELETE and _corpse_counted:
+		_corpse_count -= 1
+		_corpse_counted = false
+
+
 func _die() -> void:
 	if not alive:
 		return
 	alive = false
-	# Draw-call audit (2026-11-26): hide at once, not just queue_free().
-	# queue_free() defers the actual free to end of frame, so without
-	# this the corpse still renders for the rest of the death frame
-	# (~3 draws per normal mob, ~10 for a boss) — visible in the
-	# smoke test's busy snapshot as a dead boss, and in live play as
-	# stale renders during multi-kills. The death burst is a separate
-	# node, so hiding the corpse changes nothing the player sees.
-	visible = false
 	died.emit(self)
-	queue_free()
+	# Death animation + corpse (2026-12-03, user): the mob stays
+	# visible as a simplified corpse instead of vanishing at once
+	# (see _process death branch). The HP bar and wings hide at
+	# once — a corpse has neither. Corpse budget (CORPSE_MAX)
+	# keeps a 500-mob flood from piling up corpses; over budget
+	# the mob frees at once like before. Leaks never reach _die
+	# (they queue_free() directly in _on_enemy_reached_core),
+	# so the core path shows no corpse.
+	if _corpse_count >= CORPSE_MAX:
+		visible = false
+		queue_free()
+		return
+	_corpse_count += 1
+	_corpse_counted = true
+	_dying = true
+	_death_t = 0.0
+	if _hp_fg != null:
+		_hp_fg.visible = false
+	if _wing_l != null:
+		_wing_l.visible = false
+	if _wing_r != null:
+		_wing_r.visible = false

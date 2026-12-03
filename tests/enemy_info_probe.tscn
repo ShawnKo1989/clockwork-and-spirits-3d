@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://cenemyinfoprobe1"]
+
+[ext_resource type="Script" path="res://tests/enemy_info_probe.gd" id="1"]
+
+[node name="EnemyInfoProbe" type="Node"]
+script = ExtResource("1")

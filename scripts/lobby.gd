@@ -628,6 +628,16 @@ var _skill_unlock_button: Button = null
 var _skill_upgrade_buttons: Dictionary = {} # track -> Button
 var _skill_action_row: HBoxContainer = null
 var _skill_selected_tower: String = ""
+var _skill_selected_passive: String = "" # passive id selected in the upgrade window (gold purchase, Ch.49)
+## Skill reset (2026-12-03, user): header button + confirm
+## dialog (custom overlay, not ConfirmationDialog — same dark
+## brass theme, renders in the headless render tests). The
+## dialog shows the refund computed by
+## GameState.skill_reset_refund() before the player confirms.
+var _skill_reset_button: Button = null
+var _skill_reset_dialog: Control = null
+var _skill_reset_dialog_text: Label = null
+var _skill_reset_refund: Dictionary = {}
 var _gallery_overlay: Control = null
 var _gallery_grid: GridContainer = null
 var _gallery_count_label: Label = null
@@ -2128,8 +2138,9 @@ func _refresh_preview() -> void:
 	# Info chip centered above the name banner (final lobby change
 	# 2026-11-26): drawn stars + difficulty label, then waves /
 	# entrances / gimmick. Entrance count comes from the stage's
-	# own paths in data/stages.json (1/1/1/1/2/2/2/3/3/3); the
-	# gimmick line from its modifiers (see stage_gimmick_text).
+	# own paths in data/stages.json (1/3/3/6/3/5/2/3/4/4 after the
+	# Ch.49 stage 2-10 maps); the gimmick line from its modifiers
+	# (see stage_gimmick_text).
 	# The chip IS in a container now (preview vbox, 296 wide), so
 	# its size is automatic — no manual re-measure here; the info
 	# label autowraps if a gimmick line ever outgrows the chip.
@@ -2394,21 +2405,26 @@ func _make_dark_plaque_button(text: String) -> Button:
 # ---------------------------------------------------------------- skill tree overlay
 
 ## Skill tree overlay (2026-12-02, Lucky Defense final — 5 tiers
-## only; replaces the removed recipe book): the same dark warm
-## panel as the gallery (1220x672 — nearly full screen, double gold
-## border, 64px gear corner ornaments), header "업그레이드" in ETHER
-## cyan and a DARK plaque "닫기" with gold trim at top-right. Two
-## rule lines under the header, then the SkillTreeView mind-map in
-## a plain host Control — the compact 1170x386 layout fits the
-## whole 34-node tree at once, NO scrolling in any direction (the
-## view scales itself down to fit the host if the detail line
-## grows; the old 3400x960 ScrollContainer is gone 2026-12-02) —
-## and an info line at the bottom showing the hovered/clicked tower.
+## only; replaces the removed recipe book). FULLSCREEN (2026-12-03,
+## user: "업그레이드창을 팝업창보다는 전체화면으로 봤으면 좋겠는데"):
+## the old 1220x672 centered popup is gone — the overlay fills the
+## whole screen (same dark warm double-gold-border panel as the
+## gallery, 64px gear corner ornaments on the screen corners),
+## header "업그레이드" in ETHER cyan and a DARK plaque
+## "로비로 돌아가기" with gold trim at top-right (closes back to
+## the lobby). Two rule lines under the header, then the
+## SkillTreeView mind-map in a plain host Control that takes all
+## remaining height — icon nodes (64px design), hover tooltips,
+## right-click-drag panning (the old "whole tree fits one screen,
+## NO scrolling" rule is superseded: min zoom 0.85 + pan) — and an
+## info line at the bottom showing the hovered/clicked tower.
 ## Actions (2026-12-02, worker A): the selected node shows a
 ## detail line + a 해금 button (1 evolution stone, prereq-gated)
 ## or 3 upgrade buttons (gold only) below the info line, and the
 ## header shows the gold / evolution-stone balances.
-const SKILL_PANEL_SIZE := Vector2(1220, 672)
+## Game-over -> 업그레이드 (2026-12-02): battle sets
+## GameState.open_upgrade_on_lobby and the lobby opens this same
+## fullscreen window on load — no separate path needed.
 
 
 func _build_skill_overlay() -> void:
@@ -2421,15 +2437,17 @@ func _build_skill_overlay() -> void:
 	dim.color = Color(0, 0, 0, 0.6)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_skill_overlay.add_child(dim)
-	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_skill_overlay.add_child(center)
-	# Fixed-size wrap, same pattern as the gallery: the panel fills
-	# it, the four gear ornaments straddle its corners (clip is off
-	# by default, so the overhang draws outside the wrap rect).
-	var wrap := Control.new()
-	wrap.custom_minimum_size = SKILL_PANEL_SIZE
-	center.add_child(wrap)
+	# Fullscreen wrap (2026-12-03): the panel fills the whole
+	# screen with a 10px margin — no CenterContainer, no fixed
+	# size. The four gear ornaments straddle the screen corners
+	# (clip is off by default, so the overhang draws outside).
+	var wrap := MarginContainer.new()
+	wrap.set_anchors_preset(Control.PRESET_FULL_RECT)
+	wrap.add_theme_constant_override("margin_left", 10)
+	wrap.add_theme_constant_override("margin_right", 10)
+	wrap.add_theme_constant_override("margin_top", 10)
+	wrap.add_theme_constant_override("margin_bottom", 10)
+	_skill_overlay.add_child(wrap)
 	# Outer border: 2px BRASS.
 	var panel := PanelContainer.new()
 	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -2478,8 +2496,19 @@ func _build_skill_overlay() -> void:
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(spacer)
-	var close_btn: Button = _make_dark_plaque_button("닫기")
+	var close_btn: Button = _make_dark_plaque_button("로비로 돌아가기")
 	close_btn.pressed.connect(_close_skill_tree)
+	# Skill reset (2026-12-03, user): in the header, directly left
+	# of "로비로 돌아가기" so it is visible without scrolling —
+	# red-tinted text marks it as the destructive action. Disabled
+	# (see _refresh_skill_panel) while there is nothing to reset.
+	_skill_reset_button = _make_dark_plaque_button("스킬 초기화")
+	_skill_reset_button.add_theme_color_override("font_color", Color(1.0, 0.62, 0.55))
+	_skill_reset_button.add_theme_color_override("font_hover_color", Color(1.0, 0.62, 0.55))
+	_skill_reset_button.add_theme_color_override("font_pressed_color", Color(1.0, 0.62, 0.55))
+	_skill_reset_button.tooltip_text = "모든 스킬을 초기화하고 쓴 금화와 진화석을 돌려받습니다"
+	_skill_reset_button.pressed.connect(_on_skill_reset_pressed)
+	header.add_child(_skill_reset_button)
 	header.add_child(close_btn)
 	for rule in [SkillTreeData.RULE_LINE_1, SkillTreeData.RULE_LINE_2]:
 		var rl: Label = _make_label()
@@ -2509,12 +2538,29 @@ func _build_skill_overlay() -> void:
 	var currency_hint: Label = _make_label()
 	currency_hint.add_theme_font_size_override("font_size", 13)
 	currency_hint.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
-	currency_hint.text = "금화는 처치 보상, 진화석은 보스 처치로 얻습니다 (임시 수치)"
+	currency_hint.text = "금화는 처치 보상, 진화석은 스테이지 첫 클리어 시 1개 (스테이지당 1회성)"
 	currency_row.add_child(currency_hint)
-	# Tree host (2026-12-02, skill-window UI): a plain Control, not
-	# a ScrollContainer — the compact tree fits the whole panel, so
-	# there is nothing to scroll. The view anchors full-rect to
-	# the host and scales its grid to fit the host's size.
+	# Hint row (2026-12-03): how to pan + where the detail lives,
+	# and a re-center button for the panned map.
+	var skill_hint_row := HBoxContainer.new()
+	skill_hint_row.add_theme_constant_override("separation", 12)
+	head_box.add_child(skill_hint_row)
+	var skill_hint: Label = _make_label()
+	skill_hint.add_theme_font_size_override("font_size", 13)
+	skill_hint.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
+	skill_hint.text = "우클릭 드래그: 맵 이동 · 노드에 마우스를 올리면 상세 정보(비용·효과·해금 조건)가 표시됩니다 · 유저 위쪽: 패시브 스킬(몹 출현·생명력 강화)"
+	skill_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	skill_hint_row.add_child(skill_hint)
+	var recenter_btn: Button = _make_button("맵 중앙으로")
+	recenter_btn.pressed.connect(func() -> void:
+		if _skill_view != null:
+			_skill_view.reset_view()
+	)
+	skill_hint_row.add_child(recenter_btn)
+	# Tree host (2026-12-03, fullscreen): a plain Control, not a
+	# ScrollContainer — the view anchors full-rect to the host,
+	# zooms to min 0.85 and pans with right-click-drag when the
+	# 1800x600 grid is larger than the host.
 	var tree_host := Control.new()
 	tree_host.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vbox.add_child(tree_host)
@@ -2550,36 +2596,119 @@ func _build_skill_overlay() -> void:
 		_skill_upgrade_buttons[track] = ub
 	# Gear corner ornaments (same asset, size, overhang and
 	# rotations as the gallery — mouse-transparent, above the panel).
+	# Fullscreen (2026-12-03): anchored to the SCREEN corners, not
+	# a fixed-size panel — parented to the overlay itself (NOT the
+	# MarginContainer wrap, which would stretch them full-rect).
+	# Each entry: [anchor_left, anchor_top, anchor_right,
+	# anchor_bottom, rotation] — offsets straddle the corner by the
+	# overhang on both axes.
 	var gear_tex: Texture2D = _load_texture(GALLERY_GEAR_PATH)
 	if gear_tex != null:
 		var corners: Array = [
-			[Vector2(-GALLERY_GEAR_OVERHANG, -GALLERY_GEAR_OVERHANG), 0.0],
-			[Vector2(SKILL_PANEL_SIZE.x - GALLERY_GEAR_SIZE + GALLERY_GEAR_OVERHANG, -GALLERY_GEAR_OVERHANG), PI * 0.5],
-			[Vector2(-GALLERY_GEAR_OVERHANG, SKILL_PANEL_SIZE.y - GALLERY_GEAR_SIZE + GALLERY_GEAR_OVERHANG), PI * 1.5],
-			[Vector2(SKILL_PANEL_SIZE.x - GALLERY_GEAR_SIZE + GALLERY_GEAR_OVERHANG, SKILL_PANEL_SIZE.y - GALLERY_GEAR_SIZE + GALLERY_GEAR_OVERHANG), PI],
+			[0.0, 0.0, 0.0, 0.0, 0.0],
+			[1.0, 0.0, 1.0, 0.0, PI * 0.5],
+			[0.0, 1.0, 0.0, 1.0, PI * 1.5],
+			[1.0, 1.0, 1.0, 1.0, PI],
 		]
 		for c in corners:
 			var g := TextureRect.new()
 			g.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			g.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			g.texture = gear_tex
-			g.custom_minimum_size = Vector2(GALLERY_GEAR_SIZE, GALLERY_GEAR_SIZE)
-			g.size = Vector2(GALLERY_GEAR_SIZE, GALLERY_GEAR_SIZE)
-			g.position = c[0]
+			g.anchor_left = float(c[0])
+			g.anchor_top = float(c[1])
+			g.anchor_right = float(c[2])
+			g.anchor_bottom = float(c[3])
+			g.offset_left = -GALLERY_GEAR_OVERHANG if float(c[0]) < 0.5 else -GALLERY_GEAR_SIZE + GALLERY_GEAR_OVERHANG
+			g.offset_right = -GALLERY_GEAR_OVERHANG + GALLERY_GEAR_SIZE if float(c[0]) < 0.5 else GALLERY_GEAR_OVERHANG
+			g.offset_top = -GALLERY_GEAR_OVERHANG if float(c[1]) < 0.5 else -GALLERY_GEAR_SIZE + GALLERY_GEAR_OVERHANG
+			g.offset_bottom = -GALLERY_GEAR_OVERHANG + GALLERY_GEAR_SIZE if float(c[1]) < 0.5 else GALLERY_GEAR_OVERHANG
 			g.pivot_offset = Vector2(GALLERY_GEAR_SIZE * 0.5, GALLERY_GEAR_SIZE * 0.5)
-			g.rotation = float(c[1])
+			g.rotation = float(c[4])
 			g.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			wrap.add_child(g)
+			_skill_overlay.add_child(g)
+	# --- Skill reset confirm dialog (2026-12-03, user): a custom
+	# centered overlay (not ConfirmationDialog) so it matches the
+	# dark-brass theme and renders in the headless render tests.
+	# Hidden until the 스킬 초기화 button opens it with the refund
+	# amounts filled in (see _on_skill_reset_pressed). Child of
+	# the skill overlay, so closing the overlay hides it too.
+	_skill_reset_dialog = Control.new()
+	_skill_reset_dialog.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_skill_reset_dialog.visible = false
+	_skill_overlay.add_child(_skill_reset_dialog)
+	var rdim := ColorRect.new()
+	rdim.color = Color(0, 0, 0, 0.65)
+	rdim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_skill_reset_dialog.add_child(rdim)
+	var rcenter := CenterContainer.new()
+	rcenter.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_skill_reset_dialog.add_child(rcenter)
+	var rpanel := PanelContainer.new()
+	rpanel.add_theme_stylebox_override("panel", DesignTokens.stylebox(GALLERY_PANEL_BG, DesignTokens.BRASS, 2, 10))
+	rcenter.add_child(rpanel)
+	var rmargin := MarginContainer.new()
+	rmargin.add_theme_constant_override("margin_left", 28)
+	rmargin.add_theme_constant_override("margin_right", 28)
+	rmargin.add_theme_constant_override("margin_top", 20)
+	rmargin.add_theme_constant_override("margin_bottom", 20)
+	rpanel.add_child(rmargin)
+	var rvbox := VBoxContainer.new()
+	rvbox.add_theme_constant_override("separation", 12)
+	rmargin.add_child(rvbox)
+	var rtitle: Label = _make_label()
+	rtitle.add_theme_font_override("font", FONT_KR_BOLD)
+	rtitle.add_theme_font_size_override("font_size", 20)
+	rtitle.add_theme_color_override("font_color", Color(1.0, 0.62, 0.55))
+	rtitle.text = "스킬 초기화"
+	rtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rvbox.add_child(rtitle)
+	_skill_reset_dialog_text = _make_label()
+	_skill_reset_dialog_text.add_theme_font_size_override("font_size", 15)
+	_skill_reset_dialog_text.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
+	_skill_reset_dialog_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_skill_reset_dialog_text.custom_minimum_size = Vector2(460, 0)
+	_skill_reset_dialog_text.text = ""
+	rvbox.add_child(_skill_reset_dialog_text)
+	var rbtn_row := HBoxContainer.new()
+	rbtn_row.add_theme_constant_override("separation", 12)
+	rbtn_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	rvbox.add_child(rbtn_row)
+	var rconfirm: Button = _make_dark_plaque_button("초기화하기")
+	rconfirm.add_theme_color_override("font_color", Color(1.0, 0.62, 0.55))
+	rconfirm.add_theme_color_override("font_hover_color", Color(1.0, 0.62, 0.55))
+	rconfirm.add_theme_color_override("font_pressed_color", Color(1.0, 0.62, 0.55))
+	rconfirm.pressed.connect(_on_skill_reset_confirmed)
+	rbtn_row.add_child(rconfirm)
+	var rcancel: Button = _make_button("취소")
+	rcancel.pressed.connect(_on_skill_reset_cancelled)
+	rbtn_row.add_child(rcancel)
 
 
-## Hover: info line only (no selection change).
+## Hover: info line only (no selection change). Passive nodes
+## show the passive summary instead of the tower info line.
 func _on_skill_node_hover(node: Dictionary) -> void:
-	if _skill_info_label != null:
+	if _skill_info_label == null:
+		return
+	if bool(node.get("passive", false)):
+		_skill_info_label.text = SkillTreeData.passive_info_text(node)
+	else:
 		_skill_info_label.text = SkillTreeData.info_text(node)
 
 
 ## Click: select the node and show its detail + actions.
+## Passive nodes select nothing tower-side (no 해금/업그레이드
+## buttons — purchase wiring is a later round): only the info
+## line shows the passive summary.
 func _on_skill_node_chosen(node: Dictionary) -> void:
+	if bool(node.get("passive", false)):
+		_skill_selected_tower = ""
+		_skill_selected_passive = str(node.get("id", ""))
+		if _skill_info_label != null:
+			_skill_info_label.text = SkillTreeData.passive_info_text(node)
+		_refresh_skill_panel()
+		return
+	_skill_selected_passive = ""
 	_skill_selected_tower = SkillTreeData.tower_id_for_lane_node(str(node.get("id", "")))
 	if _skill_info_label != null:
 		_skill_info_label.text = SkillTreeData.info_text(node)
@@ -2604,6 +2733,28 @@ func _skill_statuses() -> Dictionary:
 	return out
 
 
+## Passive statuses for the view, from real GameState state:
+## unlocked when bought, available when its prereqs are
+## unlocked, locked otherwise. Purchase is wired (Ch.49):
+## selecting a passive shows the unlock button with its gold
+## cost (see _refresh_skill_panel / _on_skill_unlock_pressed).
+func _skill_passive_statuses() -> Dictionary:
+	var out: Dictionary = {}
+	if _gs == null:
+		return out
+	for n in SkillTreeData.passive_nodes():
+		var pid: String = str((n as Dictionary)["id"])
+		if _gs.is_passive_unlocked(pid):
+			out[pid] = "unlocked"
+		else:
+			var prereqs_ok: bool = true
+			for pre in SkillTreeData.passive_prereqs_for(pid):
+				if not _gs.is_passive_unlocked(str(pre)):
+					prereqs_ok = false
+			out[pid] = "available" if prereqs_ok else "locked"
+	return out
+
+
 ## Re-render the whole skill panel from GameState: currency, view
 ## states, detail text, unlock/upgrade buttons. Called on open and
 ## after every unlock/upgrade.
@@ -2616,14 +2767,28 @@ func _refresh_skill_panel() -> void:
 		_skill_stones_label.text = "진화석: %d" % (int(_gs.evolution_stones) if _gs != null else 0)
 	if _skill_view != null:
 		_skill_view.apply_state(_skill_statuses())
+	if _skill_view != null and _gs != null:
+		_skill_view.set_passive_statuses(_skill_passive_statuses())
+	if _skill_reset_button != null and _gs != null:
+		var refund0: Dictionary = _gs.skill_reset_refund()
+		_skill_reset_button.disabled = int(refund0["gold"]) <= 0 and int(refund0["stones"]) <= 0 and int(refund0["passives"]) <= 0
 	var tid: String = _skill_selected_tower
 	if _skill_detail_label != null:
 		_skill_detail_label.text = _skill_detail_text(tid) if not tid.is_empty() else ""
 	if _skill_unlock_button != null:
-		var show_unlock: bool = not tid.is_empty() and _gs != null and not _gs.is_tower_unlocked(tid)
-		_skill_unlock_button.visible = show_unlock
-		if show_unlock:
+		# Tower unlock (1 stone) or passive purchase (gold, Ch.49):
+		# whichever node kind is selected. The button text shows
+		# the price for the selected kind.
+		var show_unlock: bool = false
+		if not _skill_selected_passive.is_empty() and _gs != null and not _gs.is_passive_unlocked(_skill_selected_passive):
+			show_unlock = true
+			_skill_unlock_button.text = "해금하기 (%d금화)" % _gs.passive_cost_for(_skill_selected_passive)
+			_skill_unlock_button.disabled = not _gs.can_unlock_passive(_skill_selected_passive)
+		elif not tid.is_empty() and _gs != null and not _gs.is_tower_unlocked(tid):
+			show_unlock = true
+			_skill_unlock_button.text = "해금하기 (진화석 1개)"
 			_skill_unlock_button.disabled = not _gs.can_unlock_tower(tid)
+		_skill_unlock_button.visible = show_unlock
 	for track in SkillTreeData.TRACKS:
 		var ub: Button = _skill_upgrade_buttons.get(track, null) as Button
 		if ub == null:
@@ -2693,7 +2858,14 @@ func _skill_detail_text(tower_id: String) -> String:
 
 
 func _on_skill_unlock_pressed() -> void:
-	if _gs == null or _skill_selected_tower.is_empty():
+	if _gs == null:
+		return
+	if not _skill_selected_passive.is_empty():
+		if _gs.unlock_passive(_skill_selected_passive):
+			_play_click()
+		_refresh_skill_panel()
+		return
+	if _skill_selected_tower.is_empty():
 		return
 	if _gs.unlock_tower(_skill_selected_tower):
 		_play_click()
@@ -2708,7 +2880,53 @@ func _on_skill_upgrade_pressed(track: String) -> void:
 	_refresh_skill_panel()
 
 
+## Skill reset (2026-12-03, user): the header button opens the
+## confirm dialog with the exact refund; nothing is cleared
+## until the player presses 초기화하기 in the dialog.
+func _on_skill_reset_pressed() -> void:
+	if _gs == null or _skill_reset_dialog == null:
+		return
+	var refund: Dictionary = _gs.skill_reset_refund()
+	if int(refund["gold"]) <= 0 and int(refund["stones"]) <= 0 and int(refund["passives"]) <= 0:
+		if _skill_info_label != null:
+			_skill_info_label.text = "초기화할 스킬이 없습니다. 아직 해금한 타워나 패시브 스킬이 없습니다."
+		return
+	_skill_reset_refund = refund
+	if _skill_reset_dialog_text != null:
+		_skill_reset_dialog_text.text = "모든 타워 해금·업그레이드·패시브 스킬을 초기화하고, 쓴 재화를 돌려받습니다.\n\n돌려받는 금화: %d\n돌려받는 진화석: %d\n(해금한 타워 %d개 · 업그레이드 %d레벨 · 패시브 스킬 %d개)\n\n스테이지 클리어 기록과 진화석 획득 기록은 그대로 유지됩니다.\n초기화 후 스킬을 처음부터 다시 찍을 수 있습니다." % [
+			int(refund["gold"]), int(refund["stones"]), int(refund["towers"]),
+			int(refund["upgrade_levels"]), int(refund["passives"]),
+		]
+	_skill_reset_dialog.visible = true
+	_play_click()
+
+
+## Confirm: perform the reset in GameState (refund + clear +
+## save), clear the selection, re-render, and report the refund
+## on the info line.
+func _on_skill_reset_confirmed() -> void:
+	if _skill_reset_dialog != null:
+		_skill_reset_dialog.visible = false
+	if _gs == null:
+		return
+	var refund: Dictionary = _gs.reset_skill_tree()
+	_skill_selected_tower = ""
+	_skill_selected_passive = ""
+	_skill_reset_refund = {}
+	_refresh_skill_panel()
+	_play_click()
+	if _skill_info_label != null:
+		_skill_info_label.text = "스킬을 초기화했습니다. 금화 %d, 진화석 %d를 돌려받았습니다. 스킬을 처음부터 다시 찍을 수 있습니다." % [int(refund["gold"]), int(refund["stones"])]
+
+
+func _on_skill_reset_cancelled() -> void:
+	if _skill_reset_dialog != null:
+		_skill_reset_dialog.visible = false
+
+
 func _close_skill_tree() -> void:
+	if _skill_reset_dialog != null:
+		_skill_reset_dialog.visible = false
 	_skill_overlay.visible = false
 
 
@@ -2736,6 +2954,10 @@ func _on_skill_visibility_changed() -> void:
 func _open_skill_tree() -> void:
 	_refresh_skill_panel()
 	_skill_overlay.visible = true
+	# Fullscreen (2026-12-03): re-center the panned map every
+	# time the window opens, so the player always starts on 유저.
+	if _skill_view != null:
+		_skill_view.reset_view()
 
 # ---------------------------------------------------------------- tower gallery overlay
 
