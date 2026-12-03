@@ -1,13 +1,16 @@
 extends Node
-## Locked-launch render check (bug fix 2026-11-26): with a LOCKED stage
-## clicked, the launch control (plaque + gears + 출전) hides and the
-## locked message shows centered in its slot; an unlocked select
-## restores the button. Run under Xvfb + Mesa, NOT headless:
+## Locked-launch render check (bug fix 2026-11-26, preview change
+## 2026-12-03): with a LOCKED stage clicked, its preview SHOWS
+## (dimmed art, "잠김") while the launch control (plaque + gears +
+## 출전) hides and the locked message shows centered in its slot;
+## an unlocked select restores the button. Run under Xvfb + Mesa,
+## NOT headless:
 ##   xvfb-run -a -s "-screen 0 1280x720x24" \
 ##     ~/godot/godot --path <project> --resolution 1280x720 \
 ##     res://tests/lobby_locked_shot.tscn
 ## Captures frames into ~/workspace/lobby-verification/:
-##   lobby_shot_locked.png    stage-2 clicked (locked): message in place of the button
+##   lobby_shot_locked.png    stage-2 clicked (locked): dimmed stage-2
+##                            preview + locked message in place of the button
 ##   lobby_shot_unlocked.png  stage-1 selected: launch button normal
 ## Prints LOBBY_LOCKED_SHOT_OK on success. The GameState save is
 ## snapshotted and restored on exit (same pattern as lobby_shot.gd).
@@ -48,9 +51,12 @@ func _ready() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 
-	# Locked click: selection is refused (stays stage-1) but the
-	# launch area swaps to the locked message in the button's slot.
+	# Locked click: stage-2 is SELECTED — its (dimmed) preview
+	# shows in the panel — but the launch area swaps to the locked
+	# message in the button's slot. Wait out the ~0.31s preview
+	# crossfade before capturing so the stage-2 art is in place.
 	lobby.call("_select_stage", "stage-2")
+	await get_tree().create_timer(0.5).timeout
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var draws: int = RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)

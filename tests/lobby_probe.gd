@@ -10,7 +10,8 @@ extends Node
 ##     10 군주의 심연 30W).
 ##  * Unlock state on a fresh save: only stage 1 unlocked (GameState +
 ##    node state text "잠김" on stages 2-10, not on stage 1); selecting a
-##    locked stage is refused, selecting stage 1 works.
+##    locked stage SHOWS its preview (dimmed art, "잠김") but keeps
+##    the launch disabled (2026-12-03); selecting stage 1 works.
 ##  * Top buttons (recipe / gallery / settings), preview panel
 ##    (stage-1 art + name + waves), and the golden launch button
 ##    ("출전") all exist. NOTE (2026-11-30, Steam): the Soul Bead
@@ -215,10 +216,20 @@ func _run_checks() -> void:
 			print("[FAIL] is_stage_unlocked(%d) = %s on fresh save" % [n, str(_gs.is_stage_unlocked(n))])
 	_check(unlock_ok, "fresh save: only stage 1 unlocked (GameState)")
 
-	# --- Selecting a locked stage is refused; stage 1 selects fine.
+	# --- Selecting a locked stage SHOWS its preview but keeps the
+	# launch disabled (2026-12-03, user); stage 1 selects fine.
 	if lobby.has_method("_select_stage"):
 		lobby.call("_select_stage", "stage-2")
-		_check(str(lobby.get("_selected_stage")) == "stage-1", "locked stage-2 select refused (still stage-1)")
+		_check(str(lobby.get("_selected_stage")) == "stage-2", "locked stage-2 select selects it (preview shows)")
+		# The preview crossfades (~0.31s): wait for the swap
+		# before asserting its contents.
+		await get_tree().create_timer(0.5).timeout
+		var pv_name: Label = lobby.get("_preview_name")
+		var pv_info: Label = lobby.get("_preview_info")
+		var pv_art: TextureRect = lobby.get("_preview_art")
+		_check(pv_name != null and str(pv_name.text) == "2. 바람의 계곡", "locked preview name is stage-2 (got '%s')" % str(pv_name.text if pv_name != null else "?"))
+		_check(pv_info != null and str(pv_info.text).contains("잠김"), "locked preview info shows '잠김' (got '%s')" % str(pv_info.text if pv_info != null else "?"))
+		_check(pv_art != null and pv_art.modulate == Color(0.70, 0.70, 0.74), "locked preview art is dimmed (LOCKED_DIM)")
 		# Locked launch swap (bug fix 2026-11-26): a locked click
 		# hides the whole launch control and shows the locked
 		# message centered in its 296x98 slot; an unlocked select
@@ -240,6 +251,9 @@ func _run_checks() -> void:
 		_check(str(lobby.get("_selected_stage")) == "stage-1", "stage-1 select works")
 		_check(lw != null and lw.visible, "unlocked select restores launch wrap")
 		_check(lm != null and not lm.visible, "unlocked select hides locked message")
+		await get_tree().create_timer(0.5).timeout
+		_check(pv_name != null and str(pv_name.text) == "1. 푸른 초원", "unlocked preview name is back to stage-1 (got '%s')" % str(pv_name.text if pv_name != null else "?"))
+		_check(pv_art != null and pv_art.modulate == Color.WHITE, "unlocked preview art is undimmed")
 	else:
 		_failures.append("lobby has no _select_stage method")
 		print("[FAIL] lobby has no _select_stage method")
