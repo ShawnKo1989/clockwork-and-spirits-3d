@@ -38,7 +38,7 @@ var tier_upgrades: Dictionary = {"attack": [0, 0, 0, 0, 0, 0], "speed": [0, 0, 0
 ## SkillTreeData.GOLD_PER_KILL); evolution stones come from the
 ## FINAL boss kill only (+2 per stage; mid bosses are gone, so
 ## the old mid 1 + final 2 = 3 per stage is now 2) — plus
-## 2 starting stones
+## 3 starting stones
 ## (2026-12-02, user decision: a new save with 0 stones could
 ## never unlock a tower or reach a boss — deadlock). A save that
 ## loads with 0 unlocks AND 0 stones gets the starting stones too

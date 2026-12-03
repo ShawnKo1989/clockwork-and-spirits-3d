@@ -5,10 +5,10 @@ extends Node
 ##     ~/godot/godot --path <project> --resolution 1280x720 \
 ##     res://tests/starting_stones_shot.tscn
 ## Flow (the new-save path, end to end):
-##   1. Delete the save -> load_save -> fresh save has 2 stones.
-##   2. Lobby skill tree open -> capture: 진화석 2 표시.
+##   1. Delete the save -> load_save -> fresh save has 3 stones.
+##   2. Lobby skill tree open -> capture: 진화석 3 표시.
 ##   3. Unlock 1-D (불씨 정령) via the lobby button -> capture:
-##      1-D unlocked, 1 stone left.
+##      1-D unlocked, 2 stones left.
 ##   4. Battle: build list shows the unlocked 1-D -> capture.
 ##   5. Place 1-D, start wave 1 -> capture: Stage 1 starts.
 ## Captures into ~/workspace/skill-tree-verification/ (skill tree)
@@ -39,12 +39,12 @@ func _ready() -> void:
 		"selected": _gs.selected_stage,
 		"save_text": FileAccess.get_file_as_string(GameState.SAVE_PATH) if FileAccess.file_exists(GameState.SAVE_PATH) else "",
 	}
-	# 1. Fresh save: no file -> load -> 2 starting stones.
+	# 1. Fresh save: no file -> load -> 3 starting stones.
 	DirAccess.remove_absolute(GameState.SAVE_PATH)
 	_gs.load_save()
 	print("[state] fresh save: stones=%d unlocked=%d gold=%d" % [_gs.evolution_stones, _gs.skill_unlocked.size(), _gs.gold])
 	if _gs.evolution_stones != SkillTreeData.STARTING_EVOLUTION_STONES or not _gs.skill_unlocked.is_empty():
-		print("STARTING_STONES_SHOT_FAIL: fresh save is not 2 stones / empty unlocks")
+		print("STARTING_STONES_SHOT_FAIL: fresh save is not 3 stones / empty unlocks")
 		_restore()
 		get_tree().quit(1)
 		return
@@ -62,7 +62,7 @@ func _ready() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	await get_tree().process_frame
-	# 2. Skill tree open with the fresh save (2 stones).
+	# 2. Skill tree open with the fresh save (3 stones).
 	lobby.call("_open_skill_tree")
 	await get_tree().process_frame
 	await get_tree().process_frame

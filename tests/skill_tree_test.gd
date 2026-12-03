@@ -177,10 +177,10 @@ func _ready() -> void:
 	print("[pacing] Stage 1 ~100 kills -> ~200-300 gold; T1 full node 327 gold (~1.3 runs)")
 	# Starting stones (2026-12-02, user decision — new-save deadlock
 	# fix): JSON economy and the code constant must agree, and the
-	# value is 2 — enough to unlock two T1 towers (or one + spare).
+	# value is 3 — enough to unlock three T1 towers (or two + spare).
 	var econ: Dictionary = root.get("economy", {})
 	_check(int(econ.get("starting_evolution_stones", -1)) == SkillTreeData.STARTING_EVOLUTION_STONES, "JSON economy starting_evolution_stones matches SkillTreeData (got %s)" % str(econ.get("starting_evolution_stones", null)))
-	_check(SkillTreeData.STARTING_EVOLUTION_STONES == 2, "starting evolution stones = 2")
+	_check(SkillTreeData.STARTING_EVOLUTION_STONES == 3, "starting evolution stones = 3")
 
 	# --- 3. GameState helpers ---
 	_reset_skill_state()
@@ -259,19 +259,19 @@ func _ready() -> void:
 	_check(_gs.gold == saved_gold and _gs.evolution_stones == saved_stones, "save/load: gold/stones persist (%d/%d)" % [saved_gold, saved_stones])
 	# Old save without the skill_tree key -> defaults, no crash.
 	# The deadlock grant applies here too: 0 unlocks + 0 stones
-	# loads as the 2 starting stones (a pre-skill-tree save is in
+	# loads as the 3 starting stones (a pre-skill-tree save is in
 	# exactly the same stuck position as a fresh save).
 	var old_save: Dictionary = {"save_version": 1, "cleared_stages": [], "checkpoint": {}, "selected_stage": "stage-1"}
 	var f: FileAccess = FileAccess.open(GameState.SAVE_PATH, FileAccess.WRITE)
 	f.store_string(JSON.stringify(old_save))
 	f.close()
 	_gs.load_save()
-	_check(_gs.skill_unlocked.is_empty() and _gs.gold == 0 and _gs.evolution_stones == SkillTreeData.STARTING_EVOLUTION_STONES, "old save (no skill_tree key) -> defaults + 2 starting stones (got %d)" % _gs.evolution_stones)
+	_check(_gs.skill_unlocked.is_empty() and _gs.gold == 0 and _gs.evolution_stones == SkillTreeData.STARTING_EVOLUTION_STONES, "old save (no skill_tree key) -> defaults + 3 starting stones (got %d)" % _gs.evolution_stones)
 	_check(_gs.node_status("1-A") == "available", "old save: 1-A available")
-	# Fresh save (no file at all) -> 2 starting stones.
+	# Fresh save (no file at all) -> 3 starting stones.
 	DirAccess.remove_absolute(GameState.SAVE_PATH)
 	_gs.load_save()
-	_check(_gs.skill_unlocked.is_empty() and _gs.gold == 0 and _gs.evolution_stones == SkillTreeData.STARTING_EVOLUTION_STONES, "fresh save (no file) -> 2 starting stones (got %d)" % _gs.evolution_stones)
+	_check(_gs.skill_unlocked.is_empty() and _gs.gold == 0 and _gs.evolution_stones == SkillTreeData.STARTING_EVOLUTION_STONES, "fresh save (no file) -> 3 starting stones (got %d)" % _gs.evolution_stones)
 	_check(_gs.can_unlock_tower("1-A"), "fresh save: 1-A unlockable with starting stones")
 	# Existing deadlock save (skill_tree key present, 0 unlocks,
 	# 0 stones) -> the grant fires on load.
@@ -280,7 +280,7 @@ func _ready() -> void:
 	f.store_string(JSON.stringify(deadlock_save))
 	f.close()
 	_gs.load_save()
-	_check(_gs.evolution_stones == SkillTreeData.STARTING_EVOLUTION_STONES, "deadlock save (0 unlocks, 0 stones) -> 2 starting stones on load (got %d)" % _gs.evolution_stones)
+	_check(_gs.evolution_stones == SkillTreeData.STARTING_EVOLUTION_STONES, "deadlock save (0 unlocks, 0 stones) -> 3 starting stones on load (got %d)" % _gs.evolution_stones)
 	# No double grant: stones already held, or unlocks already made.
 	var held_save: Dictionary = {"save_version": 1, "cleared_stages": [], "checkpoint": {}, "selected_stage": "stage-1", "skill_tree": {"unlocked": [], "upgrades": {}, "evolution_stones": 1, "gold": 0}}
 	f = FileAccess.open(GameState.SAVE_PATH, FileAccess.WRITE)

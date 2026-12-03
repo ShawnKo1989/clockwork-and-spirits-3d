@@ -30,11 +30,11 @@ class_name SkillTreeData
 ##    — the drops themselves are the combat worker's job; mid
 ##    bosses are GONE since the 2026-12-02 no-wave flood, so the
 ##    old mid 1 + final 2 = 3 per stage is now 2).
-##  * Starting stones (2026-12-02, user): a NEW save starts with 2
+##  * Starting stones (2026-12-02, user): a NEW save starts with 3
 ##    evolution stones — a fresh save used to start with 0 unlocks,
 ##    0 gold, 0 stones, and stones only come from boss kills, so a
 ##    new player could never build a tower or reach a boss
-##    (deadlock). GameState also grants the 2 starting stones on
+##    (deadlock). GameState also grants the 3 starting stones on
 ##    load to an EXISTING save that has 0 unlocks and 0 stones;
 ##    saves that already hold stones or unlocks get nothing extra.
 ##  * A node opens only when EVERY prereq node is COMPLETED (all 3
@@ -73,7 +73,7 @@ const UNLOCK_COST_EVOLUTION_STONES := 1
 ## decision — new-save deadlock fix). Must match
 ## data/skill_tree.json economy.starting_evolution_stones (the
 ## skill-tree test asserts the two agree).
-const STARTING_EVOLUTION_STONES := 2
+const STARTING_EVOLUTION_STONES := 3
 ## Mid bosses no longer spawn (no-wave flood, 2026-12-02) — kept
 ## only so old references keep compiling; battle never grants it.
 const EVOLUTION_STONES_MID_BOSS := 1
