@@ -104,16 +104,17 @@ var _curse_pulse: Dictionary = {} # tower instance_id -> next aura-curse pulse w
 ## (mid 1, final 2) are the new meta economy (GameState.add_gold
 ## / add_evolution_stones). Node ids ARE tower ids ("1-A"); the
 ## 8 NEW* nodes have no tower data and never reach the list.
-## FRESH-SAVE GAP (worker B, user decision needed): A defaults
-## to NOTHING unlocked and unlocking costs 1 evolution stone,
-## so a brand-new player has no tower to build with and can
-## never reach the first boss. Battle implements the contract
-## as-is (empty list + hint); the fix (free T1 / starting
-## stone) is for the user, not this worker.
+## FRESH-SAVE DEADLOCK — FIXED (2026-12-02, user decision): a new
+## save starts with SkillTreeData.STARTING_EVOLUTION_STONES (2)
+## evolution stones, and GameState grants the same 2 on load to an
+## existing save with 0 unlocks and 0 stones. A new player can now
+## unlock a T1 tower and start Stage 1. Battle implements the
+## contract as-is (empty list + hint when nothing is unlocked);
+## the mirror below defaults to the same starting value.
 const SKILL_TREE_JSON_PATH := "res://data/skill_tree.json"
 const SKILL_GOLD_BOSS := 3 # boss archetype is not in GOLD_PER_KILL; large class = 3
 var gold: int = 0 # mirror of GameState.gold (single source: GameState)
-var evolution_stones: int = 0 # mirror of GameState.evolution_stones
+var evolution_stones: int = SkillTreeData.STARTING_EVOLUTION_STONES # mirror of GameState.evolution_stones
 var _build_closed: bool = false # true once the start button is pressed; build never reopens
 var _skill_nodes: Dictionary = {} # tower id -> {name, tier, line, side, middle_track}
 var _build_list: Array = [] # Array[Dictionary] {node_id, tower_id, def, capacity}
@@ -4745,7 +4746,7 @@ func _load_skill_tree_nodes() -> void:
 ## read these; the save is the single source of truth).
 func _load_skill_state() -> void:
 	gold = int(_gs.get("gold")) if _gs != null and _gs_has("gold") else 0
-	evolution_stones = int(_gs.get("evolution_stones")) if _gs != null and _gs_has("evolution_stones") else 0
+	evolution_stones = int(_gs.get("evolution_stones")) if _gs != null and _gs_has("evolution_stones") else SkillTreeData.STARTING_EVOLUTION_STONES
 
 
 ## Defensive property check for the Node-typed _gs (a bare _gs.get()

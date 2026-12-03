@@ -23,6 +23,13 @@ class_name SkillTreeData
 ##    ("NEW", "NEW-VIB", ... — tower_id null in the JSON).
 ##  * Unlock: 1 evolution stone per tower (mid boss 1, final boss 2
 ##    per stage — the drops themselves are the combat worker's job).
+##  * Starting stones (2026-12-02, user): a NEW save starts with 2
+##    evolution stones — a fresh save used to start with 0 unlocks,
+##    0 gold, 0 stones, and stones only come from boss kills, so a
+##    new player could never build a tower or reach a boss
+##    (deadlock). GameState also grants the 2 starting stones on
+##    load to an EXISTING save that has 0 unlocks and 0 stones;
+##    saves that already hold stones or unlocks get nothing extra.
 ##  * A node opens only when EVERY prereq node is COMPLETED (all 3
 ##    upgrade tracks 3/3). Lane-first nodes have no prereq. The
 ##    merged 용광로 발리스타 needs BOTH 개틀링 발리스타 (3-A) and
@@ -55,6 +62,11 @@ const LANE_NODE_TO_TOWER: Dictionary = {
 }
 
 const UNLOCK_COST_EVOLUTION_STONES := 1
+## Starting evolution stones for a new save (2026-12-02, user
+## decision — new-save deadlock fix). Must match
+## data/skill_tree.json economy.starting_evolution_stones (the
+## skill-tree test asserts the two agree).
+const STARTING_EVOLUTION_STONES := 2
 const EVOLUTION_STONES_MID_BOSS := 1
 const EVOLUTION_STONES_FINAL_BOSS := 2
 ## Gold per kill (temporary): same numbers as the mana-stone kill

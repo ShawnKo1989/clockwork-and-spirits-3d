@@ -27,14 +27,20 @@ var tier_upgrades: Dictionary = {"attack": [0, 0, 0, 0, 0, 0], "speed": [0, 0, 0
 ## "skill_tree" key: {"unlocked": [tower ids], "upgrades": {tower id:
 ## {"power": 0..3, "middle": 0..3, "capacity": 0..3}},
 ## "evolution_stones": int, "gold": int}. Old saves lack the key ->
-## defaults (nothing unlocked, 0 gold, 0 stones). Rules live in
-## SkillTreeData (data/skill_tree.json is the shared contract).
-## Gold is the lobby meta currency (per-kill income is the combat
-## worker's job — see SkillTreeData.GOLD_PER_KILL); evolution
-## stones come from boss kills (mid boss 1, final boss 2).
+## defaults (nothing unlocked, 0 gold, STARTING_EVOLUTION_STONES
+## stones). Rules live in SkillTreeData (data/skill_tree.json is
+## the shared contract). Gold is the lobby meta currency (per-kill
+## income is the combat worker's job — see
+## SkillTreeData.GOLD_PER_KILL); evolution stones come from boss
+## kills (mid boss 1, final boss 2) — plus 2 starting stones
+## (2026-12-02, user decision: a new save with 0 stones could
+## never unlock a tower or reach a boss — deadlock). A save that
+## loads with 0 unlocks AND 0 stones gets the starting stones too
+## (see the grant in load_save); saves that already hold stones
+## or unlocks are never topped up.
 var skill_unlocked: Dictionary = {} # towerId -> true
 var skill_upgrades: Dictionary = {} # towerId -> {"power": int, "middle": int, "capacity": int}
-var evolution_stones: int = 0
+var evolution_stones: int = SkillTreeData.STARTING_EVOLUTION_STONES
 var gold: int = 0
 var selected_stage: String = "stage-1"
 var start_with_carryover: bool = false
@@ -85,7 +91,7 @@ func load_save() -> void:
 	# Skill tree (2026-12-02): old saves lack the key -> defaults.
 	skill_unlocked = {}
 	skill_upgrades = {}
-	evolution_stones = 0
+	evolution_stones = SkillTreeData.STARTING_EVOLUTION_STONES
 	gold = 0
 	if not FileAccess.file_exists(SAVE_PATH):
 		return
@@ -129,8 +135,8 @@ func load_save() -> void:
 	# Tier upgrades (2026-11-26): old saves lack the key -> all 0.
 	tier_upgrades = _normalize_tier_upgrades(d.get("tierUpgrades", {}))
 	# Skill tree (2026-12-02): old saves lack the key -> defaults
-	# (nothing unlocked, 0 gold, 0 stones); corrupt values are
-	# clamped by _normalize_skill_tree, never crash.
+	# (nothing unlocked, 0 gold, STARTING_EVOLUTION_STONES stones);
+	# corrupt values are clamped by _normalize_skill_tree, never crash.
 	var st: Variant = d.get("skill_tree", {})
 	if st is Dictionary:
 		skill_unlocked = {}
@@ -139,6 +145,15 @@ func load_save() -> void:
 		skill_upgrades = _normalize_skill_upgrades((st as Dictionary).get("upgrades", {}))
 		evolution_stones = maxi(0, int((st as Dictionary).get("evolution_stones", 0)))
 		gold = maxi(0, int((st as Dictionary).get("gold", 0)))
+	# Deadlock grant (2026-12-02, user decision — starting stones):
+	# a save with NOTHING unlocked and 0 stones can never reach a
+	# boss, so it could never unlock a tower. Grant the starting
+	# stones on load (in memory; the next save_game persists them).
+	# Saves that already hold stones or any unlock are untouched —
+	# no double grant. This also covers old saves whose skill_tree
+	# key is missing entirely (they load above as 0/0).
+	if skill_unlocked.is_empty() and evolution_stones == 0:
+		evolution_stones = SkillTreeData.STARTING_EVOLUTION_STONES
 
 
 func save_game() -> void:
