@@ -13,6 +13,9 @@ extends Node3D
 ## (tools/build_heroes_t5.py), tier 6 (tools/build_heroes_t6.py)
 ## and hidden (tools/build_heroes_hidden.py) are real Blender models
 ## too, each with a procedural fallback if its .obj is missing.
+## (2026-12-02, Lucky Defense worker A: the 8 new towers 2-L/3-I/
+## 3-J/4-I/4-J/4-K/5-G/5-H are real Blender models too, from
+## tools/build_heroes_new8.py, same split + fallback.)
 ## (M5: every confirmed tower now has a Blender model; the
 ## "proposed" towers 3-G/3-H/4-G/4-H/5-E/5-F stay generic.)
 ## Interface stays: `def`, `slot`, `head` rotates to aim, `flash()`,
@@ -242,6 +245,8 @@ func _build_model() -> void:
 			_build_2h(s, element)
 		"2-I":
 			_build_2i(s, element)
+		"2-L":
+			_build_2l(s, element)
 		"3-A":
 			_build_3a(s, element)
 		"3-B":
@@ -254,6 +259,10 @@ func _build_model() -> void:
 			_build_3e(s, element)
 		"3-F":
 			_build_3f(s, element)
+		"3-I":
+			_build_3i(s, element)
+		"3-J":
+			_build_3j(s, element)
 		"4-A":
 			_build_4a(s, element)
 		"4-B":
@@ -266,6 +275,12 @@ func _build_model() -> void:
 			_build_4e(s, element)
 		"4-F":
 			_build_4f(s, element)
+		"4-I":
+			_build_4i(s, element)
+		"4-J":
+			_build_4j(s, element)
+		"4-K":
+			_build_4k(s, element)
 		"5-A":
 			_build_5a(s, element)
 		"5-B":
@@ -274,6 +289,10 @@ func _build_model() -> void:
 			_build_5c(s, element)
 		"5-D":
 			_build_5d(s, element)
+		"5-G":
+			_build_5g(s, element)
+		"5-H":
+			_build_5h(s, element)
 		"6-A":
 			_build_6a(s, element)
 		"6-B":
@@ -1264,6 +1283,135 @@ func _build_5d(s: float, element: Color) -> void:
 	var halo := _mi(_torus(0.42 * s, 0.52 * s), make_material(element, 0.2, 0.4, 0.8), Vector3(0, 0, 0), h)
 	halo.rotation_degrees = Vector3(90, 0, 0)
 	_muzzle_offset = Vector3(0, 0.4 * s, 0)
+
+
+# ---- Lucky Defense new towers (2026-12-02, worker A) ----
+# Blender bodies: tools/build_heroes_new8.py. Heads stay procedural
+# (aim / recoil / muzzle flash), same split as tiers 1-6.
+
+func _build_2l(s: float, element: Color) -> void:
+	# 진동 박격포: Blender body (stubby mortar, vibration rings).
+	# No glow export. Head: stubby muzzle + shock orb.
+	var brass := make_material(DesignTokens.BRASS, 0.8, 0.35)
+	if not _hero_body("res://models/tower_2l.obj", s):
+		_build_generic(s, element, "physical", "2-L", 2)
+		return
+	var h := _new_head(1.15 * s)
+	var barrel := _mi(_cyl(0.26 * s, 0.18 * s, 0.5 * s), brass, Vector3(0, 0, 0.3 * s), h)
+	barrel.rotation_degrees = Vector3(90, 0, 0)
+	_mi(_sph(0.14 * s), make_material(element, 0.1, 0.3, 2.0), Vector3(0, 0, 0.6 * s), h)
+	_muzzle_offset = Vector3(0, 0, 0.7 * s)
+
+
+func _build_3i(s: float, element: Color) -> void:
+	# 중력자 발사기: Blender body (dark-iron column, projector
+	# dishes, emitter ring) + Blender glow (violet core). Head:
+	# emitter dish + violet orb.
+	var violet := make_material(Color(0.65, 0.55, 0.98), 0.1, 0.3, 2.0)
+	if not _hero_body("res://models/tower_3i.obj", s):
+		_build_generic(s, element, "physical", "3-I", 3)
+		return
+	_hero_glow("res://models/tower_3i_glow.obj", s, 2.0)
+	var h := _new_head(1.3 * s)
+	var dish := _mi(_cone(0.3 * s, 0.4 * s), make_material(DesignTokens.BRASS, 0.8, 0.35), Vector3(0, 0, 0.25 * s), h)
+	dish.rotation_degrees = Vector3(90, 0, 0)
+	_mi(_sph(0.16 * s), violet, Vector3(0, 0, 0.5 * s), h)
+	_muzzle_offset = Vector3(0, 0, 0.6 * s)
+
+
+func _build_3j(s: float, element: Color) -> void:
+	# 전도체 코일: Blender body (stone base, copper helix coil,
+	# terminal rod) + Blender glow (terminal orb + arc studs).
+	# Head: spark orb stacked on the terminal.
+	var bolt := make_material(Color(1.0, 0.85, 0.24), 0.1, 0.3, 2.4)
+	if not _hero_body("res://models/tower_3j.obj", s):
+		_build_generic(s, element, "spark", "3-J", 3)
+		return
+	_hero_glow("res://models/tower_3j_glow.obj", s, 2.4)
+	var h := _new_head(1.45 * s)
+	_mi(_sph(0.13 * s), bolt, Vector3(0, 0.05 * s, 0), h)
+	_mi(_sph(0.08 * s), make_material(element, 0.1, 0.3, 2.0), Vector3(0, 0.05 * s, 0.3 * s), h)
+	_muzzle_offset = Vector3(0, 0.05 * s, 0.4 * s)
+
+
+func _build_4i(s: float, element: Color) -> void:
+	# 용광로 발리스타: Blender body (wide furnace, ballista arms,
+	# chimney) + Blender glow (furnace core window + vents). Head:
+	# big nozzle + flame cone (like 3-B, bigger).
+	var copper := make_material(DesignTokens.COPPER, 0.75, 0.45)
+	var flame := make_material(Color(1.0, 0.48, 0.16), 0.0, 0.4, 2.2)
+	if not _hero_body("res://models/tower_4i.obj", s):
+		_build_generic(s, element, "fire", "4-I", 4)
+		return
+	_hero_glow("res://models/tower_4i_glow.obj", s, 2.2)
+	var h := _new_head(1.45 * s)
+	var nozzle := _mi(_cyl(0.42 * s, 0.22 * s, 0.85 * s), copper, Vector3(0, 0, 0.45 * s), h)
+	nozzle.rotation_degrees = Vector3(90, 0, 0)
+	_mi(_cone(0.22 * s, 0.55 * s), flame, Vector3(0, 0, 1.0 * s), h).rotation_degrees = Vector3(90, 0, 0)
+	_muzzle_offset = Vector3(0, 0, 1.1 * s)
+
+
+func _build_4j(s: float, element: Color) -> void:
+	# 중력폭격기: Blender body (bombard cannon, gravity ring) +
+	# Blender glow (muzzle ring + core). Head: muzzle block +
+	# violet orb.
+	var violet := make_material(Color(0.65, 0.55, 0.98), 0.1, 0.3, 2.0)
+	if not _hero_body("res://models/tower_4j.obj", s):
+		_build_generic(s, element, "physical", "4-J", 4)
+		return
+	_hero_glow("res://models/tower_4j_glow.obj", s, 2.0)
+	var h := _new_head(1.45 * s)
+	_mi(_box(Vector3(0.34 * s, 0.34 * s, 0.7 * s)), make_material(Color(0.22, 0.23, 0.26), 0.55, 0.5), Vector3(0, 0, 0.3 * s), h)
+	_mi(_sph(0.15 * s), violet, Vector3(0, 0, 0.7 * s), h)
+	_muzzle_offset = Vector3(0, 0, 0.8 * s)
+
+
+func _build_4k(s: float, element: Color) -> void:
+	# 레일건: Blender body (twin-rail cradle, capacitor banks) +
+	# Blender glow (blue rail strips). Head: long twin rails +
+	# blue tips.
+	var steel := make_material(Color(0.55, 0.58, 0.62), 0.6, 0.4)
+	if not _hero_body("res://models/tower_4k.obj", s):
+		_build_generic(s, element, "physical", "4-K", 4)
+		return
+	_hero_glow("res://models/tower_4k_glow.obj", s, 2.2)
+	var h := _new_head(1.3 * s)
+	for x in [-0.16, 0.16]:
+		_mi(_box(Vector3(0.09 * s, 0.09 * s, 1.3 * s)), steel, Vector3(x * s, 0, 0.55 * s), h)
+		_mi(_sph(0.06 * s), make_material(Color(0.45, 0.75, 1.0), 0.1, 0.3, 2.4), Vector3(x * s, 0, 1.2 * s), h)
+	_muzzle_offset = Vector3(0, 0, 1.25 * s)
+
+
+func _build_5g(s: float, element: Color) -> void:
+	# 블랙홀 포탑: Blender body (obsidian, vortex tori, event-horizon
+	# disc) + Blender glow (violet core + vortex rings). Head:
+	# vortex crown ring + violet orb.
+	var violet := make_material(Color(0.65, 0.55, 0.98), 0.1, 0.3, 2.0)
+	if not _hero_body("res://models/tower_5g.obj", s):
+		_build_generic(s, element, "physical", "5-G", 5)
+		return
+	_hero_glow("res://models/tower_5g_glow.obj", s, 2.4)
+	var h := _new_head(1.6 * s)
+	var ring := _mi(_torus(0.34 * s, 0.44 * s), violet, Vector3(0, 0, 0), h)
+	ring.rotation_degrees = Vector3(90, 0, 0)
+	_mi(_sph(0.18 * s), make_material(Color(0.16, 0.13, 0.25), 0.3, 0.5, 1.2), Vector3(0, 0, 0), h)
+	_muzzle_offset = Vector3(0, 0.3 * s, 0)
+
+
+func _build_5h(s: float, element: Color) -> void:
+	# 궤도포: Blender body (gold-trimmed base, giant barrel cradle)
+	# + Blender glow (cradle core + ring). Head: long skyward
+	# barrel + blue orb.
+	var steel := make_material(Color(0.55, 0.58, 0.62), 0.6, 0.4)
+	if not _hero_body("res://models/tower_5h.obj", s):
+		_build_generic(s, element, "physical", "5-H", 5)
+		return
+	_hero_glow("res://models/tower_5h_glow.obj", s, 2.0)
+	var h := _new_head(1.65 * s)
+	var barrel := _mi(_cyl(0.3 * s, 0.34 * s, 1.1 * s), steel, Vector3(0, 0.35 * s, 0.2 * s), h)
+	barrel.rotation_degrees = Vector3(35, 0, 0)
+	_mi(_sph(0.15 * s), make_material(Color(0.45, 0.75, 1.0), 0.1, 0.3, 2.4), Vector3(0, 0.85 * s, 0.55 * s), h)
+	_muzzle_offset = Vector3(0, 0.9 * s, 0.6 * s)
 
 
 # ---- tier 6 (real Blender models; generic fallback per tower) ----

@@ -30,6 +30,16 @@ var hp: float = 10.0
 var shield_pool: float = 0.0
 var base_speed: float = 1.0 # cells per second
 var distance: float = 0.0 # distance travelled along the path, in world units
+## Lucky Defense flood (2026-12-02): lateral lane offset from the
+## path centerline, so a burst does not march single-file — mobs
+## pour in across the ribbon's width (pilot: max |1.2| on the wide
+## 1.35 half-width ribbon; other stages max |0.85|). At the choke
+## the lanes converge (choke_taper, default 0.25) so the flood
+## bunches there.
+var lane_offset: float = 0.0
+var choke_from_frac: float = 0.55 # fraction of path_total: choke starts
+var choke_to_frac: float = 0.70 # fraction of path_total: choke ends
+var choke_taper: float = 0.25 # lane-offset multiplier inside the choke
 var path_points: Array = [] # Array[Vector3]
 var path_lengths: Array = [] # cumulative distances per waypoint
 var path_total: float = 0.0
@@ -673,6 +683,19 @@ func _process(delta: float) -> void:
 	var pos: Vector3 = _pos_at(distance)
 	var next_pos: Vector3 = _pos_at(minf(distance + 0.5, path_total))
 	var dir: Vector3 = next_pos - pos
+	# Flood lanes: offset perpendicular to the direction of travel.
+	# The offset tapers to choke_taper inside the choke window
+	# (smooth 0.05-fraction ramps at both ends) so the burst
+	# visibly bunches at the bottleneck instead of staying spread.
+	var lane: float = lane_offset
+	if path_total > 0.0 and lane_offset != 0.0:
+		var frac: float = clampf(distance / path_total, 0.0, 1.0)
+		var edge: float = 0.05
+		var inside: float = clampf((frac - choke_from_frac) / edge, 0.0, 1.0) * clampf((choke_to_frac - frac) / edge, 0.0, 1.0)
+		lane = lerpf(lane_offset, lane_offset * choke_taper, inside)
+	if lane != 0.0 and dir.length() > 0.01:
+		var perp: Vector3 = Vector3(-dir.z, 0.0, dir.x).normalized()
+		pos += perp * lane
 	# Walking bob + squash (ground mobs); flying mobs hover.
 	var hover: float = 1.1 if bool(def.get("flying", false)) else 0.0
 	_bob_phase += delta * (6.0 + base_speed * 3.0)

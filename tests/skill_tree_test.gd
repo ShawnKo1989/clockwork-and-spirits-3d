@@ -9,7 +9,7 @@ extends Node
 ##    327 gold; pacing note (Stage 1 ~200-300 gold vs 327).
 ##  * GameState helpers: unlock (1 evolution stone, prereq-gated),
 ##    upgrades (gold only, 3 tracks x 3 levels), completion gating,
-##    the merge node NEW (needs BOTH 3-A and 3-B completed),
+##    the merge node 4-I (needs BOTH 3-A and 3-B completed),
 ##    max units 0/1/2/3/3, stat multipliers, save/load round-trip,
 ##    old-save compat (no skill_tree key -> defaults, starting
 ##    stones granted), deadlock grant (0 unlocks + 0 stones -> 2
@@ -17,7 +17,11 @@ extends Node
 ##    unlocks already exist).
 ##  * Lobby UI: skill overlay opens, 34 node buttons, selecting a
 ##    node shows actions, unlock/upgrade buttons spend through
-##    GameState, a locked node's unlock button is disabled.
+##    GameState. FIT (2026-12-02): the whole tree fits one screen
+##    with no scrolling — the view fills its host and scales the
+##    grid to fit. BLIND/REVEAL (2026-12-02): fresh state shows
+##    only the 9 lane-first nodes (fire-2 hidden until 1-D is
+##    completed, then revealed + unlockable).
 ## Prints SKILL_TREE_TEST_OK on success, SKILL_TREE_TEST_FAIL
 ## otherwise. The GameState save is snapshotted and restored.
 
@@ -182,7 +186,7 @@ func _ready() -> void:
 	_reset_skill_state()
 	_check(_gs.node_status("1-A") == "available", "fresh: 1-A available (lane start)")
 	_check(_gs.node_status("2-A") == "locked", "fresh: 2-A locked (prereq 1-A not completed)")
-	_check(_gs.node_status("NEW") == "locked", "fresh: NEW locked (needs 3-A + 3-B)")
+	_check(_gs.node_status("4-I") == "locked", "fresh: 4-I locked (needs 3-A + 3-B)")
 	_check(not _gs.unlock_tower("1-A"), "unlock 1-A refused with 0 stones")
 	_check(not _gs.unlock_tower("2-A"), "unlock 2-A refused (prereq not completed)")
 	_check(_gs.tower_max_units("1-A") == 0, "locked tower max units 0")
@@ -218,19 +222,19 @@ func _ready() -> void:
 	_check(_gs.tower_max_units("1-A") == 3, "capacity Lv3 -> max 3 units")
 	_check(not _gs.upgrade_track("1-A", "power"), "upgrade refused at max level")
 
-	# --- 4. Merge rule: NEW needs BOTH 3-A and 3-B completed ---
+	# --- 4. Merge rule: 4-I needs BOTH 3-A and 3-B completed ---
 	_reset_skill_state()
 	_gs.gold = 20000
 	_check(_complete_node("1-A"), "complete 1-A")
 	_check(_complete_node("2-A"), "complete 2-A")
 	_check(_complete_node("3-A"), "complete 3-A")
-	_check(_gs.node_status("NEW") == "locked", "NEW still locked (3-B not completed)")
-	_check(not _gs.unlock_tower("NEW"), "NEW unlock refused with only 3-A completed")
+	_check(_gs.node_status("4-I") == "locked", "4-I still locked (3-B not completed)")
+	_check(not _gs.unlock_tower("4-I"), "4-I unlock refused with only 3-A completed")
 	_check(_complete_node("2-B"), "complete 2-B")
 	_check(_complete_node("3-B"), "complete 3-B")
-	_check(_gs.node_status("NEW") == "available", "NEW available after 3-A + 3-B completed")
-	_check(_complete_node("NEW"), "complete NEW (merge node)")
-	_check(_complete_node("5-A"), "complete 5-A after NEW")
+	_check(_gs.node_status("4-I") == "available", "4-I available after 3-A + 3-B completed")
+	_check(_complete_node("4-I"), "complete 4-I (merge node)")
+	_check(_complete_node("5-A"), "complete 5-A after 4-I")
 	_check(_gs.node_status("5-A") == "completed", "5-A completed (end of merged chain)")
 	# Range lane middle track: 1-D is attack_range.
 	_reset_skill_state()
@@ -293,7 +297,7 @@ func _ready() -> void:
 	_reset_skill_state()
 	_gs.save_game()
 
-	# --- 6. Lobby UI smoke ---
+	# --- 6. Lobby UI smoke: fit (no scroll) + blind/reveal ---
 	var packed: PackedScene = load("res://scenes/lobby.tscn")
 	_check(packed != null, "lobby scene loads")
 	if packed == null:
@@ -303,6 +307,7 @@ func _ready() -> void:
 	add_child(lobby)
 	await get_tree().process_frame
 	await get_tree().process_frame
+	_reset_skill_state()
 	lobby.call("_open_skill_tree")
 	await get_tree().process_frame
 	_check(bool(lobby.get("_skill_overlay").visible), "skill overlay opens")
@@ -313,8 +318,28 @@ func _ready() -> void:
 		_check(btns.size() == 34, "skill view has 34 node buttons (got %d)" % btns.size())
 		var labels: Dictionary = view.get("_upgrade_labels")
 		_check(labels.size() == 26, "skill view has 26 upgrade boxes (got %d)" % labels.size())
+		# Blind, fresh state: only the 9 lane-first nodes are visible.
+		var visible_btns: int = 0
+		for b in btns.values():
+			if (b as Button).visible:
+				visible_btns += 1
+		_check(visible_btns == 9, "blind fresh: 9 visible node buttons (got %d)" % visible_btns)
+		var fire2: Button = btns.get("fire-2", null) as Button
+		_check(fire2 != null and not fire2.visible, "blind fresh: fire-2 hidden (prereq 1-D not completed)")
+		var visible_boxes: int = 0
+		for l in labels.values():
+			if (l as Label).visible:
+				visible_boxes += 1
+		_check(visible_boxes == 0, "blind fresh: 0 visible upgrade boxes (got %d)" % visible_boxes)
+		# Fit: the view fills its host (a plain Control now — the
+		# ScrollContainer is gone) and scales the grid to fit it.
+		var host: Control = view.get_parent() as Control
+		_check(host != null and not (host is ScrollContainer), "skill tree host is not a ScrollContainer")
+		_check(view.size == host.size, "skill view fills its host (%s vs %s)" % [str(view.size), str(host.size)])
+		var fit_scale: float = float(view.get("_scale"))
+		_check(fit_scale > 0.8 and fit_scale <= 1.0, "fit scale readable (got %.2f)" % fit_scale)
+		_check(view.size.x >= 1100 and view.size.y >= 240, "tree area is full-screen-sized (%s)" % str(view.size))
 	# Select 1-A (fresh state: available), unlock via the button.
-	_reset_skill_state()
 	_gs.evolution_stones = 1
 	_gs.gold = 500
 	lobby.call("_refresh_skill_panel")
@@ -331,9 +356,25 @@ func _ready() -> void:
 	lobby.call("_on_skill_upgrade_pressed", "power")
 	_check(_gs.skill_upgrade_level("1-D", "power") == 1, "lobby upgrade button buys power Lv1")
 	_check(_gs.gold == 470, "gold 500 -> 470 after lobby power upgrade (got %d)" % _gs.gold)
-	# Locked node: select 2-D... (2-F needs 1-D completed) -> unlock disabled.
+	# Blind reveal: finish 1-D (remaining 8 upgrades = 297 gold;
+	# _complete_node would re-unlock, so buy the rest directly) ->
+	# fire-2 becomes visible and unlockable.
+	_gs.gold = 500
+	for track in SkillTreeData.TRACKS:
+		while _gs.skill_upgrade_level("1-D", str(track)) < SkillTreeData.UPGRADE_MAX_LEVEL:
+			_check(_gs.upgrade_track("1-D", str(track)), "complete 1-D: buy %s Lv %d" % [str(track), _gs.skill_upgrade_level("1-D", str(track)) + 1])
+	_check(_gs.is_node_completed("1-D"), "1-D completed (all 3 tracks 3/3)")
+	_gs.evolution_stones = 1
+	lobby.call("_refresh_skill_panel")
+	await get_tree().process_frame
+	var btns2: Dictionary = view.get("_node_buttons")
+	var fire2b: Button = btns2.get("fire-2", null) as Button
+	_check(fire2b != null and fire2b.visible, "blind reveal: fire-2 visible after 1-D completed")
+	var labels2: Dictionary = view.get("_upgrade_labels")
+	var fire1_box: Label = labels2.get("fire-1", null) as Label
+	_check(fire1_box != null and fire1_box.visible, "blind reveal: fire-1->fire-2 edge box visible once both ends show")
 	lobby.call("_on_skill_node_chosen", {"id": "fire-2", "name": "마그마\n토템"})
 	_check(str(lobby.get("_skill_selected_tower")) == "2-F", "click fire-2 selects 2-F")
-	_check(unlock_btn.visible and unlock_btn.disabled, "unlock button disabled for locked 2-F (prereq 1-D not completed)")
+	_check(unlock_btn.visible and not unlock_btn.disabled, "unlock button enabled for revealed 2-F")
 	lobby.queue_free()
 	_finish()

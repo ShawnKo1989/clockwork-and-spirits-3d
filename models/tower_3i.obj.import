@@ -1,0 +1,25 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://ccb72lm447byq"
+path="res://.godot/imported/tower_3i.obj-85f67b93426364a5fcb0de7c9f988ecb.mesh"
+
+[deps]
+
+files=["res://.godot/imported/tower_3i.obj-85f67b93426364a5fcb0de7c9f988ecb.mesh"]
+
+source_file="res://models/tower_3i.obj"
+dest_files=["res://.godot/imported/tower_3i.obj-85f67b93426364a5fcb0de7c9f988ecb.mesh", "res://.godot/imported/tower_3i.obj-85f67b93426364a5fcb0de7c9f988ecb.mesh"]
+
+[params]
+
+generate_tangents=true
+generate_lods=true
+generate_shadow_mesh=true
+generate_lightmap_uv2=false
+generate_lightmap_uv2_texel_size=0.2
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+force_disable_mesh_compression=false

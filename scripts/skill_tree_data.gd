@@ -9,7 +9,10 @@ class_name SkillTreeData
 ## 아스가르드, 라그나로크, 수르트, 요르문간드, 크로노스, 데우스.
 ## Towers NOT in towers.json (용광로 발리스타, 진동 라인, 전도체
 ## 코일, 레일건, 궤도포, 블랙홀 포탑) live here as data only —
-## towers.json is untouched. Unlock + upgrade mechanics live in
+## towers.json is untouched. [2026-12-02: the 8 are now IN
+## towers.json (2-L/3-I/3-J/4-I/4-J/4-K/5-G/5-H) and the node ids
+## below use the real tower ids; the "NEW*" placeholder keys are
+## gone.] Unlock + upgrade mechanics live in
 ## GameState (save + helpers) and the lobby overlay; this file
 ## only holds the tree shape and the pure rules (prereqs, costs).
 ##
@@ -18,11 +21,15 @@ class_name SkillTreeData
 ## contract file shared with the combat worker) — the two must
 ## match; tests/skill_tree_test.gd asserts it. All economy numbers
 ## are TEMPORARY (see the JSON's "temporary": true).
-##  * Node id = tower id (e.g. "1-A"), except the 8 towers not in
-##    towers.json yet, which use the diagram generator's CUSTOM keys
-##    ("NEW", "NEW-VIB", ... — tower_id null in the JSON).
-##  * Unlock: 1 evolution stone per tower (mid boss 1, final boss 2
-##    per stage — the drops themselves are the combat worker's job).
+##  * Node id = tower id (e.g. "1-A") — including the 8 towers
+##    added to towers.json 2026-12-02 (4-I, 2-L, 3-I, 4-J, 5-G,
+##    3-J, 4-K, 5-H), which used to be the diagram generator's
+##    CUSTOM keys ("NEW", "NEW-VIB", ... — tower_id null in the
+##    JSON) before this round.
+##  * Unlock: 1 evolution stone per tower (final boss 2 per stage
+##    — the drops themselves are the combat worker's job; mid
+##    bosses are GONE since the 2026-12-02 no-wave flood, so the
+##    old mid 1 + final 2 = 3 per stage is now 2).
 ##  * Starting stones (2026-12-02, user): a NEW save starts with 2
 ##    evolution stones — a fresh save used to start with 0 unlocks,
 ##    0 gold, 0 stones, and stones only come from boss kills, so a
@@ -54,11 +61,11 @@ const LANE_NODE_TO_TOWER: Dictionary = {
 	"shadow-1": "1-H", "shadow-2": "2-K", "shadow-3": "3-F",
 	"mana-1": "1-C", "mana-2": "2-G", "mana-3": "3-E", "mana-4": "5-D",
 	"clockwork-1": "1-A", "clockwork-2": "2-A", "clockwork-3": "3-A",
-	"clockwork-4": "NEW", "clockwork-5": "5-A",
+	"clockwork-4": "4-I", "clockwork-5": "5-A",
 	"flame-1": "2-B", "flame-2": "3-B",
-	"vibration-1": "NEW-VIB", "vibration-2": "NEW-GRAV",
-	"vibration-3": "NEW-GBOMB", "vibration-4": "NEW-BH",
-	"gear-1": "2-J", "gear-2": "NEW-COIL", "gear-3": "NEW-RAIL", "gear-4": "NEW-ORBIT",
+	"vibration-1": "2-L", "vibration-2": "3-I",
+	"vibration-3": "4-J", "vibration-4": "5-G",
+	"gear-1": "2-J", "gear-2": "3-J", "gear-3": "4-K", "gear-4": "5-H",
 }
 
 const UNLOCK_COST_EVOLUTION_STONES := 1
@@ -67,6 +74,8 @@ const UNLOCK_COST_EVOLUTION_STONES := 1
 ## data/skill_tree.json economy.starting_evolution_stones (the
 ## skill-tree test asserts the two agree).
 const STARTING_EVOLUTION_STONES := 2
+## Mid bosses no longer spawn (no-wave flood, 2026-12-02) — kept
+## only so old references keep compiling; battle never grants it.
 const EVOLUTION_STONES_MID_BOSS := 1
 const EVOLUTION_STONES_FINAL_BOSS := 2
 ## Gold per kill (temporary): same numbers as the mana-stone kill
@@ -95,11 +104,11 @@ static func tower_id_for_lane_node(lane_node_id: String) -> String:
 
 
 ## Prereqs for a tower id, derived from the lane order: the previous
-## node in the same lane, except the merged 용광로 발리스타 ("NEW"),
+## node in the same lane, except the merged 용광로 발리스타 ("4-I"),
 ## which needs both 3-A and 3-B completed. Lane-first nodes: [].
 ## Must match data/skill_tree.json (test asserts it).
 static func prereqs_for(tower_id: String) -> Array:
-	if tower_id == "NEW":
+	if tower_id == "4-I":
 		return ["3-A", "3-B"]
 	for lane in lanes():
 		var nodes: Array = lane["nodes"]
@@ -123,17 +132,14 @@ static func middle_track_for(tower_id: String) -> String:
 
 
 ## Tier of a node = the tower's real tier, parsed from its id
-## ("N-X" -> N; "NEW-*" -> the tier in data/skill_tree.json).
-## NOTE: the lane position is NOT the tier — the fire lane's 3rd
-## node is 4-B (tier 4), the flame line starts at tier 2, and so
-## on — so this never uses the position index.
+## ("N-X" -> N). NOTE: the lane position is NOT the tier — the fire
+## lane's 3rd node is 4-B (tier 4), the flame line starts at tier 2,
+## and so on — so this never uses the position index.
 static func tier_for(tower_id: String) -> int:
 	return _tier_from_id(tower_id)
 
 
 static func _tier_from_id(tower_id: String) -> int:
-	if tower_id.begins_with("NEW"):
-		return {"NEW": 4, "NEW-VIB": 2, "NEW-GRAV": 3, "NEW-GBOMB": 4, "NEW-BH": 5, "NEW-COIL": 3, "NEW-RAIL": 4, "NEW-ORBIT": 5}.get(tower_id, 0)
 	if tower_id.length() >= 2 and tower_id[1] == "-":
 		return int(tower_id[0])
 	return 0

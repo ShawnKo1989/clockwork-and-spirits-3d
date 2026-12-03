@@ -3,7 +3,7 @@ extends Control
 ## Round brass button with an outer rune ring (HUD 2026-12-01).
 ## Wave Start: play triangle + "웨이브 시작" + a ring that drains
 ## with the prep timer (set ring_fraction 1 -> 0, clockwise from
-## the top). Summon: gear icon + "소환" + "30 마력석" + a full
+## the top).
 ## static glowing ring (ring_fraction -1).
 ## Hover brightens, press dims + sinks (modulate/scale only — the
 ## click itself is unchanged). Emits pressed on release inside the
@@ -13,7 +13,6 @@ signal pressed
 
 const FONT_KR_BOLD: Font = preload("res://fonts/NotoSansKR-Bold.otf")
 const FONT_KR: Font = preload("res://fonts/NotoSansKR-Regular.otf")
-const GEAR_ICON_PATH := "res://assets/art/gallery/gear-corner.png"
 
 var title: String = "":
 	set(v):
@@ -28,8 +27,6 @@ var subtitle: String = "":
 var icon_kind: String = "play":
 	set(v):
 		icon_kind = v
-		if _gear_icon != null:
-			_gear_icon.visible = icon_kind == "gear"
 		queue_redraw()
 ## Ring fill: -1 = full static glowing ring; 0..1 = drained arc
 ## (1 = full, 0 = empty), sweeping clockwise from the top.
@@ -46,18 +43,11 @@ var _hovering: bool = false
 var _pressing: bool = false
 var _title_label: Label = null
 var _subtitle_label: Label = null
-var _gear_icon: TextureRect = null
 
 func _ready() -> void:
 	custom_minimum_size = Vector2(128, 128)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	pivot_offset = size * 0.5
-	_gear_icon = TextureRect.new()
-	_gear_icon.texture = load(GEAR_ICON_PATH) as Texture2D
-	_gear_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_gear_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_gear_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_gear_icon)
 	_title_label = Label.new()
 	_title_label.add_theme_font_override("font", FONT_KR_BOLD)
 	_title_label.add_theme_font_size_override("font_size", 16)
@@ -74,7 +64,6 @@ func _ready() -> void:
 	add_child(_subtitle_label)
 	_title_label.text = title
 	_subtitle_label.text = subtitle
-	_gear_icon.visible = icon_kind == "gear"
 	_layout()
 	mouse_entered.connect(func() -> void:
 		_hovering = true
@@ -91,9 +80,6 @@ func _notification(what: int) -> void:
 
 func _layout() -> void:
 	var c: Vector2 = size * 0.5
-	if _gear_icon != null:
-		_gear_icon.position = c + Vector2(-21, -38)
-		_gear_icon.size = Vector2(42, 42)
 	if _title_label != null:
 		_title_label.position = Vector2(0, c.y + 8)
 		_title_label.size = Vector2(size.x, 22)

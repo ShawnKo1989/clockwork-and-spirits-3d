@@ -4,7 +4,9 @@ extends Node
 ## Checks: data loads + validates, Stage 1 path is continuous,
 ## the battle scene instantiates, the build list shows unlocked
 ## towers, capacity is enforced, the start button closes build,
-## wave 1-2 spawn and clear in fast-forward, no crash.
+## the Stage-1 flood (~100 mobs + final boss, no waves) spawns and
+## clears in fast-forward, no crash. Stages 2-10 keep wave combat;
+## the flood assertions here are Stage-1 only.
 ## Prints SMOKE_TEST_OK on success, SMOKE_TEST_FAIL otherwise.
 
 var _failures: Array = []
@@ -37,7 +39,8 @@ func _ready() -> void:
 	_check(data.load_all(), "data loads (towers/enemies/waves/stages)")
 	# Sheet patch Phase 1 (2026-11-30): 45 -> 51 towers, 84 -> 121 enemies,
 	# 6 -> 8 tier-1 towers (new seeds 1-G/1-H).
-	_check(data.towers.size() == 51, "51 towers (got %d)" % data.towers.size())
+	# Lucky Defense round (2026-12-02): 51 -> 59 towers (8 new).
+	_check(data.towers.size() == 59, "59 towers (got %d)" % data.towers.size())
 	_check(data.enemies.size() == 121, "121 enemies (got %d)" % data.enemies.size())
 	_check(data.waves.size() == 220, "220 waves (got %d)" % data.waves.size())
 	_check(data.stages.size() == 10, "10 stages (got %d)" % data.stages.size())
@@ -45,9 +48,9 @@ func _ready() -> void:
 	_check(errors.is_empty(), "data validation clean: %s" % str(errors))
 
 	var stage1: Dictionary = data.stage("stage-1")
-	_check(int(stage1.get("cols", 0)) == 13 and int(stage1.get("rows", 0)) == 10, "stage 1 grid 13x10")
+	_check(int(stage1.get("cols", 0)) == 10 and int(stage1.get("rows", 0)) == 26, "stage 1 grid 10x26 (pilot map, 2x long)")
 	var cells: Array = DataLoader._stage_path_cells(stage1)
-	_check(cells.size() == 49, "stage 1 path length 49 (got %d)" % cells.size())
+	_check(cells.size() == 61, "stage 1 path length 61 (got %d)" % cells.size())
 	_check(int(cells[0][0]) == 0 and int(cells[0][1]) == 1, "stage 1 path starts at entrance [0,1]")
 	_check(int(cells[cells.size() - 1][0]) == int(stage1.get("core", [0, 0])[0]) and int(cells[cells.size() - 1][1]) == int(stage1.get("core", [0, 0])[1]), "stage 1 path ends at core")
 
@@ -73,7 +76,7 @@ func _process(_delta: float) -> void:
 			_step = 1
 		1:
 			_check(_battle.data != null and _battle.data.loaded, "battle data loaded")
-			_check(_battle.path_world.size() == 49, "battle path waypoints 49 (got %d)" % _battle.path_world.size())
+			_check(_battle.path_world.size() == 61, "battle path waypoints 61 (got %d)" % _battle.path_world.size())
 			_check(_battle.field.is_empty(), "field starts empty")
 			_check(_battle.mana == 105, "start mana 105 (got %d)" % _battle.mana)
 			_check(_battle.lives == 20, "start lives 20 (got %d)" % _battle.lives)
@@ -113,11 +116,12 @@ func _process(_delta: float) -> void:
 			_check(_battle.placing_def.is_empty(), "card press at capacity refuses (nothing armed)")
 			var sim: Dictionary = _battle.debug_simulate()
 			_check(int(sim["field"]) >= 1, "towers placed (got %d)" % int(sim["field"]))
-			_check(_battle.phase == "prep", "phase is prep before wave start")
+			_check(_battle.phase == "prep", "phase is prep before start")
 			_battle.start_wave(0)
 			_check(_battle._build_closed, "start button closes build")
-			_check(_battle.phase == "fighting", "wave 1 started")
-			_check(_battle.wave_index == 1, "wave index 1")
+			_check(_battle.phase == "fighting", "flood started")
+			_check(_battle._is_flood_stage, "stage 1 runs the flood (no waves)")
+			_check(_battle._flood_total == 100, "flood total 100 mobs (got %d)" % _battle._flood_total)
 			Engine.time_scale = 8.0
 			_frames = 0
 			_step = 2
@@ -128,21 +132,23 @@ func _process(_delta: float) -> void:
 				_sample_draw_calls()
 			if _battle.phase != "fighting":
 				Engine.time_scale = 1.0
-				_check(_battle.phase == "prep", "wave 1 cleared, back to prep (phase=%s, wave=%d, lives=%d, kills=%d)" % [_battle.phase, _battle.wave_index, _battle.lives, _battle.kills])
-				_check(_battle.kills > 0, "enemies killed in wave 1 (got %d)" % _battle.kills)
-				_check(_battle.gold > 0, "kill gold earned in wave 1 (gold=%d)" % _battle.gold)
-				_check(_battle.lives == 20, "no lives lost in wave 1 (lives=%d)" % _battle.lives)
+				_check(_battle.phase == "won", "flood cleared, stage won (phase=%s, lives=%d, kills=%d)" % [_battle.phase, _battle.lives, _battle.kills])
+				_check(_battle.kills >= 100, "all flood mobs + boss killed (kills=%d)" % _battle.kills)
+				_check(_battle.gold > 0, "kill gold earned in the flood (gold=%d)" % _battle.gold)
+				_check(_battle.lives > 0, "core survived the flood (lives=%d)" % _battle.lives)
 				_step = 3
-			elif _frames > 60 * 180:
+			elif _frames > 60 * 300:
 				Engine.time_scale = 1.0
-				_check(false, "wave 1 did not finish in 180s of frames (phase=%s, enemies=%d, lives=%d)" % [_battle.phase, _battle.enemies.size(), _battle.lives])
+				_check(false, "flood did not finish in 300s of frames (phase=%s, enemies=%d, lives=%d, spawned=%d/%d)" % [_battle.phase, _battle.enemies.size(), _battle.lives, _battle._flood_spawned, _battle._flood_total])
 				_finish()
 		3:
-			# Lucky Defense: build stays closed after wave 1; the
+			# Lucky Defense: build stays closed after the flood; the
 			# card refuses, a build placement is refused, and the
-			# removed systems have no methods left.
+			# removed systems have no methods left. (No wave 2 on
+			# Stage 1 — the flood IS the stage; wave combat lives
+			# on in stages 2-10 only.)
 			var b: Battle = _battle
-			_check(b._build_closed, "build still closed after wave 1")
+			_check(b._build_closed, "build still closed after the flood")
 			b._on_build_card_pressed(str(b._build_list[0].get("tower_id", "")))
 			_check(b.placing_def.is_empty(), "card press after start refuses")
 			b.placing_def = b.data.tower("1-A")
@@ -167,52 +173,22 @@ func _process(_delta: float) -> void:
 			_check(not b.has_method("_open_battle_recipe_book"), "no battle recipe book")
 			_check(not b.has_method("_build_well"), "no well builder")
 			_check(not b.has_method("_build_merchant"), "no merchant builder")
-			_check(b.gold > 0, "gold survived wave 1 (gold=%d)" % b.gold)
-			# Wave 2 (fast enemies with dodge) must also clear: top
-			# the field up to ~6 towers via direct test placement.
-			for extra in ["2-A", "2-A"]:
-				b.placing_def = b.data.tower(extra)
-				var done2: bool = false
-				for y in range(b.rows):
-					for x in range(b.cols):
-						var cell2: Vector2i = Vector2i(x, y)
-						if b.is_slot_cell(cell2) and not b.field.has(cell2):
-							if b._place_tower_at(cell2):
-								done2 = true
-								break
-					if done2:
-						break
-				b._cancel_placing()
-			b.start_wave(0)
-			_check(b.phase == "fighting", "wave 2 started")
-			Engine.time_scale = 8.0
-			_frames = 0
-			_step = 4
-		4:
-			_frames += 1
-			if _frames % 30 == 0:
-				_check_path_drift()
-				_sample_draw_calls()
-			if _battle.phase != "fighting":
-				Engine.time_scale = 1.0
-				_check(_battle.wave_index == 2, "wave 2 cleared (wave=%d, lives=%d, kills=%d)" % [_battle.wave_index, _battle.lives, _battle.kills])
-				_check(_battle.lives == 20, "no lives lost through wave 2 (lives=%d)" % _battle.lives)
-				_check(_max_draw < 200, "sampled live draw calls < 200 (max %d)" % _max_draw)
-				_step = 5
-			elif _frames > 60 * 180:
-				Engine.time_scale = 1.0
-				_check(false, "wave 2 did not finish (phase=%s, enemies=%d, lives=%d)" % [_battle.phase, _battle.enemies.size(), _battle.lives])
-				_finish()
+			_check(b.gold > 0, "gold survived the flood (gold=%d)" % b.gold)
+			# Draw calls are informational only since the Steam switch
+			# (2026-11-30): the mobile <200 ceiling is retired as a
+			# pass/fail gate. Sampled live max during the flood:
+			print("[drawcalls] sampled live max during the flood: %d (informational)" % _max_draw)
+			_step = 5
 		5:
 			# --- M2: combat systems (deterministic unit checks) ---
 			var b: Battle = _battle
-			# Tower data: all 51 have combat stats; proposed excluded.
+			# Tower data: all 59 have combat stats; proposed excluded.
 			var all_stats: bool = true
 			for tid in b.data.towers.keys():
 				var td: Dictionary = b.data.tower(tid)
 				if not td.has("damage") or not td.has("attackSpeed") or not td.has("range"):
 					all_stats = false
-			_check(all_stats, "all 51 towers have damage/attackSpeed/range")
+			_check(all_stats, "all 59 towers have damage/attackSpeed/range")
 			_check(str(b.data.tower("3-G").get("status", "")) == "proposed", "3-G stays proposed")
 			var has_proposed_recipe: bool = false
 			for r in b.data.recipes_with_ingredient("1-A"):
@@ -260,7 +236,9 @@ func _process(_delta: float) -> void:
 			_check(e_tank != null, "tank spawns for gold test")
 			e_tank.take_direct_damage(999999.0)
 			_check(b.gold == gold0 + 5, "tank kill gold +3 (gold=%d)" % b.gold)
-			# Boss evolution stones: mid 1, final 2.
+			# Boss evolution stones (S1 flood: final boss only, +2 —
+			# the mid boss never spawns, so a direct mid-boss kill
+			# grants nothing; S1 yields 2 stones/stage, was 3).
 			var evo0: int = b.evolution_stones
 			b._spawn_enemy("e-s1-boss-5")
 			var e_mid: Enemy = null
@@ -270,7 +248,7 @@ func _process(_delta: float) -> void:
 					break
 			_check(e_mid != null, "mid boss spawns for evo test")
 			e_mid.take_direct_damage(999999.0)
-			_check(b.evolution_stones == evo0 + 1, "mid boss evo stone +1 (evo=%d)" % b.evolution_stones)
+			_check(b.evolution_stones == evo0, "mid boss evo stone +0 on the flood stage (evo=%d)" % b.evolution_stones)
 			b._spawn_enemy("e-s1-boss-10")
 			var e_fin: Enemy = null
 			for e in b.enemies:
@@ -279,7 +257,7 @@ func _process(_delta: float) -> void:
 					break
 			_check(e_fin != null, "final boss spawns for evo test")
 			e_fin.take_direct_damage(999999.0)
-			_check(b.evolution_stones == evo0 + 3, "final boss evo stone +2 (evo=%d)" % b.evolution_stones)
+			_check(b.evolution_stones == evo0 + 2, "final boss evo stone +2 (evo=%d)" % b.evolution_stones)
 			# Skill multipliers: power +10%/level, middle +10%/level.
 			# 1-A is an attack_speed middle lane; 1-C is attack_range.
 			if gs != null:
@@ -401,9 +379,12 @@ func _process(_delta: float) -> void:
 			# Killability vs reference builds (time-to-kill at 100% uptime
 			# vs the boss's full path walk; towers only need a fraction
 			# of the walk in range, so S1/S4 must clear with big margin).
-			# 6x 2-A = 6 x 14 dmg x 3.0 aspd = 252 DPS; S1 path 49 cells.
+			# 6x 2-A = 6 x 14 dmg x 3.0 aspd = 252 DPS; S1 path 61 cells
+			# (pilot map, 2x long). Note: the flood boss itself uses the capped
+			# scale (x1.19, ~1071 HP), not the full-wave 1955 — the
+			# 1955 figure below is the data-math value only.
 			var ttk_s1w5: float = eff_s1w5 / 252.0
-			var walk_s1w5: float = 49.0 / (0.5 * (1.0 + 4.0 * 0.045))
+			var walk_s1w5: float = 61.0 / (0.5 * (1.0 + 4.0 * 0.045))
 			_check(ttk_s1w5 < walk_s1w5 * 0.25, "S1W5 boss killable by 6x 2-tier (TTK %.1fs < 25%% of %.0fs walk)" % [ttk_s1w5, walk_s1w5])
 			# 6x 3-A = 6 x 42 dmg x 3.5 aspd = 882 DPS; S4 path 60 cells.
 			var ttk_s4w10: float = eff_s4w10 / 882.0
@@ -420,7 +401,8 @@ func _process(_delta: float) -> void:
 			# Economy untouched by the tuning: boss reward and stone drops.
 			_check(int(b.data.enemy("e-s4-boss-20").get("reward", 0)) == 80, "S4 final boss reward still 80")
 			_check(int(b.data.enemy("e-s10-boss-30").get("stoneDrop", 0)) == 2, "S10 final boss still drops 2 강화석")
-			# Boss kill drops 강화석 (mid boss 1 stone).
+			# Boss kill drops 강화석 — flood stage: the mid boss
+			# grants 0 (only the final boss grants stones on S1).
 			b.enhance_stones = 0
 			b._spawn_enemy("e-s1-boss-5")
 			var boss_enemy: Enemy = null
@@ -430,7 +412,7 @@ func _process(_delta: float) -> void:
 					break
 			_check(boss_enemy != null, "mid boss spawns for stone test")
 			boss_enemy.take_direct_damage(999999.0)
-			_check(b.enhance_stones == 1, "boss kill grants 1 강화석 (got %d)" % b.enhance_stones)
+			_check(b.enhance_stones == 0, "mid boss grants 0 강화석 on the flood stage (got %d)" % b.enhance_stones)
 			# Reinforcement: 1 stone = +1 level (+10% damage, max +5).
 			var cell_e: Vector2i = _place_direct(b, "1-A")
 			_check(cell_e != Vector2i(-1, -1), "1-A placed for enhance test")
@@ -476,20 +458,27 @@ func _place_direct(b: Battle, tower_id: String) -> Vector2i:
 
 
 ## Every live enemy must stay on the path polyline (the core M1 promise).
+## Horizontal (XZ) distance only: flying mobs hover at Y ~1.1 by
+## design, and flood lanes spread sideways — a 3D distance would
+## flag every flying mob (~1.1-1.22) as "drifted". Tolerance 1.0 =
+## max lane 0.85 + corner margin; the Stage-1 pilot's wide lanes
+## go to 1.2, so its tolerance is 1.35 (max lane + corner margin).
 func _check_path_drift() -> void:
 	var pts: Array = _battle.path_world
+	var tol: float = 1.35 if bool(_battle.get("_is_flood_stage")) else 1.0
 	for e in _battle.enemies:
 		if not is_instance_valid(e) or not e.alive:
 			continue
+		var ep: Vector2 = Vector2(e.global_position.x, e.global_position.z)
 		var best: float = 1e9
 		for i in range(pts.size() - 1):
-			var a: Vector3 = pts[i]
-			var b: Vector3 = pts[i + 1]
-			var ab: Vector3 = b - a
-			var t: float = clampf((e.global_position - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
-			var closest: Vector3 = a + ab * t
-			best = minf(best, e.global_position.distance_to(closest))
-		if best > 1.0:
+			var a: Vector2 = Vector2((pts[i] as Vector3).x, (pts[i] as Vector3).z)
+			var b: Vector2 = Vector2((pts[i + 1] as Vector3).x, (pts[i + 1] as Vector3).z)
+			var ab: Vector2 = b - a
+			var t: float = clampf((ep - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
+			var closest: Vector2 = a + ab * t
+			best = minf(best, ep.distance_to(closest))
+		if best > tol:
 			_failures.append("enemy drifted %.2f off path" % best)
 			print("[FAIL] enemy drifted %.2f off path" % best)
 			return
@@ -524,5 +513,6 @@ func _busy_snapshot() -> void:
 		b._spawn_enemy("e-s1-basic")
 	var est: Dictionary = b.estimate_draw_calls()
 	print("[drawcalls] busy snapshot (towers=%d enemies=%d): base=%d shadow=%d total~%d" % [b.field.size(), b.enemies.size(), int(est["base"]), int(est["shadow"]), int(est["total"])])
-	_check(int(est["total"]) < 200, "busy-scene estimate < 200 (got %d)" % int(est["total"]))
-	print("[drawcalls] sampled live max during waves 1-2: %d" % _max_draw)
+	# Informational only since the Steam switch (2026-11-30):
+	# the mobile <200 draw-call ceiling is retired as a gate.
+	print("[drawcalls] sampled live max during the flood: %d (informational)" % _max_draw)

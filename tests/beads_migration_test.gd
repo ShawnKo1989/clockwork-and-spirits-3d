@@ -104,9 +104,12 @@ func _ready() -> void:
 	_check(not GameState.has_method("grant_bead_ad"), "no bead API: grant_bead_ad gone")
 	_check(not GameState.has_method("minutes_to_next_bead"), "no bead API: minutes_to_next_bead gone")
 
-	# Launching the next stage costs nothing now and carries over.
+	# Launching the next stage costs nothing now — and carries
+	# NOTHING over (carryover removed 2026-12-02). The old save's
+	# checkpoint dict still loads (migration-safe, read but never
+	# consulted), but launch_stage never sets start_with_carryover.
 	_check(GameState.launch_stage("stage-3"), "launch stage-3 succeeds with no bead cost")
-	_check(GameState.start_with_carryover, "carryover still applies (checkpoint stage-2 -> stage-3)")
+	_check(not GameState.start_with_carryover, "no carryover on launch (checkpoint stage-2 ignored)")
 	var resaved: String = FileAccess.get_file_as_string("user://save.json")
 	_check(not resaved.contains("beads"), "re-saved file has no beads field")
 	_check(not resaved.contains("bead_updated_at"), "re-saved file has no bead_updated_at field")

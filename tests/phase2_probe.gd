@@ -87,8 +87,8 @@ func _count_labels(node: Node, text: String) -> int:
 
 func _run_all() -> void:
 	var data: DataLoader = _battle.data
-	# ---- Grades: field on all 51 towers + distribution. ----
-	_check(data.towers.size() == 51, "51 towers in data")
+	# ---- Grades: field on all 59 towers + distribution. ----
+	_check(data.towers.size() == 59, "59 towers in data")
 	var counts: Dictionary = {}
 	var missing_grade: int = 0
 	for tid in data.towers.keys():
@@ -96,12 +96,12 @@ func _run_all() -> void:
 		if g == "":
 			missing_grade += 1
 		counts[g] = int(counts.get(g, 0)) + 1
-	_check(missing_grade == 0, "grade field present on all 51 towers (missing=%d)" % missing_grade)
+	_check(missing_grade == 0, "grade field present on all 59 towers (missing=%d)" % missing_grade)
 	_check(int(counts.get("커먼", 0)) == 8, "grade 커먼 x8 (got %d)" % int(counts.get("커먼", 0)))
-	_check(int(counts.get("노말", 0)) == 11, "grade 노말 x11 (got %d)" % int(counts.get("노말", 0)))
-	_check(int(counts.get("레어", 0)) == 10, "grade 레어 x10 (got %d)" % int(counts.get("레어", 0)))
-	_check(int(counts.get("슈페리어", 0)) == 9, "grade 슈페리어 x9 (got %d)" % int(counts.get("슈페리어", 0)))
-	_check(int(counts.get("유니크", 0)) == 6, "grade 유니크 x6 (got %d)" % int(counts.get("유니크", 0)))
+	_check(int(counts.get("노말", 0)) == 12, "grade 노말 x12 (got %d)" % int(counts.get("노말", 0)))
+	_check(int(counts.get("레어", 0)) == 12, "grade 레어 x12 (got %d)" % int(counts.get("레어", 0)))
+	_check(int(counts.get("슈페리어", 0)) == 12, "grade 슈페리어 x12 (got %d)" % int(counts.get("슈페리어", 0)))
+	_check(int(counts.get("유니크", 0)) == 8, "grade 유니크 x8 (got %d)" % int(counts.get("유니크", 0)))
 	_check(int(counts.get("에픽", 0)) == 6, "grade 에픽 x6 (got %d)" % int(counts.get("에픽", 0)))
 	_check(int(counts.get("레전더리", 0)) == 1, "grade 레전더리 x1 (got %d)" % int(counts.get("레전더리", 0)))
 	_check(DesignTokens.grade_name(data.tower("6-A")) == "에픽", "game T6 (6-A) displays as 에픽")

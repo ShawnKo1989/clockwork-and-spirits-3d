@@ -62,17 +62,65 @@ const SECONDARY_SPAWN_DELAY: float = 2.5 # GDD 9.6: secondary entrances start 2-
 
 var mana: int = 105 # startManaStone (balance.json; loosened 90 -> 105 on 2026-11-25)
 var ether: int = 0
-var enhance_stones: int = 0 # 강화석: boss kills only (mid boss 1, final boss 2)
+var enhance_stones: int = 0 # 강화석: final-boss kill only, +2 (mid bosses are gone)
 var lives: int = 20
-var wave_index: int = 0
+var wave_index: int = 0 # RETIRED counter, kept for test compat: 0 = not started, 1 = flood running. There are no waves anymore.
 var phase: String = "prep" # prep | fighting | won | lost
-var prep_time_left: float = -1.0 # Lucky Defense: -1 = build phase (no timer), 0 = ready between waves
+var prep_time_left: float = -1.0 # Lucky Defense: -1 = build phase (no timer); never counts down
 
 var field: Dictionary = {} # Vector2i -> Tower
 var enemies: Array = [] # Array[Enemy]
-var spawn_events: Array = [] # {time, enemy_id}
+var spawn_events: Array = [] # {time, enemy_id, pathIdx, lane, hpScale, speedScale}
 var spawn_timer: float = 0.0
-var wave_time: float = 0.0 # combat time within the current wave (Flutter _waveTime; resets per wave)
+var wave_time: float = 0.0 # combat clock since the flood started (Flutter _waveTime; resets at start, never per wave now)
+## No-wave flood state (2026-12-02): one continuous spawn queue
+## built at start from every wave def of the stage (mid bosses
+## dropped, final boss appended last). Stage totals: S1 ~100,
+## S2+ clamped to 300-500 (see _flood_target_total).
+const FLOOD_BURST_SIZE := 4 # mobs per burst — the flood pours in groups, never single-file
+const FLOOD_LANES: Array[float] = [-1.2, -0.6, 0.0, 0.6, 1.2] # lateral lanes across the WIDE pilot ribbon (half-width 1.35)
+## STAGE-1 PILOT size/width tuning (2026-12-02, user final spec):
+##  * map 2x longer (10x26, 61-cell path), width kept; entrance +
+##    ribbon wider so the flood fills the path side-to-side.
+##  * mobs x0.7 and towers x0.8 — pilot ONLY (other stages keep
+##    their sizes; both scales are applied in _spawn_enemy /
+##    _place_tower_at, gated on _is_flood_stage).
+const FLOOD_MOB_SCALE := 0.7
+const FLOOD_TOWER_SCALE := 0.8
+const FLOOD_RIBBON_HALF_W := 1.35 # pilot ribbon half-width (was 0.95 everywhere)
+const FLOOD_BOSS_DELAY := 3.0 # seconds after the last mob burst before the final boss walks in
+const CHOKE_FROM_FRAC := 0.55 # choke window along the main path (ribbon narrows + lanes converge here)
+const CHOKE_TO_FRAC := 0.70
+## STAGE-1 PILOT ONLY (2026-12-02, user): the no-wave flood + red
+## core apply to Stage 1 ONLY. Stages 2-10 keep the old wave
+## combat and their old maps. _is_flood_stage is set in _ready
+## from the stage id; every wave/flood branch keys off it.
+## Carryover removal is NOT pilot-limited — it is global.
+var _is_flood_stage: bool = false
+## S1 pilot flood tuning (measured with the flood probe):
+##  * bursts every 3.0s (4 mobs, ~1.3/s inflow — denser than any
+##    old wave's ~1/s, but inside a T1 field's kill rate; at 1.0s
+##    the inflow was 4/s and the field lost 20 lives by t=35 with
+##    only 28 kills; at 2.0s it reached 41 kills by t=52).
+##  * S1 flood speed x0.7 (tutorial pace — at x0.85 the field
+##    still lost 20 lives by t=79 with 70 kills; the pack needs
+##    more time under fire before it reaches the core).
+##  * progress HP scale caps at wave 3 (x1.19), boss included
+##    (~1071 HP — at full final-wave scale x2.17 / ~1955 HP the
+##    boss reached the core with ~1100 HP left even at x0.35
+##    walk speed, because towers cover only ~58% of the path).
+##    At cap 4 the upgraded test field still leaked out at t=79
+##    (70 kills).
+var _flood_burst_interval: float = 3.0
+const FLOOD_SCALE_CAP_WAVE := 3.0
+const FLOOD_SPEED_MULT := 0.7 # S1 pilot: flood mobs move x0.7 (tutorial pace)
+const FLOOD_BOSS_SPEED_MULT := 0.35 # final boss walks much slower than the flood (its data moveSpeed is 1.0, the same as a basic mob — at flood speed it crossed the 61-cell path in ~64s at full length; on the old 31-cell path it took ~32s and reached the core with ~1100 HP left)
+var _flood_total: int = 0 # non-boss mobs planned for this stage
+var _flood_spawned: int = 0 # non-boss mobs actually spawned
+var _final_boss_id: String = "" # the stage's last-wave boss (the ONLY boss now)
+var _final_boss_spawned: bool = false
+var _final_boss_dead: bool = false
+var _frost_rerolled: bool = false # S8: frost re-rolls once at 50% flood progress
 var kills: int = 0
 var _next_instance_id: int = 1
 
@@ -92,7 +140,7 @@ var _dummy_glow_mm_node: MultiMeshInstance3D = null
 var _zones: Array = [] # Array[Dictionary] {node, center, radius, whole_field, dps, time_left, tower_def}
 var _chasers: Array = [] # Array[Dictionary] {node, tower_key, tower_def, target, time_left, attack_cd}
 var _summon_cooldowns: Dictionary = {} # tower instance_id -> wave_time when the next summon is allowed
-var _self_accel: Dictionary = {} # tower instance_id -> self-accel stacks (4-D; reset each wave)
+var _self_accel: Dictionary = {} # tower instance_id -> self-accel stacks (4-D; reset at flood start)
 var _kill_resource: Dictionary = {} # tower id -> direct-kill count toward killResourceEvery (H-1)
 var _curse_pulse: Dictionary = {} # tower instance_id -> next aura-curse pulse wave_time (2-K)
 # --- Lucky Defense (2026-12-02): skill-tree build phase ---
@@ -101,9 +149,15 @@ var _curse_pulse: Dictionary = {} # tower instance_id -> next aura-curse pulse w
 ## (no summon, no bench, no random). Skill upgrades apply at
 ## fire time through the GameState helpers. Kill gold
 ## (basic/fast 2, tank/special/boss 3) and boss evolution stones
-## (mid 1, final 2) are the new meta economy (GameState.add_gold
-## / add_evolution_stones). Node ids ARE tower ids ("1-A"); the
-## 8 NEW* nodes have no tower data and never reach the list.
+## are the new meta economy (GameState.add_gold /
+## add_evolution_stones). NO-WAVE FLOOD (2026-12-02, combat
+## worker B): there are no waves anymore — mobs pour in
+## continuously from stage start to the final boss, which spawns
+## LAST and alone; killing it clears the stage. Mid bosses are
+## GONE (never spawned), so a stage now yields FINAL-BOSS stones
+## only: 2 per stage (was 3 = mid 1 + final 2). Node ids ARE tower
+## ids ("1-A"); the 8 NEW* nodes have no tower data and never
+## reach the list.
 ## FRESH-SAVE DEADLOCK — FIXED (2026-12-02, user decision): a new
 ## save starts with SkillTreeData.STARTING_EVOLUTION_STONES (2)
 ## evolution stones, and GameState grants the same 2 on load to an
@@ -120,7 +174,11 @@ var _skill_nodes: Dictionary = {} # tower id -> {name, tier, line, side, middle_
 var _build_list: Array = [] # Array[Dictionary] {node_id, tower_id, def, capacity}
 var _build_selected_id: String = "" # tower id currently armed for placing
 var _build_placing: bool = false # placing_def came from the build list (not a direct/test set)
-var _carried: Array = [] # campaign-carryover units: {id, enhance}
+## Campaign carryover REMOVED (2026-12-02, Lucky Defense §8):
+## every stage is a standalone run — field towers / mana / ether
+## never carry to the next stage. Only the skill tree (lobby
+## unlocks/upgrades) and gold persist. Old saves still load (their
+## checkpoint dict is read and then ignored, never restored).
 # --- NPC skirt spots (kept as coordinates only): the well /
 # merchant 3D objects and panels are REMOVED (Lucky Defense) —
 # stage_scenery.gd still reads these via battle.get() to keep
@@ -206,19 +264,39 @@ var _wave_label: Label = null
 # Lives moved to the rune HP bar (2026-12-01) — no top-bar label.
 var _prep_label: Label = null
 var _message_label: Label = null
-var _perf_label: Label = null
 var _boss_bar: ProgressBar = null
-# Round button (2026-12-01): Wave Start (play triangle). Its ring
-# used to drain with the prep timer — there is no timer anymore
-# (Lucky Defense), so the ring stays full in prep. RoundButton
-# is a custom Control, not a Button.
-var _start_button: RoundButton = null
-# Rune HP bar (2026-12-01): the core lives bar above the bottom
-# bar, centered. _rune_bar_height caches the build bar height the
-# rune bar was last positioned for, so _position_rune_bar only
-# moves it when the height changes.
-var _rune_bar: RuneHpBar = null
-var _rune_bar_height: float = -1.0
+# Medal start button (2026-12-02, user-approved bottom UI): the
+# user-supplied round gold medal
+# (assets/art/ui/wave-start-button-new.png — the name says "wave"
+# but the function is starting the mob flood; Stage 1 has no
+# waves). A Control root (laid out by _layout_bottom_hud) +
+# TextureRect visual + transparent Button click target — the
+# _make_icon_button pattern. NOT a TextureButton: its minimum
+# size IS its 578x561 texture, so it cannot shrink to the 150px
+# medal (measured 2026-12-02: the TextureButton rendered
+# 578x561 despite 150x146 offsets). Hover brightens it; once the
+# flood starts it greys out + disables. _start_hovered tracks the
+# hover state so _update_hud can pick the right modulate
+# (hover-bright vs idle vs disabled-grey). Replaces the
+# code-drawn RoundButton (kept on disk, unused).
+var _start_button: Control = null
+var _start_button_btn: Button = null
+var _start_hovered: bool = false
+# Core HP bar (2026-12-02, user-approved bottom UI): the
+# user-supplied rune HP bar image
+# (assets/art/ui/rune-hp-bar-user-gold.png), centered in the
+# bottom gear strip — replaces the code-drawn RuneHpBar (kept on
+# disk, unused). Shows "핵 HP n / 20" in core mode (Stage 1).
+var _core_bar: CoreHpBar = null
+# Bottom gear strip (2026-12-02, user-approved bottom UI): the
+# transparent gear frame (assets/art/ui/gear-frame-bottom-
+# transparent.png — black bg removed, gold gears only) as the
+# bottom strip background, full width, natural aspect. _strip is
+# the strip Control; _gear_strip_h caches its height so
+# _layout_bottom_hud only re-lays-out when it changes.
+var _bottom_strip: Control = null
+var _bottom_gear_frame: TextureRect = null
+var _gear_strip_h: float = -1.0
 # Speed controls (HUD rework 2026-11-30): three drawn-icon buttons —
 # pause / play (x1) / fast-forward (x2/x3). The old "속도 x1" cycle
 # button and the mute button are gone (mute lives in the settings
@@ -241,9 +319,9 @@ var _quit_button: Button = null # back to lobby (attempt discarded)
 # GridContainer (columns 999 = one row) so _refresh_build_list
 # reflows it on its own.
 var _build_bottom_panel: PanelContainer = null
-var _hud_top_panel: PanelContainer = null # top bar
-var _hud_top_frame: TextureRect = null # top-bar frame tab (user-supplied frame)
-var _hud_bottom_frame: TextureRect = null # bottom-bar frame panel
+var _hud_top_bar: Control = null # transparent top bar (no panel)
+var _top_gears: TextureRect = null # meshed 5-gear strip, top center
+var _top_gears_w: float = -1.0 # cached gear width for _layout_top_gears
 var _build_scroll: ScrollContainer = null
 var _build_box: GridContainer = null
 var _build_card_nodes: Array = [] # build-list card PanelContainers, parallel to _build_list
@@ -286,32 +364,13 @@ func _ready() -> void:
 	if stage.is_empty():
 		push_warning("Battle: unknown stage %s, falling back to stage-1" % stage_id)
 		stage = data.stage("stage-1")
-	# M3 campaign carryover (Lucky Defense, 2026-12-02): carried
-	# towers do NOT return to a bench (there is none) — they join
-	# the build list as owned units (with their reinforcement
-	# level) and are placed again during the build phase, within
-	# capacity. Currency carries; recipes are gone.
-	if _gs != null and bool(_gs.get("start_with_carryover")):
-		var cp: Variant = _gs.get("checkpoint")
-		if cp is Dictionary and not (cp as Dictionary).is_empty():
-			var cpd: Dictionary = cp
-			mana = int(cpd.get("manaStone", mana))
-			ether = int(cpd.get("ether", ether))
-			enhance_stones = int(cpd.get("enhanceStone", 0))
-			var field_enh: Array = cpd.get("fieldTowerEnhance", [])
-			var fi: int = 0
-			for tid in cpd.get("fieldTowerIds", []):
-				_carried.append({"id": str(tid), "enhance": int(field_enh[fi]) if fi < field_enh.size() else 0})
-				fi += 1
-			var bench_enh: Array = cpd.get("benchTowerEnhance", [])
-			var bi: int = 0
-			for tid2 in cpd.get("benchTowerIds", []):
-				_carried.append({"id": str(tid2), "enhance": int(bench_enh[bi]) if bi < bench_enh.size() else 0})
-				bi += 1
-		_gs.set("start_with_carryover", false)
-		_gs.set("start_with_carryover", false)
-	# Fresh stage, no carryover: nothing to restore (tier upgrades
-	# are gone with the merchant; skill-tree state loads below).
+	# Stage-1 pilot: only stage-1 runs the no-wave flood + red core.
+	_is_flood_stage = str(stage.get("id", "stage-1")) == "stage-1"
+	# No carryover (2026-12-02, Lucky Defense §8): every stage
+	# starts with an EMPTY field and the standard starting mana —
+	# a checkpoint from an old save is ignored, never restored.
+	# (start_with_carryover is always false now; see
+	# GameState.launch_stage.)
 	# Lucky Defense (2026-12-02): skill-tree nodes + save state,
 	# then the build list (needs data + the carryover units).
 	_load_skill_tree_nodes()
@@ -790,7 +849,10 @@ func _build_terrain() -> void:
 		var w2: Vector3 = cell_to_world(cell)
 		_build_obstacle(kind, Vector3(w2.x, 0.0, w2.z), statics)
 
-	# Core: glowing crystal at the path end.
+	# Core: glowing crystal at the path end. STAGE-1 PILOT: the core
+	# is the CORE (핵) — RED crystal + red ring, 20 HP, -1 per
+	# leaked mob (see the rune bar's 핵 HP display). Classic stages
+	# keep the ether-teal crystal.
 	var core_pos: Vector3 = cell_to_world(core_cell)
 	var core: MeshInstance3D = MeshInstance3D.new()
 	var core_mesh: CylinderMesh = CylinderMesh.new()
@@ -798,7 +860,11 @@ func _build_terrain() -> void:
 	core_mesh.bottom_radius = 0.55
 	core_mesh.height = 1.6
 	core.mesh = core_mesh
-	core.material_override = Tower.make_material(DesignTokens.ETHER, 0.1, 0.3, 1.8)
+	var core_col: Color = DesignTokens.DANGER if _is_flood_stage else DesignTokens.ETHER
+	# Low emission (0.25, was 1.8): at 1.8 the red crystal blew
+	# out to white in the render and did not read as RED; even
+	# 0.9 rendered pink-white under ACES. The red must read RED.
+	core.material_override = Tower.make_material(core_col, 0.1, 0.3, 0.25)
 	core.position = Vector3(core_pos.x, 0.8, core_pos.z)
 	statics.add_child(core)
 	var core_ring: MeshInstance3D = MeshInstance3D.new()
@@ -806,7 +872,7 @@ func _build_terrain() -> void:
 	core_ring_mesh.inner_radius = 0.9
 	core_ring_mesh.outer_radius = 1.1
 	core_ring.mesh = core_ring_mesh
-	core_ring.material_override = Tower.make_material(DesignTokens.ETHER, 0.0, 0.4, 1.2)
+	core_ring.material_override = Tower.make_material(core_col, 0.0, 0.4, 0.25)
 	# TorusMesh already lies flat (ring in the XZ plane) — no
 	# rotation; the old 90-degree rotation stood it up vertically.
 	core_ring.position = Vector3(core_pos.x, 0.1, core_pos.z)
@@ -832,12 +898,31 @@ func _build_terrain() -> void:
 			pillar.material_override = Tower.make_material(DesignTokens.BRASS, 0.7, 0.4) # brass gate posts
 			pillar.position = ent + perp * side * 1.1 + Vector3(0, 1.1, 0)
 			statics.add_child(pillar)
-	var merged_statics: Dictionary = MeshMerge.merge_groups(statics, [], [], DesignTokens.ETHER)
+	# STAGE-1 PILOT ONLY: the core + ring are EXCLUDED from the
+	# statics merge on flood stages. The merge renders every
+	# glowing static with ONE emission color at energy 2.2, and
+	# albedo light + 2.2 emission pushes every channel over 1.0,
+	# so the red core blew out to a WHITE ball under ACES (red
+	# albedo + cyan ETHER glow = white; red albedo + red glow at
+	# 2.2 = white too). Unmerged, the core keeps its own material
+	# (red albedo + 0.25 emission) and reads RED. Classic stages
+	# keep the merged teal core (merge color stays ETHER, no
+	# exclude) — their render is untouched. Cost on S1: 2 extra
+	# draw calls (informational only since the Steam switch).
+	var exclude_from_merge: Array = [core, core_ring] if _is_flood_stage else []
+	var merged_statics: Dictionary = MeshMerge.merge_groups(statics, exclude_from_merge, [], DesignTokens.ETHER)
 	for key in merged_statics:
 		var smi: MeshInstance3D = merged_statics[key]
 		if smi != null:
 			statics.remove_child(smi)
 			add_child(smi)
+	# The excluded core + ring must be reparented too — the
+	# statics container is freed below, and they are its children.
+	if _is_flood_stage:
+		statics.remove_child(core)
+		add_child(core)
+		statics.remove_child(core_ring)
+		add_child(core_ring)
 	statics.queue_free()
 
 
@@ -982,6 +1067,23 @@ func _build_scenery() -> void:
 	# as the field — the old flat green box top read as a hard slab).
 	_build_soft_ground_plane(-38.0, 38.0, -30.0, 30.0, -0.25, 2.0, DesignTokens.GRASS_OUTER)
 
+	# STAGE-1 PILOT minimal decor (2026-12-02, user: <=10 objects):
+	# the baked decor scene (1019 instances: trees, rocks, fences,
+	# torches, bushes, pond, stream, sprites) is NOT loaded, and the
+	# stream / butterflies / pond / field dressing are all skipped.
+	# Only _build_pilot_decor()'s 6 props stay (2 pines at the
+	# entrance, 2 rocks flanking the choke, 2 torches at the core).
+	# With the 2 entrance-gate pillars + core crystal + core ring
+	# (gameplay markers, built in _build_terrain) that is 10
+	# discrete objects on the map in total. The skirt + ground
+	# plane above are terrain, not objects.
+	if _is_flood_stage:
+		# Reuse the "decor handled" flag so StageScenery.apply()
+		# skips its densify + sprite steps (nothing is baked — the
+		# flag here means "S1 dressing is intentionally minimal").
+		set_meta("stage1_decor_loaded", true)
+		_build_pilot_decor()
+		return
 	# Stage 1 (2026-11-30, editor-decor refactor): the dressing lives
 	# in scenes/stages/stage1_decor.tscn, baked from this exact
 	# procedural build — load it instead of rebuilding it. The stream
@@ -1144,6 +1246,81 @@ func _build_scenery() -> void:
 ## to skip the densify step and the sprite apply — both are already
 ## baked into the scene). Returns false if the file is missing, so
 ## the caller falls back to the procedural build.
+## Stage-1 pilot minimal decor (2026-12-02, user: <=10 objects).
+## Six props under one "PilotDecor" node (one child Node3D per
+## prop, so the count is auditable — see the flood test):
+##   * 2 pines flanking the WIDE entrance, on the west skirt clear
+##     of the path (entrance cell (0,1) -> world (-9,-23) on the
+##     2x-long map, rows 26).
+##   * 2 rocks flanking the CHOKE (leg 3, row 13, world (7,1);
+##     choke window 55-70% of the 61-cell path lands on leg 3),
+##     1.5 units off the centerline so the ribbon stays clear and
+##     the bottleneck reads as a gate.
+##   * 2 torches flanking the CORE (cell (0,25) -> world (-9,25)).
+## Everything else is gone for the pilot: no decor scene, no
+## stream/pond/butterflies/fences/bushes/sprites, no data
+## obstacles (stages.json S1 obstacles are empty).
+var _pilot_decor_count: int = 0 # logical props under PilotDecor (6)
+func _build_pilot_decor() -> void:
+	var container := Node3D.new()
+	container.name = "PilotDecor"
+	add_child(container)
+	_pilot_decor_count = 0
+	# 2 pines at the entrance (west skirt, y = skirt top -0.26).
+	# Unique names: Godot renames same-name siblings (@Node3D@N),
+	# which would break the pilot-decor count check.
+	# 2x-long map: entrance cell (0,1) -> world z=-23.
+	var pi: int = 0
+	for z in [-25.5, -20.5]:
+		pi += 1
+		var tree := Node3D.new()
+		tree.name = "PineEntrance%d" % pi
+		tree.position = Vector3(-12.5, -0.26, z)
+		container.add_child(tree)
+		_build_obstacle("tree", Vector3.ZERO, tree)
+		_pilot_decor_count += 1
+	# 2 rocks flanking the choke (leg 3, row 13, world (7,1)).
+	var ri: int = 0
+	for dz in [-1.5, 1.5]:
+		ri += 1
+		var rock := Node3D.new()
+		rock.name = "RockChoke%d" % ri
+		rock.position = Vector3(7.0, 0.0, 1.0 + dz)
+		container.add_child(rock)
+		_build_obstacle("rock", Vector3.ZERO, rock)
+		_pilot_decor_count += 1
+	# 2 torches flanking the core (world (-9,25) on the 2x-long map).
+	var ti: int = 0
+	for dx in [-2.0, 2.0]:
+		ti += 1
+		var torch := Node3D.new()
+		torch.name = "TorchCore%d" % ti
+		torch.position = Vector3(-9.0 + dx, 0.0, 25.0)
+		container.add_child(torch)
+		var pole := MeshInstance3D.new()
+		var pole_mesh := CylinderMesh.new()
+		pole_mesh.top_radius = 0.09
+		pole_mesh.bottom_radius = 0.12
+		pole_mesh.height = 1.6
+		pole.mesh = pole_mesh
+		pole.material_override = Tower.make_material(DesignTokens.TRUNK, 0.0, 0.9)
+		pole.position = Vector3(0, 0.8, 0)
+		torch.add_child(pole)
+		var flame := MeshInstance3D.new()
+		var flame_mesh := SphereMesh.new()
+		flame_mesh.radius = 0.22
+		flame_mesh.height = 0.44
+		flame.mesh = flame_mesh
+		# MATTE orange, not emissive: emissive 2.0 blew the flame
+		# out to a white ball under ACES (same lesson as the old
+		# torch builder below). Matte orange lit by the sun reads
+		# as flame.
+		flame.material_override = Tower.make_material(Color(1.0, 0.45, 0.10), 0.0, 0.4, 0.0)
+		flame.position = Vector3(0, 1.75, 0)
+		torch.add_child(flame)
+		_pilot_decor_count += 1
+
+
 func _load_stage1_decor() -> bool:
 	var packed: PackedScene = load(STAGE1_DECOR_SCENE) as PackedScene
 	if packed == null:
@@ -2030,7 +2207,11 @@ func _build_path_ribbon() -> void:
 		var pts: Array[Vector3] = []
 		for w in path_worlds[pi]:
 			pts.append(Vector3(w.x, 0.12, w.z))
-		_add_path_ribbon(st, pts, 20261126 + pi * 101)
+		# Choke (2026-12-02): the main route's ribbon physically
+		# narrows at CHOKE_FROM..TO_FRAC so the bottleneck reads on
+		# the ground, not just in the mob lanes. Pilot (S1): the
+		# ribbon is wider everywhere else (FLOOD_RIBBON_HALF_W).
+		_add_path_ribbon(st, pts, 20261126 + pi * 101, pi == 0, _is_flood_stage and pi == 0)
 	var ribbon_mat := StandardMaterial3D.new()
 	ribbon_mat.vertex_color_use_as_albedo = true
 	ribbon_mat.metallic = 0.0
@@ -2055,7 +2236,12 @@ func _build_path_ribbon() -> void:
 
 
 ## One entrance route's ribbon, appended to the shared SurfaceTool.
-func _add_path_ribbon(st: SurfaceTool, pts: Array[Vector3], seed: int) -> void:
+## narrow_choke (main route only): pinch the ribbon to ~55% width
+## across the choke window so the bottleneck is visible.
+## wide_ribbon (Stage-1 pilot only): base half-width 1.35 instead
+## of 0.95, so the entrance + path read wide and the flood fills
+## the path side-to-side; the choke pinch still applies on top.
+func _add_path_ribbon(st: SurfaceTool, pts: Array[Vector3], seed: int, narrow_choke: bool = false, wide_ribbon: bool = false) -> void:
 	var n: int = pts.size()
 	if n < 2:
 		return
@@ -2104,7 +2290,12 @@ func _add_path_ribbon(st: SurfaceTool, pts: Array[Vector3], seed: int) -> void:
 		var n_out := Vector3(-dir_out.z, 0.0, dir_out.x)
 		var miter: Vector3 = (n_in + n_out).normalized()
 		var mscale: float = clampf(1.0 / maxf(0.5, miter.dot(n_out)), 1.0, 2.0)
-		var half_w: float = 0.95 * (1.0 + 0.05 * sin(float(i) * 1.3 + 0.7)) * mscale
+		var half_w: float = (FLOOD_RIBBON_HALF_W if wide_ribbon else 0.95) * (1.0 + 0.05 * sin(float(i) * 1.3 + 0.7)) * mscale
+		if narrow_choke and dists[n - 1] > 0.0:
+			var frac2: float = clampf(dists[i] / dists[n - 1], 0.0, 1.0)
+			var edge2: float = 0.05
+			var inside2: float = clampf((frac2 - CHOKE_FROM_FRAC) / edge2, 0.0, 1.0) * clampf((CHOKE_TO_FRAC - frac2) / edge2, 0.0, 1.0)
+			half_w *= lerpf(1.0, 0.55, inside2)
 		centers.append(pts[i])
 		lefts.append(pts[i] + miter * half_w)
 		rights.append(pts[i] - miter * half_w)
@@ -2384,46 +2575,6 @@ func _make_button(text: String, primary: bool = false, font_size: int = 16) -> B
 	return b
 
 
-## Round icon button (2026-11-27, settings gear emblem): the same
-## whole-icon click target as the lobby's _make_icon_button — a plain
-## Control root sized to the icon, the TextureRect visual only
-## (mouse-ignore), and ONE transparent Button over the entire rect,
-## added last so it draws (and picks) on top. NOT a TextureButton:
-## its minimum size is its 500px texture and it would blow the 44px
-## top bar up. Hover/press feel: battle buttons have no sink/spring
-## wiring, so the icon brightens on hover and dims while held
-## (modulate only — the click itself is unchanged).
-func _make_icon_button(tex_path: String, tooltip_text: String, on_pressed: Callable, icon_size: float = 36.0) -> Control:
-	var root := Control.new()
-	root.custom_minimum_size = Vector2(icon_size, icon_size)
-	root.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var icon := TextureRect.new()
-	if ResourceLoader.exists(tex_path):
-		icon.texture = load(tex_path) as Texture2D
-	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	icon.set_anchors_preset(Control.PRESET_FULL_RECT)
-	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(icon)
-	var btn := Button.new()
-	var empty_sb := StyleBoxEmpty.new()
-	btn.add_theme_stylebox_override("normal", empty_sb)
-	btn.add_theme_stylebox_override("hover", empty_sb)
-	btn.add_theme_stylebox_override("pressed", empty_sb)
-	btn.add_theme_stylebox_override("focus", empty_sb)
-	btn.add_theme_stylebox_override("disabled", empty_sb)
-	btn.tooltip_text = tooltip_text
-	btn.focus_mode = Control.FOCUS_NONE
-	root.add_child(btn)
-	btn.set_anchors_preset(Control.PRESET_FULL_RECT)
-	btn.pressed.connect(on_pressed)
-	btn.mouse_entered.connect(func() -> void: icon.modulate = Color(1.15, 1.12, 1.05))
-	btn.mouse_exited.connect(func() -> void: icon.modulate = Color.WHITE)
-	btn.button_down.connect(func() -> void: icon.modulate = Color(0.85, 0.85, 0.85))
-	btn.button_up.connect(func() -> void: icon.modulate = Color(1.15, 1.12, 1.05))
-	return root
-
-
 ## Drawn-icon button (HUD rework 2026-11-30, speed controls): the same
 ## whole-icon click target as _make_icon_button, but the visual is a
 ## HudIcon (procedurally drawn pause/play/ff glyph) instead of a
@@ -2435,6 +2586,7 @@ func _make_speed_button(kind: String, tooltip_text: String, on_pressed: Callable
 	var root := Control.new()
 	root.custom_minimum_size = Vector2(32, 32)
 	root.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var icon := HudIcon.new()
 	icon.set_kind(kind)
 	icon.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -2461,7 +2613,8 @@ func _make_speed_button(kind: String, tooltip_text: String, on_pressed: Callable
 	return root
 
 
-## Settings button (HUD rework 2026-11-30): the user-supplied gear
+## Settings button (HUD rework 2026-11-30; gear icon restored
+## 2026-12-02 with the top frame): the user-supplied gear
 ## medallion as a Button icon + a REAL "설정" text label in the
 ## button itself. The medallion's baked "설정" is illegible at 36px,
 ## so the label — not the image — carries the word now. The icon is
@@ -2482,6 +2635,9 @@ func _make_label() -> Label:
 	var l: Label = Label.new()
 	l.add_theme_font_override("font", FONT_KR)
 	l.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
+	# Floating HUD labels never block field clicks (the transparent
+	# top bar has no panel behind them anymore).
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return l
 
 
@@ -2494,97 +2650,74 @@ func _make_hud_label() -> Label:
 	return l
 
 
-## HUD bar background (2026-12-02, user-supplied frame — supersedes the
-## 2026-11-30 gear-tile treatment, removed: the gears hid the UI).
-## BOTH bars use EXACTLY the same background: the sampled frame
-## interior (#1F1F1F) + 1px BRASS edge line, with the sliced frame
-## textures laid over it (top tab / bottom panel, see below).
-## ---- HUD frame skin (2026-12-02, user-supplied frame) ----
-## The battle bars wear the ornate black/gold frame the user supplied
-## (assets/art/hud/, sliced from Gemini_Generated_Image_ruxzq0ruxzq0ruxz.png
-## 2064x512 — see GDD Ch.44 for the measurement table). Layout is
-## UNCHANGED — skin only. The old gear corner tiles are GONE (the user
-## said the gears hid the UI): BAR_CORNER_TILES / _add_bar_gears /
-## _position_*_bar_gears were removed 2026-12-02. The gear-bg-*.png
-## files stay on disk (unused by battle now; grep shows no other refs).
-## The new frame's own gears were cut out of the slices (top tab: clean
-## cut through dark interior; bottom: only the far-right gears remain,
-## behind the opaque build cards / empty build area) so no gear ever
-## sits under a button or a text label. Both frame textures are
-## top_level TextureRects (mouse-filter IGNORE, added as the bar's
-## FIRST child so every button/label draws above them).
-const HUD_FRAME_TOP_TEX := "res://assets/art/hud/hud-top-tab.png"
-const HUD_FRAME_BOTTOM_TEX := "res://assets/art/hud/hud-bottom-bar.png"
-const HUD_FRAME_FILL := Color(0.1216, 0.1216, 0.1216) # #1F1F1F, sampled panel interior
-# Bottom slice geometry (measured 2026-12-02): the frame circles were
-# drawn for the round buttons — circle centers (119,325)/(382,327),
-# 263px apart; button centers 137px apart -> scale 137/263 = 0.5209.
-# The 1280x148 composite is bottom-anchored in the collapsed bar
-# (circles on the buttons) and shifted up 70px when expanded (the
-# buttons move up 70px: center 646 -> 576).
-const HUD_BOTTOM_TEX_H := 148.0
-# Top tab geometry: the tab crop is 1087x118 (clean cut x 486-1573);
-# shown 424x46, 15px left of center so its plaques (x 416-496 /
-# 750-833) clear the wave label (ends x=397) and the speed controls
-# (pause starts x=841). The plaques sit in the empty spacer zone —
-# no text or button is ever on top of them.
-const HUD_TOP_TAB_W := 424.0
-const HUD_TOP_TAB_H := 46.0
-const HUD_TOP_TAB_CENTER_DX := -15.0
+## HUD bars — SPLIT design, FINAL (2026-12-02, user-approved;
+## supersedes ALL earlier HUD instructions — the no-image round,
+## the bottom-only round, and the top-frame restore):
+## * TOP bar: FULLY TRANSPARENT — no black bar, no border, no
+##   gold trim. Resource texts (left, 8px below the top) and
+##   buttons (right, 12px below the top — 4px lower than the
+##   text, alignment matched) float over the map, and the meshed
+##   5-gear strip (bottom halves only, bg removed) hangs from the
+##   top edge at the center. No FPS / draw-call display. Buttons
+##   and text are complete (never clipped at the top) with no
+##   backing or shadow. The old ornate frame tab
+##   (hud-top-tab.png) stays retired.
+## * BOTTOM bar: the user-approved preview design —
+##   the transparent gear frame
+##   (assets/art/ui/gear-frame-bottom-transparent.png — black bg
+##   removed, gold gears only) as the bottom strip, the rune HP
+##   bar image (assets/art/ui/rune-hp-bar-user-gold.png) centered
+##   in it, and the gold medal start button
+##   (assets/art/ui/wave-start-button-new.png) overlapping the
+##   bar's center. The old bottom frame (hud-bottom-bar.png) stays
+##   retired. Build-list cards keep their tower illustrations
+##   (content art, not decoration) on a code-drawn black +
+##   brass-dark card.
+const HUD_BAR_FILL := Color(0.08, 0.08, 0.08) # near-black bar fill
+## ---- Top meshed gears (2026-12-02, final design) ----
+## assets/art/ui/meshed-gears-half-bottom.png: 5 meshed gears,
+## bottom halves only, transparent bg, 1835x280. Shown 320px wide
+## at 1090px viewport width (ratio kept), centered at the top edge.
+## Measured in the approved preview: the cluster spans x 386-702
+## at 1090w (316px) around the center.
+const TOP_GEARS_TEX := "res://assets/art/ui/meshed-gears-half-bottom.png"
+const TOP_GEARS_W_FRAC: float = 320.0 / 1090.0
+const TOP_GEARS_ASPECT: float = 280.0 / 1835.0
+## Top text/buttons sit 8px / 12px below the top edge (final
+## design: buttons 4px lower than the text, alignment matched).
+const TOP_TEXT_TOP: float = 8.0
+const TOP_BUTTONS_TOP: float = 12.0
 
 
-func _hud_bar_stylebox() -> StyleBoxFlat:
-	return DesignTokens.stylebox(HUD_FRAME_FILL, DesignTokens.BRASS, 1, 0)
+## Bottom build-row background: solid near-black fill + ONE 2px
+## brass rule on its field-facing (top) edge. Radius 0.
+func _bottom_bar_stylebox() -> StyleBoxFlat:
+	var sb: StyleBoxFlat = DesignTokens.stylebox(HUD_BAR_FILL, DesignTokens.BRASS, 0, 0)
+	sb.border_width_top = 2
+	return sb
 
 
-## Add a frame TextureRect as the bar's first child (behind content).
-## Top-level like the old gear tiles were: the container layout skips
-## it and its viewport-relative anchors hold. NOTE: a top-level child
-## of a PanelContainer draws ABOVE the panel's other children (the
-## old gear tiles never overlapped content, so it never showed) — so
-## the bar's content boxes carry z_index 1 (see _build_hud) and the
-## z-layers are: bars/frames 0, bar content 1, select panel 2,
-## popups 3, stage-end overlay 4.
-func _add_hud_frame(panel: PanelContainer, tex_path: String) -> TextureRect:
-	var t := TextureRect.new()
-	t.texture = load(tex_path) as Texture2D
-	t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	t.stretch_mode = TextureRect.STRETCH_SCALE
-	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	t.top_level = true
-	panel.add_child(t)
-	return t
-
-
-## Top tab: centered (15px left, see HUD_TOP_TAB_CENTER_DX), 424x46.
-func _position_top_frame() -> void:
-	if _hud_top_frame == null or not is_instance_valid(_hud_top_frame):
+## Top gears layout: centered at the top edge, width follows the
+## viewport (320px at 1090w). Cached on the width, so the resize
+## signal stays cheap. The gears are added to the layer BEFORE the
+## top bar, so the floating texts/buttons draw above them (the
+## long flood label's tail may reach the gears' left edge, as in
+## the approved preview — the text stays on top and legible).
+func _layout_top_gears() -> void:
+	if _top_gears == null:
 		return
-	var cx: float = 640.0 + HUD_TOP_TAB_CENTER_DX
-	_hud_top_frame.anchor_left = 0.0
-	_hud_top_frame.anchor_right = 0.0
-	_hud_top_frame.anchor_top = 0.0
-	_hud_top_frame.anchor_bottom = 0.0
-	_hud_top_frame.offset_left = cx - HUD_TOP_TAB_W * 0.5
-	_hud_top_frame.offset_right = cx + HUD_TOP_TAB_W * 0.5
-	_hud_top_frame.offset_top = 0.0
-	_hud_top_frame.offset_bottom = HUD_TOP_TAB_H
-
-
-## Bottom frame: full width, 148 tall, fixed — the build bar
-## never expands anymore (Lucky Defense: one row, no bench).
-func _position_bottom_frame() -> void:
-	if _hud_bottom_frame == null or not is_instance_valid(_hud_bottom_frame):
+	var vp: Vector2 = get_viewport().get_visible_rect().size
+	var w: float = vp.x * TOP_GEARS_W_FRAC
+	if _top_gears_w > 0.0 and is_equal_approx(w, _top_gears_w):
 		return
-	var top: float = -HUD_BOTTOM_TEX_H
-	_hud_bottom_frame.anchor_left = 0.0
-	_hud_bottom_frame.anchor_right = 1.0
-	_hud_bottom_frame.anchor_top = 1.0
-	_hud_bottom_frame.anchor_bottom = 1.0
-	_hud_bottom_frame.offset_left = 0.0
-	_hud_bottom_frame.offset_right = 0.0
-	_hud_bottom_frame.offset_top = top
-	_hud_bottom_frame.offset_bottom = top + HUD_BOTTOM_TEX_H
+	_top_gears_w = w
+	var h: float = w * TOP_GEARS_ASPECT
+	_top_gears.offset_left = -w * 0.5
+	_top_gears.offset_right = w * 0.5
+	_top_gears.offset_top = 0.0
+	_top_gears.offset_bottom = h
+
+
 func _build_hud() -> void:
 	var layer: CanvasLayer = CanvasLayer.new()
 	add_child(layer)
@@ -2601,37 +2734,45 @@ func _build_hud() -> void:
 	# and still fits the 148px bar. Do not re-add a negative trim
 	# without checking the REAL render, not the headless numbers.
 
-	# Top bar — the SAME shared bar background as the bottom bar
-	# (2026-11-30, beads round): one stylebox instance + the same
-	# three gear ornaments. HUD shrink 2026-11-30: 44 -> 40px.
-	var bar_sb: StyleBoxFlat = _hud_bar_stylebox()
-	var top: PanelContainer = PanelContainer.new()
+	# Top bar — FINAL design (2026-12-02): FULLY TRANSPARENT.
+	# No panel, no border, no trim: a bare Control holds two
+	# floating rows over the map — resource texts left, 8px below
+	# the top; buttons right, 12px below the top (4px lower than
+	# the text). The meshed 5-gear strip hangs from the top edge
+	# at the center (added to the layer FIRST, so the texts and
+	# buttons draw above it). The whole top is mouse-ignore
+	# except the buttons themselves, so field clicks pass through
+	# the empty top area.
+	_top_gears = TextureRect.new()
+	_top_gears.texture = load(TOP_GEARS_TEX) as Texture2D
+	_top_gears.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_top_gears.stretch_mode = TextureRect.STRETCH_SCALE
+	_top_gears.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_top_gears.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(_top_gears)
+	_layout_top_gears()
+	get_viewport().size_changed.connect(_layout_top_gears)
+	var top := Control.new()
 	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	top.offset_bottom = 40
-	top.add_theme_stylebox_override("panel", bar_sb)
+	top.offset_bottom = 48
+	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(top)
-	_hud_top_panel = top
-	# Frame tab (2026-12-02): first child, so it draws behind the
-	# labels and buttons; mouse-filter IGNORE so it never eats a click.
-	_hud_top_frame = _add_hud_frame(top, HUD_FRAME_TOP_TEX)
-	_position_top_frame()
-	var top_box: HBoxContainer = HBoxContainer.new()
-	top_box.add_theme_constant_override("separation", 16)
-	# z 1: above the top-level frame tab (which draws over the bar's
-	# other children — see _add_hud_frame). The tab sits in the empty
-	# middle zone, so nothing overlaps it today; this keeps it true.
-	top_box.z_index = 1
-	top.add_child(top_box)
-	# Gear-clearance spacer (illustration round 2026-11-30, widened
-	# 2026-12-01): 76px at the start of the top_box, so the mana
-	# readout starts at x=104. The gear tiles it was clearing are
-	# gone (2026-12-02 frame round), but the spacer STAYS: removing
-	# it would shift every top-bar label 76px left, and the layout
-	# (mana at x=104) is frozen. The centered frame tab starts at
-	# x=413, so it never meets the labels either way.
+	_hud_top_bar = top
+	# Left row: resource texts, 8px below the top. The 76px
+	# spacer stays (original layout: mana readout at x=104) —
+	# "원본 그대로": positions are frozen, only the bar is gone.
+	var top_left := HBoxContainer.new()
+	top_left.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	top_left.offset_top = TOP_TEXT_TOP
+	top_left.offset_bottom = TOP_TEXT_TOP + 28
+	top_left.offset_right = 900
+	top_left.add_theme_constant_override("separation", 16)
+	top_left.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_child(top_left)
 	var gear_clear: Control = Control.new()
 	gear_clear.custom_minimum_size = Vector2(76, 1)
-	top_box.add_child(gear_clear)
+	gear_clear.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_left.add_child(gear_clear)
 	_mana_label = _make_hud_label()
 	_mana_label.add_theme_color_override("font_color", DesignTokens.MANA)
 	# Ether display removed 2026-12-02 (Lucky Defense): the merchant is
@@ -2644,39 +2785,50 @@ func _build_hud() -> void:
 	_evo_label = _make_hud_label()
 	_evo_label.add_theme_color_override("font_color", DesignTokens.ETHER)
 	_wave_label = _make_hud_label()
-	top_box.add_child(_mana_label)
-	top_box.add_child(_enhance_label)
-	top_box.add_child(_gold_label)
-	top_box.add_child(_evo_label)
-	top_box.add_child(_wave_label)
-	var spacer: Control = Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top_box.add_child(spacer)
+	top_left.add_child(_mana_label)
+	top_left.add_child(_enhance_label)
+	top_left.add_child(_gold_label)
+	top_left.add_child(_evo_label)
+	top_left.add_child(_wave_label)
+	# Right row: buttons, 12px below the top (4px lower than the
+	# text). Right-aligned (ALIGNMENT_END) so they hug the right
+	# edge at any viewport width; the row is 420px wide, which
+	# fits the five buttons (~324px) with room to spare.
+	var top_right := HBoxContainer.new()
+	top_right.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	top_right.offset_left = -420
+	top_right.offset_top = TOP_BUTTONS_TOP
+	top_right.offset_bottom = TOP_BUTTONS_TOP + 32
+	top_right.alignment = BoxContainer.ALIGNMENT_END
+	top_right.add_theme_constant_override("separation", 16)
+	top_right.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_child(top_right)
 	# Speed controls (HUD rework 2026-11-30): pause / play (x1) /
 	# fast-forward (x2/x3) as drawn icons — no font glyphs involved.
 	# Replaces the old "속도 x1" cycle button; pause is new.
 	_pause_btn = _make_speed_button("pause", "일시정지", _on_pause_pressed)
 	_pause_icon = _pause_btn.get_meta("icon") as HudIcon
-	top_box.add_child(_pause_btn)
+	top_right.add_child(_pause_btn)
 	_play_btn = _make_speed_button("play", "재생 (x1)", _on_play_pressed)
 	_play_icon = _play_btn.get_meta("icon") as HudIcon
-	top_box.add_child(_play_btn)
+	top_right.add_child(_play_btn)
 	_ff_btn = _make_speed_button("ff", "빨리감기 (x2)", _on_ff_pressed)
 	_ff_icon = _ff_btn.get_meta("icon") as HudIcon
-	top_box.add_child(_ff_btn)
+	top_right.add_child(_ff_btn)
 	# Settings (HUD rework 2026-11-30): the gear emblem as the icon
 	# of a REAL button with a REAL "설정" text label — the baked text
 	# in the 36px emblem was illegible, so the label carries it now.
 	_settings_button = _make_settings_button()
-	top_box.add_child(_settings_button)
+	top_right.add_child(_settings_button)
 	# M3: quit to lobby (the attempt is discarded).
 	_quit_button = _make_button("나가기", false, HUD_FONT_SIZE)
 	_quit_button.pressed.connect(_on_quit_pressed)
-	top_box.add_child(_quit_button)
+	top_right.add_child(_quit_button)
 
 	# Boss HP bar (guide ch. 10.2/12: boss waves add a large HP bar
 	# under the HUD). Hidden unless a boss is alive on the field.
-	# HUD shrink 2026-11-30: follows the 40px top bar (was 46/54).
+	# Sits just under the floating top row (was: follows the 40px
+	# top bar before the final transparent design).
 	_boss_bar = ProgressBar.new()
 	_boss_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	_boss_bar.offset_top = 42
@@ -2705,49 +2857,27 @@ func _build_hud() -> void:
 	_message_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
 	layer.add_child(_message_label)
 
-	# Perf overlay (M1 pass criteria: draw calls < 200, FPS 30+ on low-end Android).
-	_perf_label = _make_label()
-	_perf_label.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
-	_perf_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_perf_label.position = Vector2(-260, 50)
-	_perf_label.size = Vector2(250, 30)
-	_perf_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_perf_label.add_theme_constant_override("outline_size", 4)
-	_perf_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
-	layer.add_child(_perf_label)
-
-	# Bottom bar: start wave / prep / build list.
-	# Height 148 (2026-12-01, was 106): room for the portrait mini
-	# gallery cards (~136px tall: 84px art + name + count line).
+	# Bottom bar (2026-12-02, user-approved split design): TWO
+	# tiers. Upper tier: the build row — a 148px black panel with
+	# a 2px brass rule on its field-facing (top) edge, holding the
+	# prep label + the unlocked-tower build list (horizontal
+	# scroll, one row). Lower tier: the gear strip — the
+	# transparent gear frame (gold gears only, no black bg) full
+	# width at the very bottom, natural aspect, with the image
+	# core-HP bar centered in it and the gold medal start button
+	# overlapping the bar's center. The ONLY button in the bottom
+	# is the medal (no "준비 완료" / "업그레이드" buttons — both
+	# died with the code-drawn RuneHpBar; the build cards stay —
+	# the game cannot be played without them). All four pieces
+	# are laid out by _layout_bottom_hud (follows the viewport).
 	var bottom: PanelContainer = PanelContainer.new()
 	bottom.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	bottom.offset_top = -BUILD_BAR_HEIGHT
-	# Bottom bar — the SAME shared bar background as the top bar
-	# (one stylebox instance). Frame panel first child, behind content.
-	bottom.add_theme_stylebox_override("panel", bar_sb)
+	bottom.add_theme_stylebox_override("panel", _bottom_bar_stylebox())
 	layer.add_child(bottom)
-	_hud_bottom_frame = _add_hud_frame(bottom, HUD_FRAME_BOTTOM_TEX)
-	_position_bottom_frame()
 	_build_bottom_panel = bottom
 	var bottom_box: HBoxContainer = HBoxContainer.new()
 	bottom_box.add_theme_constant_override("separation", 9)
-	# z 1: above the top-level frame panel (see _add_hud_frame) — the
-	# round buttons, build cards and labels must draw OVER the frame.
-	bottom_box.z_index = 1
 	bottom.add_child(bottom_box)
-	# Round button (2026-12-01, user-approved design): Wave Start is
-	# a brass circle with a play triangle + "웨이브 시작". Its ring
-	# used to drain with the prep timer — there is no timer anymore
-	# (Lucky Defense), so the ring stays full in prep. It stays
-	# circular — SHRINK_CENTER.
-	_start_button = RoundButton.new()
-	_start_button.title = "웨이브 시작"
-	_start_button.subtitle = ""
-	_start_button.icon_kind = "play"
-	_start_button.ring_fraction = 1.0
-	_start_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_start_button.pressed.connect(_on_start_wave_pressed)
-	bottom_box.add_child(_start_button)
 	_prep_label = _make_label()
 	_prep_label.add_theme_font_size_override("font_size", HUD_FONT_SIZE)
 	bottom_box.add_child(_prep_label)
@@ -2769,21 +2899,72 @@ func _build_hud() -> void:
 	_build_box.add_theme_constant_override("v_separation", 6)
 	_build_scroll.add_child(_build_box)
 
+	# Gear strip (bottom tier): black backing — the frame is
+	# transparent between the gears, so without it the field
+	# would show through the gaps — + the transparent gear frame
+	# itself, full width. Both mouse-ignore: the strip never
+	# blocks build-list clicks.
+	_bottom_strip = Control.new()
+	_bottom_strip.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	_bottom_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(_bottom_strip)
+	var strip_bg := ColorRect.new()
+	strip_bg.color = Color(0.03, 0.03, 0.03)
+	strip_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	strip_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bottom_strip.add_child(strip_bg)
+	_bottom_gear_frame = TextureRect.new()
+	_bottom_gear_frame.texture = load("res://assets/art/ui/gear-frame-bottom-transparent.png") as Texture2D
+	_bottom_gear_frame.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_bottom_gear_frame.stretch_mode = TextureRect.STRETCH_SCALE
+	_bottom_gear_frame.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_bottom_gear_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bottom_strip.add_child(_bottom_gear_frame)
 
-	# Rune HP bar (2026-12-01, user-approved design): the core lives
-	# bar, centered just above the bottom bar and slightly
-	# overlapping its top edge. It takes over the lives display
-	# that used to be a number in the top bar. Mouse-ignore, so it
-	# never blocks build-list clicks. Positioned by _position_rune_bar
-	# (follows the build bar height).
-	_rune_bar = RuneHpBar.new()
-	_rune_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_rune_bar.offset_left = -430
-	_rune_bar.offset_right = 430
-	_rune_bar.offset_top = -BUILD_BAR_HEIGHT - 58
-	_rune_bar.offset_bottom = -BUILD_BAR_HEIGHT + 8
-	layer.add_child(_rune_bar)
-	_rune_bar_height = BUILD_BAR_HEIGHT
+	# Image core-HP bar, centered in the gear strip (positioned
+	# by _layout_bottom_hud). Mouse-ignore, so it never blocks
+	# build-list clicks.
+	_core_bar = CoreHpBar.new()
+	_core_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_core_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(_core_bar)
+
+	# Gold medal start button, centered on the HP bar (positioned
+	# by _layout_bottom_hud). Control root + TextureRect visual +
+	# transparent Button click target (see the var comment: a
+	# TextureButton cannot shrink below its 578x561 texture).
+	# The medal image is the whole button (play triangle +
+	# "웨이브 시작" baked in).
+	# NOTE: the baked "60%" is a leftover from the prep-timer
+	# mockup — the button carries no percentage anymore, and the
+	# medal is only enabled during prep.
+	_start_button = Control.new()
+	_start_button.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_start_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var medal_tex := TextureRect.new()
+	medal_tex.texture = load("res://assets/art/ui/wave-start-button-new.png") as Texture2D
+	medal_tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	medal_tex.stretch_mode = TextureRect.STRETCH_SCALE
+	medal_tex.set_anchors_preset(Control.PRESET_FULL_RECT)
+	medal_tex.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_start_button.add_child(medal_tex)
+	_start_button_btn = Button.new()
+	var medal_empty_sb := StyleBoxEmpty.new()
+	_start_button_btn.add_theme_stylebox_override("normal", medal_empty_sb)
+	_start_button_btn.add_theme_stylebox_override("hover", medal_empty_sb)
+	_start_button_btn.add_theme_stylebox_override("pressed", medal_empty_sb)
+	_start_button_btn.add_theme_stylebox_override("focus", medal_empty_sb)
+	_start_button_btn.add_theme_stylebox_override("disabled", medal_empty_sb)
+	_start_button_btn.tooltip_text = "전투 시작"
+	_start_button_btn.focus_mode = Control.FOCUS_NONE
+	_start_button_btn.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_start_button_btn.pressed.connect(_on_start_wave_pressed)
+	_start_button_btn.mouse_entered.connect(func() -> void: _start_hovered = true)
+	_start_button_btn.mouse_exited.connect(func() -> void: _start_hovered = false)
+	_start_button.add_child(_start_button_btn)
+	layer.add_child(_start_button)
+	_layout_bottom_hud()
+	get_viewport().size_changed.connect(_layout_bottom_hud)
 
 	# Selection panel (right side, hidden until a tower is selected).
 	# Responsive: width follows the viewport (30%, clamped 320-460)
@@ -2998,15 +3179,50 @@ func _sync_speed_buttons() -> void:
 const BUILD_BAR_HEIGHT: float = 148.0
 
 
-func _position_rune_bar() -> void:
-	if _rune_bar == null:
+## Bottom HUD layout (2026-12-02, approved split design): the
+## build row (148px) sits directly above the gear strip; the
+## strip height follows the viewport width (gear frame natural
+## aspect 3264x260); the image HP bar (60% of the width) is
+## centered in the strip; the gold medal start button (150px at
+## 1280w) is centered on the bar, its bottom 4px above the
+## viewport edge. Cached on the strip height, so the resize signal
+## + the per-frame _update_hud call both stay cheap (a width
+## change moves the strip height too, so the cache covers it).
+const GEAR_FRAME_ASPECT: float = 260.0 / 3264.0
+const CORE_BAR_WIDTH_FRAC: float = 0.60
+const CORE_BAR_ASPECT: float = 273.0 / 2609.0 # cropped content
+const MEDAL_WIDTH_FRAC: float = 0.117
+const MEDAL_ASPECT: float = 561.0 / 578.0
+
+func _layout_bottom_hud() -> void:
+	if _bottom_strip == null or _core_bar == null or _start_button == null:
 		return
-	var bar: float = BUILD_BAR_HEIGHT
-	if is_equal_approx(bar, _rune_bar_height):
+	var vp: Vector2 = get_viewport().get_visible_rect().size
+	var strip_h: float = vp.x * GEAR_FRAME_ASPECT
+	if _gear_strip_h > 0.0 and is_equal_approx(strip_h, _gear_strip_h):
 		return
-	_rune_bar_height = bar
-	_rune_bar.offset_top = -bar - 58
-	_rune_bar.offset_bottom = -bar + 8
+	_gear_strip_h = strip_h
+	# Gear strip: bottom strip_h px, full width.
+	_bottom_strip.offset_top = -strip_h
+	_bottom_strip.offset_bottom = 0.0
+	# Build row: 148px directly above the strip.
+	if _build_bottom_panel != null:
+		_build_bottom_panel.offset_top = -(BUILD_BAR_HEIGHT + strip_h)
+		_build_bottom_panel.offset_bottom = -strip_h
+	# Image HP bar: 60% wide, centered in the strip.
+	var bar_w: float = vp.x * CORE_BAR_WIDTH_FRAC
+	var bar_h: float = bar_w * CORE_BAR_ASPECT
+	_core_bar.offset_left = -bar_w * 0.5
+	_core_bar.offset_right = bar_w * 0.5
+	_core_bar.offset_top = -(strip_h * 0.5 + bar_h * 0.5)
+	_core_bar.offset_bottom = -(strip_h * 0.5 - bar_h * 0.5)
+	# Medal: centered on the bar, bottom 4px above the edge.
+	var medal_w: float = clampf(vp.x * MEDAL_WIDTH_FRAC, 110.0, 170.0)
+	var medal_h: float = medal_w * MEDAL_ASPECT
+	_start_button.offset_left = -medal_w * 0.5
+	_start_button.offset_right = medal_w * 0.5
+	_start_button.offset_top = -(medal_h + 4.0)
+	_start_button.offset_bottom = -4.0
 ## HP-bar toggle, read live from GameState (default ON when there
 ## is no save yet). Applied to new spawns and to live enemies.
 func _hp_bars_on() -> bool:
@@ -3063,13 +3279,28 @@ func _update_hud() -> void:
 		_gold_label.text = "금화 %d" % gold
 	if _evo_label != null:
 		_evo_label.text = "진화석 %d" % evolution_stones
-	var total_waves: int = int(stage.get("totalWaves", 10))
-	_wave_label.text = "웨이브 %d / %d" % [maxi(wave_index, 1), total_waves] if wave_index > 0 else "웨이브 - / %d" % total_waves
-	# Lives live on the rune HP bar now (2026-12-01): it sits just
-	# above the bottom bar and shows "체력 P% · HP / 1000".
-	if _rune_bar != null:
-		_rune_bar.set_state(lives, 20, prep_time_left, phase)
-		_position_rune_bar()
+	# Stage-1 pilot: the top label shows flood progress (no wave
+	# numbers exist). Stages 2-10 keep the wave label.
+	if _is_flood_stage:
+		if _flood_total > 0:
+			var boss_txt: String = " · 보스 처치" if _final_boss_dead else (" · 보스 등장" if _final_boss_spawned else " · 보스 대기")
+			_wave_label.text = "몹 %d / %d%s" % [_flood_spawned, _flood_total, boss_txt]
+		elif phase == "prep":
+			_wave_label.text = "건설 단계"
+		else:
+			_wave_label.text = ""
+	else:
+		var total_waves: int = int(stage.get("totalWaves", 10))
+		_wave_label.text = "웨이브 %d / %d" % [maxi(wave_index, 1), total_waves] if wave_index > 0 else "웨이브 - / %d" % total_waves
+	# Lives live on the image core-HP bar now (2026-12-02): it sits
+	# in the bottom gear strip and shows "핵 HP n / 20" in core
+	# mode (Stage 1), "체력 P% · HP / 1000" on classic stages.
+	if _core_bar != null:
+		# Stage-1 pilot: the image bar shows the CORE's HP (핵 HP
+		# 20/20) instead of the old lives-as-1000 display.
+		_core_bar.core_mode = _is_flood_stage
+		_core_bar.set_state(lives, 20)
+		_layout_bottom_hud()
 	# Boss HP bar (ch. 10.2/12): shown while a boss is alive.
 	if _boss_bar != null:
 		var boss: Enemy = null
@@ -3083,23 +3314,31 @@ func _update_hud() -> void:
 		else:
 			_boss_bar.visible = false
 	if phase == "prep":
-		_prep_label.text = "건설 단계 — 타워를 골라 배치하세요" if not _build_closed else "다음 웨이브 — 시작 버튼을 누르세요"
+		if _is_flood_stage:
+			_prep_label.text = "건설 단계 — 타워를 골라 배치하세요" if not _build_closed else "시작 버튼을 누르세요"
+		else:
+			_prep_label.text = "건설 단계 — 타워를 골라 배치하세요" if not _build_closed else "다음 웨이브 — 시작 버튼을 누르세요"
 	elif phase == "fighting":
-		_prep_label.text = "전투 중 — 적 %d" % enemies.size()
+		if _is_flood_stage:
+			# Remaining = still queued + still alive. (Old formula
+			# double-counted: (_flood_total - _flood_spawned) IS
+			# spawn_events.size() for non-boss mobs, so it showed
+			# 169 remaining out of 100 — fixed 2026-12-02.)
+			_prep_label.text = "전투 중 — 적 %d · 남은 몹 %d" % [enemies.size(), spawn_events.size() + enemies.size()]
+		else:
+			_prep_label.text = "전투 중 — 적 %d" % enemies.size()
 	else:
 		_prep_label.text = ""
-	_start_button.disabled = phase != "prep"
-	# Round Wave Start button (2026-12-01): no prep timer anymore
-	# (Lucky Defense), so the rune ring stays full in prep.
-	if phase == "prep":
-		_start_button.ring_fraction = 1.0
-		_start_button.subtitle = "건설 중" if not _build_closed else ""
-	elif phase == "fighting":
-		_start_button.ring_fraction = 0.0
-		_start_button.subtitle = "전투 중"
-	else:
-		_start_button.ring_fraction = 0.0
-		_start_button.subtitle = ""
+	# Gold medal start button: enabled only in prep; greyed out
+	# once the flood starts (hover brightens, see _start_hovered).
+	if _start_button != null and _start_button_btn != null:
+		_start_button_btn.disabled = phase != "prep"
+		if _start_button_btn.disabled:
+			_start_button.modulate = Color(0.45, 0.45, 0.45)
+		elif _start_hovered:
+			_start_button.modulate = Color(1.15, 1.12, 1.05)
+		else:
+			_start_button.modulate = Color.WHITE
 	# Speed buttons: active state follows pause / speed_level.
 	_sync_speed_buttons()
 	# M2: active button cooldown (selection panel, 6-tier / hidden only).
@@ -3144,10 +3383,8 @@ func _process(delta: float) -> void:
 	# it would stay lit while the player reads the panel.
 	if _hovered_tower != null and get_viewport().gui_get_hovered_control() != null:
 		_clear_tower_hover()
-	if _perf_label != null:
-		var calls: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
-		var fps: int = int(Performance.get_monitor(Performance.TIME_FPS))
-		_perf_label.text = "FPS %d | 드로우콜 %d" % [fps, calls]
+	# No FPS / draw-call display (final HUD design 2026-12-02):
+	# the perf overlay was removed with the top bar.
 	if phase == "won" or phase == "lost":
 		_tick_effects(delta)
 		_tick_floaters(delta)
@@ -3165,7 +3402,16 @@ func _process(delta: float) -> void:
 		_tick_combat(delta)
 		_update_hud()
 		if spawn_events.is_empty() and enemies.is_empty():
-			_wave_cleared()
+			if _is_flood_stage:
+				# Flood over + field empty: the stage clears ONLY when
+				# the final boss is dead. (A leaked boss already ends
+				# the stage as a loss in _on_enemy_reached_core, so
+				# this cannot misfire on a boss that walked through.)
+				if _final_boss_dead:
+					_stage_cleared()
+			else:
+				# Classic wave clear (stages 2-10, unchanged).
+				_wave_cleared()
 	_tick_effects(delta)
 	_tick_floaters(delta)
 
@@ -3315,21 +3561,41 @@ func _tick_spawns(delta: float) -> void:
 	spawn_timer += delta
 	while not spawn_events.is_empty() and float(spawn_events[0]["time"]) <= spawn_timer:
 		var ev: Dictionary = spawn_events.pop_front()
-		_spawn_enemy(str(ev["enemyId"]), int(ev.get("pathIdx", 0)))
+		_spawn_enemy(str(ev["enemyId"]), int(ev.get("pathIdx", 0)), float(ev.get("lane", 0.0)), float(ev.get("hpScale", 1.0)), float(ev.get("speedScale", 1.0)))
+	# S8 frost (flood stage only): the old "every 5th wave" re-roll
+	# has no waves to hang on — re-roll once at 50% flood progress
+	# instead. Wave stages re-roll in _start_wave_classic.
+	if _is_flood_stage and stage.get("modifiers", []).has("frostDebuff") and not _frost_rerolled and _flood_total > 0 and _flood_spawned * 2 >= _flood_total:
+		_frost_rerolled = true
+		_roll_frost_debuff()
 
 
-func _spawn_enemy(enemy_id: String, path_idx: int = 0) -> void:
+## Flood spawn: lane + hp/speed scales come from the flood event
+## (progress-based, see _flood_scale_at); direct callers (tests,
+## split children) fall back to the current flood progress.
+func _spawn_enemy(enemy_id: String, path_idx: int = 0, lane: float = 0.0, hp_scale: float = -1.0, speed_scale: float = -1.0) -> void:
 	var edef: Dictionary = data.enemy(enemy_id)
 	if edef.is_empty():
 		return
-	var hp_scale: float = pow(float(data.balance.get("enemyHpScalePerWave", 1.31)), float(wave_index - 1))
-	# Flutter WaveService.scaledSpeed: 1 + (wave-1) * 0.045.
-	var speed_scale: float = 1.0 + float(wave_index - 1) * float(data.balance.get("enemySpeedScalePerWave", 0.045))
+	if hp_scale < 0.0 or speed_scale < 0.0:
+		var sc: Vector2 = _current_scale()
+		hp_scale = sc.x
+		speed_scale = sc.y
 	var wpts: Array = path_world
 	if path_idx >= 0 and path_idx < path_worlds.size():
 		wpts = path_worlds[path_idx]
 	var enemy: Enemy = Enemy.new()
+	# Pilot-only lane clamp: the wide ribbon takes lanes to ±1.2;
+	# other stages keep the old ±0.85 clamp.
+	enemy.lane_offset = clampf(lane, -1.2, 1.2) if _is_flood_stage else clampf(lane, -0.85, 0.85)
+	enemy.choke_from_frac = CHOKE_FROM_FRAC
+	enemy.choke_to_frac = CHOKE_TO_FRAC
 	enemy.setup(edef, wpts, hp_scale, speed_scale)
+	if _is_flood_stage:
+		if bool(edef.get("isBoss", false)):
+			_final_boss_spawned = true
+		else:
+			_flood_spawned += 1
 	# HP-bar toggle (ch. 33): a spawn while the toggle is off starts
 	# with its bar hidden (normal mobs only — bosses never hide).
 	enemy.set_hp_bar_visible(_hp_bars_on())
@@ -3340,6 +3606,11 @@ func _spawn_enemy(enemy_id: String, path_idx: int = 0) -> void:
 	enemy.died.connect(_on_enemy_died)
 	enemy.damage_dealt.connect(_on_enemy_damage_dealt)
 	add_child(enemy)
+	# Stage-1 pilot ONLY (2026-12-02, user): mobs x0.7 so ~100 of
+	# them fill the wide path side-to-side instead of one big file.
+	# Node scale only — HP/speed/range math is untouched.
+	if _is_flood_stage:
+		enemy.scale = Vector3.ONE * FLOOD_MOB_SCALE
 	enemy.position = wpts[0]
 	enemies.append(enemy)
 	if bool(edef.get("isBoss", false)):
@@ -3378,9 +3649,22 @@ func _split_spawn_count(count: int, n_paths: int) -> Array:
 	return shares
 
 
+## Start button: Stage 1 starts the FLOOD; stages 2-10 start
+## the next WAVE (classic flow, unchanged from 0078fde).
 func start_wave(early_bonus: int = -1) -> void:
 	if phase != "prep":
 		return
+	if _is_flood_stage:
+		_start_flood()
+	else:
+		_start_wave_classic(early_bonus)
+
+
+## Classic wave start (stages 2-10, unchanged from 0078fde):
+## one wave def at a time, split across entrances, S8 frost
+## re-roll every 5th wave. Build still closes at the first start
+## (Lucky Defense) and never reopens.
+func _start_wave_classic(early_bonus: int = -1) -> void:
 	# Lucky Defense (2026-12-02): no early-start bonus anymore —
 	# there is no prep timer to be early against. The parameter
 	# stays so existing callers (tests) keep compiling.
@@ -3435,9 +3719,206 @@ func start_wave(early_bonus: int = -1) -> void:
 	_update_hud()
 
 
+func _start_flood() -> void:
+	# Lucky Defense (2026-12-02): no early-start bonus anymore —
+	# there is no prep timer to be early against.
+	# Pressing start CLOSES the build phase for the rest of the
+	# stage — no more construction after this. One start per stage.
+	# NO WAVES: this starts the FLOOD (see _build_flood_queue) —
+	# mobs pour in continuously until the final boss, who walks in
+	# last and alone. wave_index is set to 1 only as a "started"
+	# marker for old callers; nothing counts waves anymore.
+	_build_closed = true
+	_cancel_placing()
+	_refresh_build_list()
+	wave_index = 1
+	phase = "fighting"
+	spawn_timer = 0.0
+	wave_time = 0.0 # combat clock (cooldowns/buffs are wave_time-based)
+	_atk_buff_until = 0.0
+	# Phase 2: per-tower state resets (self-accel stacks,
+	# summon cooldowns, curse-pulse timers are all wave_time-based).
+	_self_accel.clear()
+	_summon_cooldowns.clear()
+	_curse_pulse.clear()
+	_flood_spawned = 0
+	_final_boss_spawned = false
+	_final_boss_dead = false
+	_frost_rerolled = false
+	_build_flood_queue()
+	# S8 frost: roll at flood start (the old wave-5 roll is gone);
+	# it re-rolls once more at 50% progress (see _tick_spawns).
+	if stage.get("modifiers", []).has("frostDebuff"):
+		_roll_frost_debuff()
+	sound.play("wave_start")
+	_update_hud()
+
+
+## Flood progress (0..1): non-boss mobs spawned / planned.
+func _flood_progress() -> float:
+	if _flood_total <= 0:
+		return 0.0
+	return clampf(float(_flood_spawned) / float(_flood_total), 0.0, 1.0)
+
+
+## HP/speed scale at a flood progress: the old per-wave scale
+## (enemyHpScalePerWave^(wave-1), speed 1+(wave-1)*0.045) with the
+## wave number replaced by progress across the stage — early mobs
+## are wave-1 weak, the final boss is final-wave strong. Returns
+## Vector2(hp_scale, speed_scale). S1 PILOT: flood mobs AND the
+## final boss cap at FLOOD_SCALE_CAP_WAVE (x1.19) — a full 1.09^9
+## (x2.17) flood is not clearable by T1 towers (measured: the
+## upgraded test field lost with 70 kills at cap 4, and the boss
+## reached the core with ~1100 HP left at full scale even walking
+## at x0.35 speed).
+func _flood_scale_at(progress: float, cap_wave: float = FLOOD_SCALE_CAP_WAVE) -> Vector2:
+	var total_waves: float = float(maxi(1, int(stage.get("totalWaves", 10))))
+	var eff_wave: float = minf(1.0 + clampf(progress, 0.0, 1.0) * (total_waves - 1.0), cap_wave)
+	var hp_scale: float = pow(float(data.balance.get("enemyHpScalePerWave", 1.09)), eff_wave - 1.0)
+	var speed_scale: float = (1.0 + (eff_wave - 1.0) * float(data.balance.get("enemySpeedScalePerWave", 0.045))) * FLOOD_SPEED_MULT
+	return Vector2(hp_scale, speed_scale)
+
+
+## Current scale for a direct spawn (tests, split children):
+## flood progress scale on the pilot stage, wave scale elsewhere.
+func _current_scale() -> Vector2:
+	if _is_flood_stage:
+		return _flood_scale_at(_flood_progress())
+	var hp: float = pow(float(data.balance.get("enemyHpScalePerWave", 1.09)), float(maxi(0, wave_index - 1)))
+	var spd: float = 1.0 + float(maxi(0, wave_index - 1)) * float(data.balance.get("enemySpeedScalePerWave", 0.045))
+	return Vector2(hp, spd)
+
+
+## Flood target: S1 ~100 mobs, later stages 300-500 (draft §3).
+## The raw wave defs hold more than that (S1 185, S10 1147
+## non-boss), so the queue is stride-sampled down to target —
+## the mix of archetypes is preserved, nothing is invented.
+func _flood_target_total(stage_n: int, nonboss_total: int) -> int:
+	if stage_n <= 1:
+		return 100
+	return clampi(nonboss_total, 300, 500)
+
+
+## Build the flood queue from the stage's wave defs (waves.json
+## is kept as the composition source — no new data file):
+##  * every non-boss spawn, in wave order (weak first), is one
+##    queue entry; the queue is then stride-sampled to the target.
+##  * stage 2+ mixes in elite variants (~1 in 12, deterministic):
+##    an existing "<id>-elite" def replaces the base mob — the
+##    sheet-patch elite numbers (hp x2.4, reward x2) are reused,
+##    no new elite system. Stage 1 has no elites.
+##  * mid bosses are DROPPED (never spawned, never grant stones).
+##  * the final boss (highest waveIndex boss def) is appended
+##    LAST, alone, after a short delay.
+##  * spawns are scheduled in bursts of FLOOD_BURST_SIZE every
+##    FLOOD_BURST_INTERVAL seconds, spread over FLOOD_LANES and
+##    split across entrances (same 60:40 / 50:30:20 shares as the
+##    old wave split; secondary entrances start 2.5s late).
+func _build_flood_queue() -> void:
+	spawn_events.clear()
+	var stage_id: String = str(stage.get("id", "stage-1"))
+	var stage_n: int = int(str(stage_id).trim_prefix("stage-"))
+	var wdefs: Array = data.waves_for_stage(stage_id)
+	var ids: Array = []
+	var boss_id: String = ""
+	var boss_wave: int = -1
+	for w in wdefs:
+		var wi: int = int(w.get("waveIndex", 0))
+		for group in w.get("spawns", []):
+			var eid: String = str(group.get("enemyId", ""))
+			if eid.is_empty():
+				continue
+			if bool(data.enemy(eid).get("isBoss", false)):
+				if wi > boss_wave:
+					boss_wave = wi
+					boss_id = eid
+				continue # mid bosses (and the final boss here) are not flood mobs
+			for i in range(int(group.get("count", 0))):
+				ids.append(eid)
+	_final_boss_id = boss_id
+	# Elite mixing (stage 2+ only): deterministic ~1-in-12 swap to
+	# the existing "-elite" def of the same anchor, when one exists.
+	if stage_n >= 2:
+		for i in range(ids.size()):
+			if i % 12 == 5:
+				var elite_id: String = str(ids[i]) + "-elite"
+				if not data.enemy(elite_id).is_empty():
+					ids[i] = elite_id
+	var target: int = _flood_target_total(stage_n, ids.size())
+	var sampled: Array = []
+	if ids.size() <= target:
+		sampled = ids.duplicate()
+	else:
+		for j in range(target):
+			sampled.append(ids[int(float(j) * float(ids.size()) / float(target))])
+	_flood_total = sampled.size()
+	var n_paths: int = maxi(1, path_worlds.size())
+	var burst_n: int = 0
+	for j in range(sampled.size()):
+		if j % FLOOD_BURST_SIZE == 0:
+			burst_n += 1
+	var bi: int = 0
+	var idx: int = 0
+	while idx < sampled.size():
+		var group_ids: Array = sampled.slice(idx, mini(idx + FLOOD_BURST_SIZE, sampled.size()))
+		var t_base: float = float(bi) * _flood_burst_interval
+		var shares: Array = _split_spawn_count(group_ids.size(), n_paths) if n_paths > 1 else [group_ids.size()]
+		var gi: int = 0
+		for pi in range(n_paths):
+			var share: int = int(shares[pi]) if pi < shares.size() else 0
+			var pdelay: float = 0.0 if pi == 0 else SECONDARY_SPAWN_DELAY
+			for k in range(share):
+				var eid2: String = str(group_ids[gi])
+				gi += 1
+				var prog: float = float(idx + gi - 1) / float(maxi(1, sampled.size()))
+				var sc: Vector2 = _flood_scale_at(prog)
+				spawn_events.append({"time": t_base + pdelay, "enemyId": eid2, "pathIdx": pi, "lane": float(FLOOD_LANES[(idx + gi - 1) % FLOOD_LANES.size()]), "hpScale": sc.x, "speedScale": sc.y})
+		idx += group_ids.size()
+		bi += 1
+	# Final boss: last, alone, on the main entrance.
+	if not _final_boss_id.is_empty():
+		var boss_sc: Vector2 = _flood_scale_at(1.0) # capped like the flood (x1.19): a T1 field cannot kill the full-scale boss (x2.17, ~1955 HP) inside one walk
+		var last_t: float = float(maxi(0, burst_n - 1)) * _flood_burst_interval
+		spawn_events.append({"time": last_t + FLOOD_BOSS_DELAY, "enemyId": _final_boss_id, "pathIdx": 0, "lane": 0.0, "hpScale": boss_sc.x, "speedScale": boss_sc.y * FLOOD_BOSS_SPEED_MULT})
+	spawn_events.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["time"]) < float(b["time"]))
+
+
+## Stage clear (no-wave flood, Stage 1 pilot only): the final
+## boss is dead and the field is empty. There is NO wave-clear
+## bonus anymore (no waves, no clearBonusBase/PerWave mana) and NO
+## campaign checkpoint — the stage is a standalone run. What
+## persists is the skill tree (gold was banked per kill) + the
+## cleared-stage unlock. The overlay reports the run's kills and gold.
+func _stage_cleared() -> void:
+	# 6-A dummies never survive the stage — clean them here so
+	# they can't leak into the next stage.
+	_clear_dummies()
+	_clear_zones()
+	_clear_chasers()
+	phase = "won"
+	sound.play("clear_fanfare")
+	_show_overlay(true, "스테이지 클리어!", "모든 몹을 처치했습니다. 처치 %d · 금화 %d" % [kills, gold])
+	# Sequential unlock stays: clearing records the stage so the
+	# next one opens. No field/mana/ether is carried anywhere.
+	if _gs != null and _gs.has_method("mark_stage_cleared"):
+		_gs.call("mark_stage_cleared", str(stage.get("id", "stage-1")))
+	_update_hud()
+
+
+## Wave clear (stages 2-10, classic flow from 0078fde): per-wave
+## mana bonus, back to prep between waves; on the final wave the
+## stage is won. The ONLY change from 0078fde is the checkpoint:
+## carryover is removed globally, so a final-wave clear records
+## the unlock (mark_stage_cleared) and carries NOTHING.
+## On the Stage-1 pilot this just forwards to _stage_cleared
+## (scripted-clear callers use it to force a clear).
 func _wave_cleared() -> void:
+	if _is_flood_stage:
+		_final_boss_dead = true
+		_stage_cleared()
+		return
 	# 6-A dummies never survive the wave — clean them here (and on
-	# stage clear) so they can't leak into the checkpoint.
+	# stage clear) so they can't leak into the next stage.
 	_clear_dummies()
 	# Phase 2: zones and chasers are wave-scoped; per-wave resource
 	# (resourcePerWave on field towers — 5-D's was deleted per 결-12,
@@ -3462,22 +3943,10 @@ func _wave_cleared() -> void:
 		# Stage-clear fanfare.
 		sound.play("clear_fanfare")
 		_show_overlay(true, "스테이지 클리어!", "%d웨이브를 모두 막아냈습니다. 보너스 +%d 마력석" % [int(stage.get("totalWaves", 10)), bonus])
-		# M3: save the campaign checkpoint (field towers, currency)
-		# — the next stage carries over. Reinforcement levels ride
-		# along in a parallel array so a +N tower stays +N after
-		# carryover. benchTowerIds / benchTowerEnhance are written
-		# empty now (no bench) but restore still reads them, so
-		# older saves keep their carried towers.
-		if _gs != null and _gs.has_method("set_checkpoint"):
-			var field_ids: Array = []
-			var field_enh: Array = []
-			for cell in field.keys():
-				field_ids.append(str(field[cell].def.get("id", "")))
-				field_enh.append(int(field[cell].enhance_level))
-			# Lucky Defense: no bench anymore — bench ids/enhance are
-			# empty; field towers carry over (placed again from the
-			# build list next stage). Recipes are gone too.
-			_gs.call("set_checkpoint", str(stage.get("id", "stage-1")), field_ids, [], mana, ether, {}, field_enh, enhance_stones, [])
+		# Carryover REMOVED (2026-12-02, global): the clear only
+		# records the unlock — no field/mana/ether is carried.
+		if _gs != null and _gs.has_method("mark_stage_cleared"):
+			_gs.call("mark_stage_cleared", str(stage.get("id", "stage-1")))
 	else:
 		phase = "prep"
 		prep_time_left = 0.0 # ready between waves (no timer)
@@ -3529,26 +3998,40 @@ func _on_enemy_died(enemy: Enemy) -> void:
 		gold = int(_gs.get("gold"))
 	else:
 		gold += gold_gain
-	# 강화석 (2026-11-25): boss kills only — mid boss 1, stage-final
-	# boss 2 (def stoneDrop). The same kill also grants 진화석
-	# (Lucky Defense, same 1/2 split) for skill-tree unlocks.
+	# 강화석/진화석 — STAGE-1 PILOT vs CLASSIC:
+	# * Flood (S1): ONLY the final boss grants stones — +2
+	#   (SkillTreeData.EVOLUTION_STONES_FINAL_BOSS). Mid bosses
+	#   never spawn, so a mid-boss kill (e.g. a direct test kill)
+	#   grants NOTHING. >>> ECONOMY CHANGE (S1 ONLY): a stage
+	#   yields 2 evolution stones, down from 3 (mid 1 + final 2).
+	#   Stages 2-10 keep 3 (mid 1 + final 2). <<<
+	# * Classic (S2-10): boss kills grant stoneDrop (mid 1, final 2).
 	if bool(enemy.def.get("isBoss", false)):
-		var stones: int = int(enemy.def.get("stoneDrop", 1))
-		enhance_stones += stones
-		if _gs != null and _gs.has_method("add_evolution_stones"):
-			_gs.call("add_evolution_stones", stones)
-			evolution_stones = int(_gs.get("evolution_stones"))
+		var stones: int = 0
+		if _is_flood_stage:
+			var is_final: bool = str(enemy.def.get("id", "")) == _final_boss_id or (int(enemy.def.get("stoneDrop", 0)) == SkillTreeData.EVOLUTION_STONES_FINAL_BOSS and _final_boss_id.is_empty())
+			if is_final:
+				_final_boss_dead = true
+				stones = SkillTreeData.EVOLUTION_STONES_FINAL_BOSS
 		else:
-			evolution_stones += stones
-		_show_message("보스 처치! 강화석 +%d · 진화석 +%d" % [stones, stones])
+			stones = int(enemy.def.get("stoneDrop", 1))
+		if stones > 0:
+			enhance_stones += stones
+			if _gs != null and _gs.has_method("add_evolution_stones"):
+				_gs.call("add_evolution_stones", stones)
+				evolution_stones = int(_gs.get("evolution_stones"))
+			else:
+				evolution_stones += stones
+			_show_message("보스 처치! 강화석 +%d · 진화석 +%d" % [stones, stones])
 	sound.play_death(bool(enemy.def.get("isBoss", false)), bool(enemy.def.get("flying", false)), str(enemy.def.get("archetype", "basic")))
 	_spawn_hit_effect(enemy.global_position + Vector3(0, 0.6, 0), DesignTokens.BRASS_LIGHT, 1.0 if not bool(enemy.def.get("isBoss", false)) else 2.2)
 	# Split trait: spawn 2 basic slimes at the same path position.
 	if "split" in enemy.def.get("traits", []) and not bool(enemy.def.get("isBoss", false)):
 		for i in range(2):
 			var edef: Dictionary = data.enemy("e-s1-basic")
-			var hp_scale: float = pow(float(data.balance.get("enemyHpScalePerWave", 1.31)), float(wave_index - 1))
-			var speed_scale: float = 1.0 + float(wave_index - 1) * float(data.balance.get("enemySpeedScalePerWave", 0.045))
+			var sc2: Vector2 = _current_scale()
+			var hp_scale: float = sc2.x
+			var speed_scale: float = sc2.y
 			var child: Enemy = Enemy.new()
 			# M4: split children keep the PARENT's route — a slime
 			# splitting on entrance 2 must not teleport to the main path.
@@ -3567,6 +4050,18 @@ func _on_enemy_died(enemy: Enemy) -> void:
 
 func _on_enemy_reached_core(enemy: Enemy) -> void:
 	enemies.erase(enemy)
+	# Stage-1 pilot: the final boss IS the stage — if it reaches
+	# the core, the stage is lost at once (it cannot "leak" and
+	# still clear). Classic stages keep -1 life for every mob,
+	# boss included.
+	if _is_flood_stage and bool(enemy.def.get("isBoss", false)):
+		lives = 0
+		phase = "lost"
+		sound.play("stage_fail")
+		_show_overlay(false, "스테이지 실패", "최종 보스가 핵을 함락시켰습니다")
+		enemy.queue_free()
+		_update_hud()
+		return
 	# Flutter: every enemy that reaches the core costs exactly 1 life
 	# (the old boss=5 rule is gone with the 6-A shield rework).
 	lives -= 1
@@ -3577,7 +4072,7 @@ func _on_enemy_reached_core(enemy: Enemy) -> void:
 		lives = 0
 		phase = "lost"
 		sound.play("stage_fail")
-		_show_overlay(false, "스테이지 실패", "핵이 함락되었습니다. 웨이브 %d에서 패배" % wave_index)
+		_show_overlay(false, "스테이지 실패", "핵이 함락되었습니다")
 	_update_hud()
 
 
@@ -4680,9 +5175,11 @@ func _place_tower_at(cell: Vector2i) -> bool:
 		return false
 	var tower: Tower = Tower.new()
 	tower.setup(placing_def, cell)
-	# Campaign carryover: a carried unit keeps its reinforcement level.
-	tower.enhance_level = _take_carried_enhance(tid)
 	add_child(tower)
+	# Stage-1 pilot ONLY (2026-12-02, user): towers x0.8.
+	# Node scale only — range/damage math is untouched.
+	if _is_flood_stage:
+		tower.scale = Vector3.ONE * FLOOD_TOWER_SCALE
 	tower.position = cell_to_world(cell)
 	field[cell] = tower
 	# Gallery unlock: a built tower counts as obtained.
@@ -4875,28 +5372,7 @@ func _rebuild_build_list() -> void:
 			"node_id": tid_s, "tower_id": tid_s, "def": tdef,
 			"capacity": _skill_max_units(tid_s),
 		})
-	# Campaign carryover: a carried tower whose node is NOT unlocked
-	# (older save) is still owned — list it with its carried count
-	# as capacity so it can be placed again.
-	var seen: Dictionary = {}
-	for e in _build_list:
-		seen[str(e.get("tower_id", ""))] = true
-	for c in _carried:
-		var tid2: String = str(c.get("id", ""))
-		if tid2.is_empty() or seen.has(tid2):
-			continue
-		var tdef2: Dictionary = data.tower(tid2)
-		if tdef2.is_empty():
-			continue
-		seen[tid2] = true
-		var carried_n: int = 0
-		for c2 in _carried:
-			if str(c2.get("id", "")) == tid2:
-				carried_n += 1
-		_build_list.append({
-			"node_id": tid2, "tower_id": tid2, "def": tdef2,
-			"capacity": maxi(_skill_max_units(tid2), carried_n),
-		})
+	# No carryover: the list is exactly the skill-tree unlocks.
 
 
 ## Build-list card frame: selected (gold) / exhausted (dim) / normal.
@@ -5051,15 +5527,6 @@ func _on_build_card_pressed(tower_id: String) -> void:
 	_update_range_aura()
 	_refresh_build_list()
 
-
-## Take one carried unit's reinforcement level for a placement.
-func _take_carried_enhance(tower_id: String) -> int:
-	for i in range(_carried.size()):
-		if str(_carried[i].get("id", "")) == tower_id:
-			var lv: int = int(_carried[i].get("enhance", 0))
-			_carried.remove_at(i)
-			return lv
-	return 0
 
 
 ## TEST ONLY: grant the six T1 tree towers in memory (never saved)
@@ -5562,11 +6029,55 @@ func _est_visible(n: Node3D, in_tree: bool) -> bool:
 ## no wave could ever be played, and the smoke test could not
 ## exercise combat at all. Real play still starts locked —
 ## see the FRESH-SAVE GAP note in the Lucky Defense block.
+## Best-coverage free slot for a tower of the given range: the
+## slot whose range covers the most main-path waypoints NOT already
+## covered by a placed tower — so towers SPREAD along the path
+## (entrance leg included) instead of clustering on the single
+## best slot. A slot wedged between two legs of a serpentine
+## covers both. First-free-slot placement clusters every tower
+## at the entrance and cannot hold a flood — tests and
+## debug_simulate use this.
+func _best_coverage_slot(range_tiles: float) -> Vector2i:
+	var covered: Dictionary = {}
+	for cell in field.keys():
+		var t: Tower = field[cell]
+		if not is_instance_valid(t):
+			continue
+		var tw: Vector3 = cell_to_world(cell)
+		var tr: float = float(t.def.get("range", 3.0)) * TILE
+		for i in range(path_world.size()):
+			if tw.distance_to(path_world[i] as Vector3) <= tr:
+				covered[i] = true
+	var best: Vector2i = Vector2i(-1, -1)
+	var best_new: int = -1
+	var best_total: int = -1
+	for y in range(rows):
+		for x in range(cols):
+			var cell: Vector2i = Vector2i(x, y)
+			if not is_slot_cell(cell) or field.has(cell):
+				continue
+			var w: Vector3 = cell_to_world(cell)
+			var n_new: int = 0
+			var n_total: int = 0
+			for i in range(path_world.size()):
+				if w.distance_to(path_world[i] as Vector3) <= range_tiles * TILE:
+					n_total += 1
+					if not covered.has(i):
+						n_new += 1
+			if n_new > best_new or (n_new == best_new and n_total > best_total):
+				best_new = n_new
+				best_total = n_total
+				best = cell
+	return best
+
+
 func debug_simulate() -> Dictionary:
 	if _build_list.is_empty():
 		_debug_grant_tier1()
 	# Place one of each unlocked tower (capacity 1 each at Lv 0),
-	# up to 3 towers, on the first free slots.
+	# up to 3 towers, on best-coverage slots (see
+	# _best_coverage_slot — first-free-slot clusters at the
+	# entrance and cannot hold a flood).
 	var placed_n: int = 0
 	for entry in _build_list.duplicate():
 		if placed_n >= 3:
@@ -5577,16 +6088,8 @@ func debug_simulate() -> Dictionary:
 		placing_def = entry.get("def", {})
 		_build_placing = true
 		_build_selected_id = tid
-		for y in range(rows):
-			var done: bool = false
-			for x in range(cols):
-				var cell: Vector2i = Vector2i(x, y)
-				if is_slot_cell(cell) and not field.has(cell):
-					if _place_tower_at(cell):
-						placed_n += 1
-						done = true
-						break
-			if done:
-				break
+		var cell: Vector2i = _best_coverage_slot(float((entry.get("def", {}) as Dictionary).get("range", 3.0)))
+		if cell != Vector2i(-1, -1) and _place_tower_at(cell):
+			placed_n += 1
 	_cancel_placing()
 	return {"mana": mana, "bench": 0, "field": field.size(), "wave": wave_index, "phase": phase, "gold": gold, "evolution_stones": evolution_stones}

@@ -3,8 +3,13 @@ extends Node
 ## NOTE: no `class_name` here on purpose — the script IS the autoload
 ## registered as GameState in project.godot, and a class_name with the
 ## same name would hide/collide with the autoload singleton.
-## Stage unlocks, campaign checkpoint (carryover to the next stage),
-## discovered recipes.
+## Stage unlocks (sequential — clearing a stage unlocks the next),
+## discovered recipes. CAMPAIGN CARRYOVER REMOVED (2026-12-02,
+## Lucky Defense §8): each stage is a standalone run. The
+## "checkpoint" dict is kept ONLY so old saves still load — it is
+## never written with field data and never restored. What persists
+## across stages is the skill tree (unlocks/upgrades, gold,
+## evolution stones) plus cleared_stages.
 ## Persisted as JSON in user://save.json. A corrupt or missing file
 ## falls back to defaults and never crashes.
 
@@ -18,10 +23,9 @@ var obtained_towers: Dictionary = {} # towerId -> true (summoned or fused at lea
 ## Tier upgrades (Dark Merchant, 2026-11-26): per-tier GLOBAL bonus
 ## levels bought in the merchant's 업그레이드 section — tiers 1-6 x
 ## two tracks ("attack" +5% damage/level, "speed" +5% attack speed/
-## level, applied to ALL towers of that tier). Campaign-wide: they
-## persist across stages via the checkpoint and through save/load; a
-## new game (non-carryover stage launch) resets them to 0. Battle
-## keeps the live copy and syncs it here on every purchase.
+## level, applied to ALL towers of that tier). They persist across
+## stages through save/load (own save key, NOT the checkpoint —
+## the checkpoint/carryover is gone since 2026-12-02).
 var tier_upgrades: Dictionary = {"attack": [0, 0, 0, 0, 0, 0], "speed": [0, 0, 0, 0, 0, 0]}
 ## Lucky Defense skill tree (2026-12-02, worker A). Saved under the
 ## "skill_tree" key: {"unlocked": [tower ids], "upgrades": {tower id:
@@ -31,8 +35,10 @@ var tier_upgrades: Dictionary = {"attack": [0, 0, 0, 0, 0, 0], "speed": [0, 0, 0
 ## stones). Rules live in SkillTreeData (data/skill_tree.json is
 ## the shared contract). Gold is the lobby meta currency (per-kill
 ## income is the combat worker's job — see
-## SkillTreeData.GOLD_PER_KILL); evolution stones come from boss
-## kills (mid boss 1, final boss 2) — plus 2 starting stones
+## SkillTreeData.GOLD_PER_KILL); evolution stones come from the
+## FINAL boss kill only (+2 per stage; mid bosses are gone, so
+## the old mid 1 + final 2 = 3 per stage is now 2) — plus
+## 2 starting stones
 ## (2026-12-02, user decision: a new save with 0 stones could
 ## never unlock a tower or reach a boss — deadlock). A save that
 ## loads with 0 unlocks AND 0 stones gets the starting stones too
@@ -207,41 +213,32 @@ func launch_stage(id: String) -> bool:
 	if not is_stage_built(id):
 		return false
 	selected_stage = id
+	# No carryover (2026-12-02): every stage starts empty, even
+	# the stage right after a clear. An old save's checkpoint is
+	# ignored — start_with_carryover is always false now.
 	start_with_carryover = false
-	if not checkpoint.is_empty():
-		var cleared_id: String = str(checkpoint.get("clearedStageId", ""))
-		var next_n: int = stage_number(cleared_id) + 1
-		if id == "stage-%d" % next_n:
-			start_with_carryover = true
 	save_game()
 	return true
 
 
-func set_checkpoint(cleared_stage_id: String, field_ids: Array, bench_ids: Array, mana: int, ether: int, recipes: Dictionary, field_enhance: Array = [], enhance_stones: int = 0, bench_enhance: Array = []) -> void:
-	var next_cleared: Array = cleared_stages.duplicate()
-	if not next_cleared.has(cleared_stage_id):
-		next_cleared.append(cleared_stage_id)
-	cleared_stages = next_cleared
-	checkpoint = {
-		"clearedStageId": cleared_stage_id,
-		"fieldTowerIds": field_ids.duplicate(),
-		"fieldTowerEnhance": field_enhance.duplicate(),
-		"benchTowerIds": bench_ids.duplicate(),
-		# Bench stacks are saved EXPANDED (id repeated N times) with
-		# a parallel level array, so restore re-stacks them exactly.
-		# Older saves lack this key -> bench restores at +0.
-		"benchTowerEnhance": bench_enhance.duplicate(),
-		"manaStone": mana,
-		"ether": ether,
-		"enhanceStone": enhance_stones,
-		# Tier upgrades ride the checkpoint (read from this node's
-		# own member — battle syncs it here on every purchase and
-		# on stage start, so no new parameter is needed).
-		"tierUpgrades": tier_upgrades.duplicate(true),
-		"discoveredRecipes": recipes.keys(),
-		"clearedStages": cleared_stages.duplicate(),
-	}
+## Record a stage clear (sequential unlock only). Called by battle
+## when the final boss dies. No field/mana/ether is recorded —
+## nothing carries to the next stage.
+func mark_stage_cleared(cleared_stage_id: String) -> void:
+	if cleared_stage_id.is_empty():
+		return
+	if not cleared_stages.has(cleared_stage_id):
+		cleared_stages.append(cleared_stage_id)
+	checkpoint = {}
 	save_game()
+
+
+## DEPRECATED (carryover removed 2026-12-02): kept only so old
+## callers/tests keep compiling. It now records the clear and
+## DISCARDS the field/bench/currency arguments — nothing is
+## carried to the next stage. New code calls mark_stage_cleared.
+func set_checkpoint(cleared_stage_id: String, field_ids: Array = [], bench_ids: Array = [], mana: int = 0, ether: int = 0, recipes: Dictionary = {}, field_enhance: Array = [], enhance_stones: int = 0, bench_enhance: Array = []) -> void:
+	mark_stage_cleared(cleared_stage_id)
 
 
 func unlock_recipe(result_id: String) -> void:

@@ -1,10 +1,10 @@
 class_name SkillTreeView
 extends Control
-## Renders the Lucky Defense skill tree (SkillTreeData) as a wide
-## scrollable mind-map: center 유저, left 마법·정령, right 현대공학.
+## Renders the Lucky Defense skill tree (SkillTreeData) as a compact
+## mind-map: center 유저, left 마법·정령, right 현대공학.
 ## Connection lines are drawn in _draw(); tower nodes are circular
 ## Buttons (hover AND click show the info line — PC-first, Steam).
-## Upgrade boxes (파워+ / 공격속도+ or 공격범위+ / 용량+, each 1/3)
+## Upgrade boxes (파워 / 공격속도 or 공격범위 / 용량, each 1/3)
 ## sit on the midpoint of every tower-to-tower edge, including the
 ## 화염 기계 merge edge. STATE (2026-12-02, worker A): the lobby
 ## calls apply_state() with the GameState snapshot, and the view
@@ -12,102 +12,214 @@ extends Control
 ## shows the real upgrade levels in the edge boxes, and a status
 ## label under each node. The view itself never spends anything —
 ## unlocks/upgrades go through GameState from the lobby.
+##
+## FIT (2026-12-02, skill-window UI): the whole 34-node tree fits
+## one screen with NO scrolling. The layout is a compact grid
+## (BASE_SIZE 1100x288, node 40px, magic pitch 128 / eng pitch
+## 100, row pitch 54) derived from the lane ORDER only — the
+## diagram's 3400x960 coordinates are not used here (they live in
+## SkillTreeData for the reference diagram). The grid is sized to
+## the panel's real tree area (measured 1128x278 at 1280x720 —
+## the panel chrome takes the rest), and on resize the view scales
+## the grid down to fit its rect (scale <= 1, centered), so the
+## tree never clips even when the lobby's detail line grows to 3
+## lines. Lane headers were dropped in the compact layout (no
+## room between the 54px rows); the lane name + track still show
+## in the info line on hover/click. The two footer lines are
+## joined into one 8px line for the same reason.
+##
+## BLIND / REVEAL (2026-12-02, skill-window UI): a node is visible
+## only when its status is not "locked" — i.e. all its prereqs are
+## COMPLETED (all 3 tracks 3/3). Lane-first nodes (no prereqs) are
+## visible from the start. A hidden node draws nothing: no button,
+## no status label, no connecting line, no edge upgrade box (an
+## edge shows only when BOTH its endpoints are visible). What the
+## user sees is exactly the currently unlockable + already
+## completed nodes.
 
 signal node_chosen(node: Dictionary)
 signal node_hovered(node: Dictionary)
 
-const NODE_SIZE := 96.0
+## Compact grid (design units — see _relayout for the fit scale).
+const BASE_SIZE := Vector2(1100, 288)
+const NODE_SIZE := 40.0
 const NODE_R := NODE_SIZE * 0.5
 const LINE_COLOR := Color(0.62, 0.62, 0.62)
-const HUB_SIZE := 90.0
+const HUB_SIZE := 48.0
+const USER_SIZE := 64.0
+const MAGIC_PITCH := 128.0
+const ENG_PITCH := 100.0
+const ROW_PITCH := 54.0
+const TOP_Y := 24.0
+const ENG_ROW_OFFSET := 26.0
+const CENTER_X := 550.0
+const CENTER_Y := 132.0
+const MAGIC_HUB_X := 486.0
+const ENG_HUB_X := 614.0
+const MAGIC_COL0_X := 434.0
+const ENG_COL0_X := 666.0
+## Eng lanes fan out: each lane's first node sits 18px further
+## right than the one above it. Without the fan, the hub -> first
+## node lines to the lower eng lanes would be nearly vertical and
+## cross the first nodes of the lanes above (all eng first nodes
+## share one column, only ~38px from the hub).
+const ENG_LANE_DX := 16.0
 
-var _lines: Array = [] # Array of [from: Vector2, to: Vector2]
+var _lines: Array = [] # Array of {a, b, from_tower, to_tower, visible}
 var _nodes: Dictionary = {} # id -> node dict (SkillTreeData)
 var _node_buttons: Dictionary = {} # lane node id -> Button
 var _node_colors: Dictionary = {} # lane node id -> Color (lane color)
 var _node_status_labels: Dictionary = {} # lane node id -> Label
+var _node_flags: Dictionary = {} # lane node id -> flag string
 var _upgrade_labels: Dictionary = {} # from lane node id -> Label (edge box text)
+var _upgrade_panels: Dictionary = {} # from lane node id -> PanelContainer (edge box)
+var _upgrade_edge_to: Dictionary = {} # from lane node id -> to tower id
+var _merge_note: Label = null
+var _fit_items: Array = [] # {c, pos, size, font} — base rects, scaled in _relayout
+var _scale: float = 1.0
+var _offset: Vector2 = Vector2.ZERO
+var _statuses: Dictionary = {}
 
 
 func _ready() -> void:
-	custom_minimum_size = SkillTreeData.CONTENT_SIZE
-	size = SkillTreeData.CONTENT_SIZE
+	custom_minimum_size = Vector2(200, 100)
 	_nodes = SkillTreeData.nodes_by_id()
 	_build()
+	_update_visibility()
+	_relayout()
 	queue_redraw()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_RESIZED:
+		_relayout()
+		queue_redraw()
 
 
 func _draw() -> void:
 	for ln in _lines:
-		draw_line(ln[0], ln[1], LINE_COLOR, 1.5)
+		if not bool(ln.get("visible", true)):
+			continue
+		draw_line(_xform(ln["a"]), _xform(ln["b"]), LINE_COLOR, maxf(1.0, 1.5 * _scale))
+
+
+func _xform(p: Vector2) -> Vector2:
+	return _offset + p * _scale
+
+
+## Fit the compact grid into the view's rect: scale down (never
+## up) and center. Called on resize and after _build.
+func _relayout() -> void:
+	if size.x <= 0.0 or size.y <= 0.0:
+		return
+	var s: float = minf(size.x / BASE_SIZE.x, size.y / BASE_SIZE.y)
+	_scale = minf(s, 1.0)
+	_offset = (size - BASE_SIZE * _scale) * 0.5
+	for it in _fit_items:
+		var c: Control = it["c"] as Control
+		if c == null:
+			continue
+		c.position = _offset + (it["pos"] as Vector2) * _scale
+		c.size = (it["size"] as Vector2) * _scale
+		var fs: int = int(it["font"])
+		if fs > 0:
+			c.add_theme_font_size_override("font_size", maxi(7, int(round(fs * _scale))))
+
+
+func _fit_add(c: Control, pos: Vector2, sz: Vector2, font_size: int) -> void:
+	_fit_items.append({"c": c, "pos": pos, "size": sz, "font": font_size})
+	c.position = pos
+	c.size = sz
+	if font_size > 0:
+		c.add_theme_font_size_override("font_size", font_size)
+
+
+## Compact node position from lane order only (never the diagram's
+## 3400x960 coordinates). Magic lanes stack top-to-bottom on the
+## left, eng lanes on the right; the 태엽 lane bends down at its
+## 4th node (용광로 발리스타) onto the 화염 기계 row, like the
+## diagram. `magic_i` / `eng_i` are the lane's index within its side.
+func _node_pos(side: String, side_i: int, i: int) -> Vector2:
+	var y: float = TOP_Y + float(side_i) * ROW_PITCH
+	if side == "eng":
+		y += ENG_ROW_OFFSET
+		if side_i == 0 and i >= 3:
+			y += ROW_PITCH # 태엽 lane bend at 용광로 발리스타
+		return Vector2(ENG_COL0_X + float(side_i) * ENG_LANE_DX + float(i) * ENG_PITCH, y)
+	return Vector2(MAGIC_COL0_X - float(i) * MAGIC_PITCH, y)
 
 
 func _build() -> void:
-	var lanes: Array = SkillTreeData.lanes()
 	# --- Center: 유저 square + the two hub circles. ---
 	_add_center_box()
-	_add_hub(SkillTreeData.MAGIC_HUB_POS, "마법·정령", Color(0.478, 0.353, 0.878))
-	_add_hub(SkillTreeData.ENG_HUB_POS, "현대공학", Color(0.784, 0.588, 0.157))
-	_lines.append([SkillTreeData.USER_POS + Vector2(-50, 0), SkillTreeData.MAGIC_HUB_POS + Vector2(HUB_SIZE * 0.5, 0)])
-	_lines.append([SkillTreeData.USER_POS + Vector2(50, 0), SkillTreeData.ENG_HUB_POS + Vector2(-HUB_SIZE * 0.5, 0)])
-	# --- Lanes: header label, nodes, edges + upgrade boxes. ---
-	for lane in lanes:
-		var header := Label.new()
-		header.add_theme_font_override("font", load("res://fonts/NotoSansKR-Bold.otf") as Font)
-		header.add_theme_font_size_override("font_size", 14)
-		header.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
-		header.text = "%s · %s" % [str(lane["name"]), str(lane["track"])]
-		header.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		var lp: Vector2 = lane["label_pos"]
-		header.position = Vector2(lp.x - 160, lp.y - 14)
-		header.size = Vector2(320, 22)
-		header.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		add_child(header)
-		var nodes: Array = lane["nodes"]
-		# Hub -> first node of the lane.
-		var hub: Vector2 = SkillTreeData.MAGIC_HUB_POS if str(lane["side"]) == "magic" else SkillTreeData.ENG_HUB_POS
-		var first_pos: Vector2 = (nodes[0] as Dictionary)["pos"]
-		if str(lane["side"]) == "magic":
-			_lines.append([hub + Vector2(-HUB_SIZE * 0.5, 0), first_pos + Vector2(NODE_R, 0)])
+	_add_hub(Vector2(MAGIC_HUB_X, CENTER_Y), "마법·정령", Color(0.478, 0.353, 0.878))
+	_add_hub(Vector2(ENG_HUB_X, CENTER_Y), "현대공학", Color(0.784, 0.588, 0.157))
+	_lines.append({"a": Vector2(CENTER_X - USER_SIZE * 0.5, CENTER_Y), "b": Vector2(MAGIC_HUB_X + HUB_SIZE * 0.5, CENTER_Y), "from_tower": "", "to_tower": "", "visible": true})
+	_lines.append({"a": Vector2(CENTER_X + USER_SIZE * 0.5, CENTER_Y), "b": Vector2(ENG_HUB_X - HUB_SIZE * 0.5, CENTER_Y), "from_tower": "", "to_tower": "", "visible": true})
+	# --- Lanes: nodes, edges + upgrade boxes. ---
+	var magic_i: int = 0
+	var eng_i: int = 0
+	for lane in SkillTreeData.lanes():
+		var side: String = str(lane["side"])
+		var side_i: int = magic_i if side == "magic" else eng_i
+		if side == "magic":
+			magic_i += 1
 		else:
-			_lines.append([hub + Vector2(HUB_SIZE * 0.5, 0), first_pos + Vector2(-NODE_R, 0)])
+			eng_i += 1
+		var hub := Vector2(MAGIC_HUB_X, CENTER_Y) if side == "magic" else Vector2(ENG_HUB_X, CENTER_Y)
+		var nodes: Array = lane["nodes"]
+		var first_pos: Vector2 = _node_pos(side, side_i, 0)
+		var first_tower: String = SkillTreeData.tower_id_for_lane_node(str((nodes[0] as Dictionary)["id"]))
+		if side == "magic":
+			_lines.append({"a": hub + Vector2(-HUB_SIZE * 0.5, 0), "b": first_pos + Vector2(NODE_R, 0), "from_tower": "", "to_tower": first_tower, "visible": true})
+		else:
+			_lines.append({"a": hub + Vector2(HUB_SIZE * 0.5, 0), "b": first_pos + Vector2(-NODE_R, 0), "from_tower": "", "to_tower": first_tower, "visible": true})
 		for i in range(nodes.size()):
 			var n: Dictionary = nodes[i]
-			_add_node(n)
+			var pos: Vector2 = _node_pos(side, side_i, i)
+			_add_node(n, pos)
 			if i + 1 < nodes.size():
 				var nxt: Dictionary = nodes[i + 1]
-				_lines.append([(n as Dictionary)["pos"], (nxt as Dictionary)["pos"]])
-				_add_upgrade_box(((n as Dictionary)["pos"] + (nxt as Dictionary)["pos"]) * 0.5, str(lane["track"]), str(n["id"]))
+				var nxt_pos: Vector2 = _node_pos(side, side_i, i + 1)
+				var from_tower: String = SkillTreeData.tower_id_for_lane_node(str(n["id"]))
+				var to_tower: String = SkillTreeData.tower_id_for_lane_node(str(nxt["id"]))
+				_lines.append({"a": pos, "b": nxt_pos, "from_tower": from_tower, "to_tower": to_tower, "visible": true})
+				_add_upgrade_box((pos + nxt_pos) * 0.5, str(lane["track"]), str(n["id"]), to_tower, side, 0.0)
 	# --- Merge edge: 플라즈마 용광로 -> 용광로 발리스타. ---
 	for e in SkillTreeData.merge_edges():
-		var from_n: Dictionary = _nodes[str(e["from"])]
-		var to_n: Dictionary = _nodes[str(e["to"])]
-		_lines.append([from_n["pos"], to_n["pos"]])
+		var from_pos: Vector2 = _node_pos("eng", 1, 1) # flame-2
+		var to_pos: Vector2 = _node_pos("eng", 0, 3) # clockwork-4
+		var from_tower: String = SkillTreeData.tower_id_for_lane_node(str(e["from"]))
+		var to_tower: String = SkillTreeData.tower_id_for_lane_node(str(e["to"]))
+		_lines.append({"a": from_pos, "b": to_pos, "from_tower": from_tower, "to_tower": to_tower, "visible": true})
 		# The merge edge belongs to the 화염 기계 lane (공격범위 track);
-		# its upgrade box shows 플라즈마 용광로's levels.
-		_add_upgrade_box(e["mid"], "공격범위", str(e["from"]))
-	# --- Merge note + footer lines (from the diagram). ---
+		# its upgrade box shows 플라즈마 용광로's levels. Dropped 14px
+		# below the edge midpoint so it never overlaps the
+		# 개틀링 발리스타 -> 용광로 발리스타 box above it or the
+		# 진동 lane's nodes below it.
+		_add_upgrade_box((from_pos + to_pos) * 0.5, "공격범위", str(e["from"]), to_tower, "eng", 14.0)
+	# --- Merge note + footer line (from the diagram, joined). ---
 	var merge_note := Label.new()
 	merge_note.add_theme_font_override("font", load("res://fonts/NotoSansKR-Bold.otf") as Font)
-	merge_note.add_theme_font_size_override("font_size", 11)
 	merge_note.add_theme_color_override("font_color", Color(0.784, 0.588, 0.157))
 	merge_note.text = "합류 후 분기 없음"
 	merge_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	merge_note.position = Vector2(2860 - 100, 350)
-	merge_note.size = Vector2(200, 18)
 	merge_note.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(merge_note)
-	_add_footer_label(SkillTreeData.FOOTER_LINE_1, 912)
-	_add_footer_label(SkillTreeData.FOOTER_LINE_2, 936)
+	_merge_note = merge_note
+	_fit_add(merge_note, Vector2(990, 126), Vector2(100, 16), 9)
+	_add_footer_label(SkillTreeData.FOOTER_LINE_1 + " " + SkillTreeData.FOOTER_LINE_2, 276)
 
 
 ## Apply a GameState snapshot: statuses maps tower id ->
 ## {"status": "locked"|"available"|"unlocked"|"completed",
 ## "power": int, "middle": int, "capacity": int, "selected": bool}.
-## Missing entries default to locked / 0. Recolors every node,
-## rewrites every edge upgrade box with the real levels, and
-## updates the status label under each node.
+## Missing entries default to locked / 0 (except lane-first nodes,
+## which are available). Recolors every node, rewrites every edge
+## upgrade box with the real levels, updates the status label under
+## each node, and applies the blind/reveal visibility.
 func apply_state(statuses: Dictionary) -> void:
+	_statuses = statuses
 	for lane in SkillTreeData.lanes():
 		var nodes: Array = lane["nodes"]
 		for i in range(nodes.size()):
@@ -115,27 +227,88 @@ func apply_state(statuses: Dictionary) -> void:
 			var lane_id: String = str(n["id"])
 			var tower_id: String = SkillTreeData.tower_id_for_lane_node(lane_id)
 			var st: Dictionary = statuses.get(tower_id, {}) as Dictionary
-			var status: String = str(st.get("status", "locked"))
+			var status: String = str(st.get("status", _default_status(tower_id)))
 			var selected: bool = bool(st.get("selected", false))
 			var b: Button = _node_buttons.get(lane_id, null) as Button
 			if b != null:
 				_apply_node_style(b, _node_colors.get(lane_id, Color(0.6, 0.6, 0.6)) as Color, status, selected)
 			var sl: Label = _node_status_labels.get(lane_id, null) as Label
 			if sl != null:
-				sl.text = _status_text(status)
+				sl.text = _status_text(status, str(_node_flags.get(lane_id, "")))
 				sl.add_theme_color_override("font_color", _status_color(status))
 			# The edge box after this node shows THIS node's levels
 			# (the merge edge box is keyed by "flame-2" the same
 			# way; nodes with no outgoing box simply have no label).
 			var ul: Label = _upgrade_labels.get(lane_id, null) as Label
 			if ul != null:
-				ul.text = "파워+ · %d/3\n%s+ · %d/3\n용량+ · %d/3" % [
-					int(st.get("power", 0)), str(lane["track"]), int(st.get("middle", 0)), int(st.get("capacity", 0)),
+				ul.text = "파워 %d/3\n%s %d/3\n용량 %d/3" % [
+					int(st.get("power", 0)), _short_track(str(lane["track"])), int(st.get("middle", 0)), int(st.get("capacity", 0)),
 				]
+	_update_visibility()
+	queue_redraw()
 
 
-func _status_text(status: String) -> String:
-	return {"locked": "잠김", "available": "해금 가능", "unlocked": "해금됨", "completed": "완료"}.get(status, "잠김")
+## Default status when a snapshot has no entry: lane-first nodes
+## (no prereqs) are available, everything else is locked.
+func _default_status(tower_id: String) -> String:
+	return "available" if SkillTreeData.prereqs_for(tower_id).is_empty() else "locked"
+
+
+func _short_track(track: String) -> String:
+	return "속도" if track == "공격속도" else "범위"
+
+
+## Blind / reveal: visible = status != "locked". A hidden node
+## shows nothing (button + status label), a hidden edge shows no
+## line and no upgrade box (both endpoints must be visible).
+## Center lines (user <-> hubs) and hub -> first-node lines are
+## always visible — first nodes have no prereqs.
+func _update_visibility() -> void:
+	var vis: Dictionary = {}
+	for lane in SkillTreeData.lanes():
+		for n in lane["nodes"]:
+			var lane_id: String = str((n as Dictionary)["id"])
+			var tower_id: String = SkillTreeData.tower_id_for_lane_node(lane_id)
+			var st: Dictionary = _statuses.get(tower_id, {}) as Dictionary
+			var status: String = str(st.get("status", _default_status(tower_id)))
+			vis[tower_id] = status != "locked"
+	for lane in SkillTreeData.lanes():
+		for n in lane["nodes"]:
+			var lane_id: String = str((n as Dictionary)["id"])
+			var tower_id: String = SkillTreeData.tower_id_for_lane_node(lane_id)
+			var v: bool = bool(vis.get(tower_id, false))
+			var b: Button = _node_buttons.get(lane_id, null) as Button
+			if b != null:
+				b.visible = v
+			var sl: Label = _node_status_labels.get(lane_id, null) as Label
+			if sl != null:
+				sl.visible = v
+	for from_lane_id in _upgrade_edge_to.keys():
+		var from_tower: String = SkillTreeData.tower_id_for_lane_node(str(from_lane_id))
+		var to_tower: String = str(_upgrade_edge_to[from_lane_id])
+		var v2: bool = bool(vis.get(from_tower, false)) and bool(vis.get(to_tower, false))
+		var panel: PanelContainer = _upgrade_panels.get(from_lane_id, null) as PanelContainer
+		if panel != null:
+			panel.visible = v2
+		var ul: Label = _upgrade_labels.get(from_lane_id, null) as Label
+		if ul != null:
+			ul.visible = v2
+	for ln in _lines:
+		var f: String = str(ln.get("from_tower", ""))
+		var t: String = str(ln.get("to_tower", ""))
+		ln["visible"] = (f.is_empty() or bool(vis.get(f, false))) and (t.is_empty() or bool(vis.get(t, false)))
+	# The merge note only makes sense while the merge edge shows.
+	if _merge_note != null:
+		_merge_note.visible = bool(vis.get("3-B", false)) and bool(vis.get("4-I", false))
+
+
+func _status_text(status: String, flag: String) -> String:
+	var base: String = {"locked": "잠김", "available": "해금 가능", "unlocked": "해금됨", "completed": "완료"}.get(status, "잠김")
+	if flag == SkillTreeData.FLAG_PROPOSAL:
+		return base + " · 제안"
+	if flag == SkillTreeData.FLAG_NEW:
+		return base + " · 신규"
+	return base
 
 
 func _status_color(status: String) -> Color:
@@ -150,8 +323,9 @@ func _status_color(status: String) -> Color:
 			return Color(0.55, 0.58, 0.62)
 
 
-## Node button style for one state. Locked nodes stay clickable
-## (clicking shows WHY they are locked) — they only look dim.
+## Node button style for one state. Locked nodes are HIDDEN by the
+## blind rule (see _update_visibility), so the locked style below
+## only shows before the first apply_state runs — it still looks dim.
 func _apply_node_style(b: Button, col: Color, status: String, selected: bool) -> void:
 	var bg_a: float = 0.16
 	var border: Color = col
@@ -196,14 +370,12 @@ func _apply_node_style(b: Button, col: Color, status: String, selected: bool) ->
 func _add_footer_label(text: String, y: float) -> void:
 	var l := Label.new()
 	l.add_theme_font_override("font", load("res://fonts/NotoSansKR-Regular.otf") as Font)
-	l.add_theme_font_size_override("font_size", 13)
 	l.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
 	l.text = text
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.position = Vector2(0, y)
-	l.size = Vector2(SkillTreeData.CONTENT_SIZE.x, 20)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(l)
+	_fit_add(l, Vector2(0, y), Vector2(BASE_SIZE.x, 12), 8)
 
 
 func _add_center_box() -> void:
@@ -215,21 +387,18 @@ func _add_center_box() -> void:
 	sb.set_border_width_all(2)
 	sb.set_corner_radius_all(10)
 	panel.add_theme_stylebox_override("panel", sb)
-	panel.position = SkillTreeData.USER_POS - Vector2(50, 50)
-	panel.size = Vector2(100, 100)
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(panel)
+	_fit_add(panel, Vector2(CENTER_X - USER_SIZE * 0.5, CENTER_Y - USER_SIZE * 0.5), Vector2(USER_SIZE, USER_SIZE), 0)
 	var l := Label.new()
 	l.add_theme_font_override("font", load("res://fonts/NotoSansKR-Bold.otf") as Font)
-	l.add_theme_font_size_override("font_size", 17)
 	l.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
 	l.text = "유저"
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	l.position = SkillTreeData.USER_POS - Vector2(50, 50)
-	l.size = Vector2(100, 100)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(l)
+	_fit_add(l, Vector2(CENTER_X - USER_SIZE * 0.5, CENTER_Y - USER_SIZE * 0.5), Vector2(USER_SIZE, USER_SIZE), 11)
 
 
 func _add_hub(pos: Vector2, text: String, color: Color) -> void:
@@ -240,77 +409,64 @@ func _add_hub(pos: Vector2, text: String, color: Color) -> void:
 	sb.set_border_width_all(2)
 	sb.set_corner_radius_all(int(HUB_SIZE * 0.5))
 	panel.add_theme_stylebox_override("panel", sb)
-	panel.position = pos - Vector2(HUB_SIZE * 0.5, HUB_SIZE * 0.5)
-	panel.size = Vector2(HUB_SIZE, HUB_SIZE)
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(panel)
+	_fit_add(panel, pos - Vector2(HUB_SIZE * 0.5, HUB_SIZE * 0.5), Vector2(HUB_SIZE, HUB_SIZE), 0)
 	var l := Label.new()
 	l.add_theme_font_override("font", load("res://fonts/NotoSansKR-Bold.otf") as Font)
-	l.add_theme_font_size_override("font_size", 14)
 	l.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
 	l.text = text
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	l.position = pos - Vector2(HUB_SIZE * 0.5, HUB_SIZE * 0.5)
-	l.size = Vector2(HUB_SIZE, HUB_SIZE)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(l)
+	_fit_add(l, pos - Vector2(HUB_SIZE * 0.5, HUB_SIZE * 0.5), Vector2(HUB_SIZE, HUB_SIZE), 9)
 
 
-func _add_node(n: Dictionary) -> void:
+func _add_node(n: Dictionary, pos: Vector2) -> void:
 	var col: Color = n["color"]
 	var b := Button.new()
 	b.text = str(n["name"])
 	b.focus_mode = Control.FOCUS_NONE
 	b.add_theme_font_override("font", load("res://fonts/NotoSansKR-Bold.otf") as Font)
-	b.add_theme_font_size_override("font_size", 13)
 	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 	_apply_node_style(b, col, "locked", false)
-	var pos: Vector2 = n["pos"]
-	b.position = pos - Vector2(NODE_R, NODE_R)
-	b.size = Vector2(NODE_SIZE, NODE_SIZE)
 	var node_copy: Dictionary = n
 	b.pressed.connect(func() -> void: node_chosen.emit(node_copy))
 	b.mouse_entered.connect(func() -> void: node_hovered.emit(node_copy))
 	add_child(b)
+	_fit_add(b, pos - Vector2(NODE_R, NODE_R), Vector2(NODE_SIZE, NODE_SIZE), 9)
 	_node_buttons[str(n["id"])] = b
 	_node_colors[str(n["id"])] = col
-	# Status label under the node (apply_state fills the text).
+	_node_flags[str(n["id"])] = str(n.get("flag", ""))
+	# Status label under the node (apply_state fills the text; the
+	# [제안]/신규 flag is appended to the same line — there is no
+	# room for a second tag row at the 54px row pitch).
 	var sl := Label.new()
 	sl.add_theme_font_override("font", load("res://fonts/NotoSansKR-Bold.otf") as Font)
-	sl.add_theme_font_size_override("font_size", 11)
 	sl.add_theme_color_override("font_color", Color(0.55, 0.58, 0.62))
 	sl.text = "잠김"
 	sl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sl.position = pos + Vector2(-48, NODE_R + 4)
-	sl.size = Vector2(96, 16)
 	sl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(sl)
+	_fit_add(sl, pos + Vector2(-48, NODE_R + 2), Vector2(96, 11), 9)
 	_node_status_labels[str(n["id"])] = sl
-	# Flag tag under the status label (StyleBoxFlat has no dashed
-	# border, so [제안]/신규 is a gold tag instead of a dashed
-	# outline).
-	var flag: String = str(n.get("flag", ""))
-	if flag != "":
-		var tag := Label.new()
-		tag.add_theme_font_override("font", load("res://fonts/NotoSansKR-Bold.otf") as Font)
-		tag.add_theme_font_size_override("font_size", 11)
-		tag.add_theme_color_override("font_color", Color(0.784, 0.588, 0.157))
-		tag.text = "제안" if flag == SkillTreeData.FLAG_PROPOSAL else "신규"
-		tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		tag.position = pos + Vector2(-48, NODE_R + 22)
-		tag.size = Vector2(96, 16)
-		tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		add_child(tag)
 
 
-## One 96x68 panel with the 3 upgrade lines for one edge, centered
-## on `mid` (the edge midpoint). One Label, not three — Korean text
+## One panel with the 3 upgrade lines for one edge, centered on
+## `mid` (the edge midpoint, plus `y_offset` for the merge edge).
+## Width follows the side's node pitch (magic 76 / eng 48); the
+## text is the short form ("파워 0/3" — no "+" or "·", the detail
+## line keeps the full wording). One Label, not three — Korean text
 ## shaping is ~7ms per Label (see lobby recipe book note), and 26
 ## edges x 3 labels would cost the first open ~0.5s for nothing.
 ## `from_lane_id` is the lane node the edge leaves: apply_state()
 ## writes THAT node's real levels into this label.
-func _add_upgrade_box(mid: Vector2, track: String, from_lane_id: String) -> void:
+func _add_upgrade_box(mid: Vector2, track: String, from_lane_id: String, to_tower: String, side: String, y_offset: float) -> void:
+	var box_w: float = 80.0 if side == "magic" else 56.0
+	var box_h: float = 40.0 if side == "magic" else 36.0
+	var font_size: int = 9 if side == "magic" else 8
+	var box_pos: Vector2 = mid + Vector2(0, y_offset) - Vector2(box_w * 0.5, box_h * 0.5)
 	var panel := PanelContainer.new()
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = DesignTokens.SURFACE
@@ -318,19 +474,18 @@ func _add_upgrade_box(mid: Vector2, track: String, from_lane_id: String) -> void
 	sb.set_border_width_all(1)
 	sb.set_corner_radius_all(5)
 	panel.add_theme_stylebox_override("panel", sb)
-	panel.position = mid - Vector2(48, 34)
-	panel.size = Vector2(96, 68)
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(panel)
+	_fit_add(panel, box_pos, Vector2(box_w, box_h), 0)
 	var l := Label.new()
 	l.add_theme_font_override("font", load("res://fonts/NotoSansKR-Regular.otf") as Font)
-	l.add_theme_font_size_override("font_size", 11)
 	l.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
-	l.text = "파워+ · 0/3\n%s+ · 0/3\n용량+ · 0/3" % track
+	l.text = "파워 0/3\n%s 0/3\n용량 0/3" % _short_track(track)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	l.position = mid - Vector2(48, 34)
-	l.size = Vector2(96, 68)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(l)
+	_fit_add(l, box_pos, Vector2(box_w, box_h), font_size)
 	_upgrade_labels[from_lane_id] = l
+	_upgrade_panels[from_lane_id] = panel
+	_upgrade_edge_to[from_lane_id] = to_tower

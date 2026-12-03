@@ -1,5 +1,9 @@
 extends Node
-## M4 headless test — stages 2-10 playable.
+## M4 headless test — stages 1-10 playable (Stage 1 = no-wave flood pilot).
+## Stage 1 runs the flood (~100 mobs + final boss); stages 2-10
+## keep classic wave combat. Carryover is REMOVED globally
+## (2026-12-02): each stage starts empty, nothing carries except
+## the skill tree + gold; sequential unlock stays.
 ## Run: godot --headless --path <project> res://tests/m4_stages_test.tscn
 ## What it checks (all headless; a full per-stage playthrough is NOT
 ## simulated — combat balance still needs the user's in-game playtest):
@@ -17,20 +21,20 @@ extends Node
 ##    / -40% attack speed.
 ##  * panning: S10 camera clamp + tap-to-place raycast round-trip
 ##    at every field corner while panned, at three zoom levels.
-##  * unlock/carryover: scripted clear of stage N unlocks N+1;
-##    a stage-1 -> stage-2 carryover keeps field+bench towers
-##    (with reinforcement levels), mana/ether/stones/recipes, and
-##    resets placement (field starts empty, towers on the bench).
+##  * unlock / no-carryover: scripted clear of stage N unlocks
+##    N+1; clearing stage 1 then launching stage 2 starts EMPTY
+##    (no field towers, start mana 105, no checkpoint, no bench)
+##    — only the skill tree + gold persist across stages.
 ##  * live wave: S5 wave 1 spawns from BOTH entrances and every
 ##    enemy stays on its own route (no drift).
 ## Prints M4_STAGES_OK on success, M4_STAGES_FAIL otherwise, plus a
 ## per-stage summary table. The GameState save is snapshotted at
 ## start and restored on exit, so the test never keeps its unlocks.
 
-const EXPECT_GRIDS: Array = [[13, 10], [14, 10], [15, 11], [16, 11], [17, 12], [18, 12], [19, 13], [20, 13], [22, 14], [24, 14]]
+const EXPECT_GRIDS: Array = [[10, 26], [14, 10], [15, 11], [16, 11], [17, 12], [18, 12], [19, 13], [20, 13], [22, 14], [24, 14]]
 const EXPECT_WAVES: Array = [10, 15, 15, 20, 20, 25, 25, 30, 30, 30]
 const EXPECT_PATHS: Array = [1, 1, 1, 1, 2, 2, 2, 3, 3, 3]
-const EXPECT_MAIN_LEN: Array = [49, 54, 56, 60, 65, 70, 77, 83, 96, 106]
+const EXPECT_MAIN_LEN: Array = [61, 54, 56, 60, 65, 70, 77, 83, 96, 106]
 const SLOT_FLOORS: Array = [60, 45, 45, 45, 45, 40, 40, 40, 35, 35]
 
 var _failures: Array = []
@@ -139,17 +143,17 @@ func _process(_delta: float) -> void:
 			else:
 				_step = 7
 		7:
-			# Carryover, part 1: build a stage-1 end state, then clear it.
+			# No-carryover, part 1: build a stage-1 end state, then
+			# clear it. Nothing may carry: the checkpoint stays empty
+			# and the stage-2 launch does NOT carry over.
 			_gs.cleared_stages = []
 			_gs.checkpoint = {}
 			_load_battle("stage-1")
 			_step = 8
 		8:
 			var b: Battle = _battle
-			b.bench.append(b.data.tower("1-A"))
-			b.bench.append(b.data.tower("1-B"))
-			for i in range(2):
-				b.placing_def = b.bench[b.bench.size() - 1]
+			for tid in ["1-A", "1-D"]:
+				b.placing_def = b.data.tower(tid)
 				var done: bool = false
 				for y in range(b.rows):
 					for x in range(b.cols):
@@ -161,43 +165,31 @@ func _process(_delta: float) -> void:
 					if done:
 						break
 				b._cancel_placing()
-			_check(b.field.size() == 2, "carryover setup: 2 towers on the field")
+			_check(b.field.size() == 2, "no-carryover setup: 2 towers on the field")
 			b.field[b.field.keys()[0]].enhance_level = 2
 			b.mana = 150
 			b.ether = 7
 			b.enhance_stones = 3
-			b.discovered_recipes["2-A"] = true
 			b.wave_index = 10
 			b._wave_cleared()
-			var cp: Dictionary = _gs.checkpoint
-			_check(str(cp.get("clearedStageId", "")) == "stage-1", "carryover checkpoint from stage-1")
-			_check(int(cp.get("manaStone", 0)) == 150 + 18 + 2 * 10, "carryover mana 150+clear bonus (got %d)" % int(cp.get("manaStone", 0)))
-			_check(int(cp.get("ether", 0)) == 7, "carryover ether 7")
-			_check(int(cp.get("enhanceStone", 0)) == 3, "carryover stones 3")
-			_check("2-A" in (cp.get("discoveredRecipes", []) as Array), "carryover recipe 2-A")
-			_check(int((cp.get("fieldTowerEnhance", []) as Array).max()) == 2, "carryover enhance level 2 kept")
+			_check(b.phase == "won", "stage-1 scripted flood clear wins (phase=%s)" % b.phase)
+			_check(_gs.cleared_stages.has("stage-1"), "stage-1 recorded cleared")
+			_check(_gs.checkpoint.is_empty(), "no checkpoint after clear (carryover removed)")
 			_check(_gs.launch_stage("stage-2"), "launch stage-2 after stage-1 clear")
-			_check(bool(_gs.start_with_carryover), "stage-2 launch carries over")
+			_check(not bool(_gs.start_with_carryover), "stage-2 launch does NOT carry over")
 			_free_battle()
 			_step = 9
 		9:
-			_load_battle("stage-2", true)
+			_load_battle("stage-2")
 			_step = 10
 		10:
 			var b2: Battle = _battle
-			_check(b2.field.is_empty(), "carryover: field starts empty (placement reset)")
-			var bench_ids: Array = []
-			for tdef in b2.bench:
-				bench_ids.append(str(tdef.get("id", "")))
-			_check(bench_ids.has("1-A") and bench_ids.has("1-B"), "carryover: field towers return to bench (%s)" % str(bench_ids))
-			_check(b2.mana == 188, "carryover: mana 188 in stage 2 (got %d)" % b2.mana)
-			_check(b2.ether == 7, "carryover: ether 7 in stage 2")
-			_check(b2.enhance_stones == 3, "carryover: stones 3 in stage 2")
-			_check(b2.discovered_recipes.has("2-A"), "carryover: recipe 2-A in stage 2")
-			var max_enh: int = 0
-			for v in b2.bench_enhance:
-				max_enh = maxi(max_enh, int(v))
-			_check(max_enh == 2, "carryover: bench keeps enhance +2 (got %d)" % max_enh)
+			_check(b2.field.is_empty(), "no-carryover: field starts empty in stage 2")
+			_check(b2.mana == 105, "no-carryover: start mana 105 in stage 2 (got %d)" % b2.mana)
+			_check(b2.ether == 0, "no-carryover: ether 0 in stage 2 (got %d)" % b2.ether)
+			_check(b2.enhance_stones == 0, "no-carryover: enhance stones 0 in stage 2 (got %d)" % b2.enhance_stones)
+			_check(not b2.has_method("_take_carried_enhance"), "no carried-enhance hook left")
+			_check(_gs.checkpoint.is_empty(), "no-carryover: checkpoint still empty in stage 2")
 			_free_battle()
 			_step = 11
 		11:
@@ -360,7 +352,9 @@ func _check_stage_scene(b: Battle, n: int) -> void:
 	_check(counted == expect_slots, "S%d slot cells %d == slotCount-locked %d" % [n, counted, expect_slots])
 	var est: Dictionary = b.estimate_draw_calls()
 	_draw_by_stage["draw_%d" % n] = int(est["total"])
-	_check(int(est["total"]) < 200, "S%d static draw estimate < 200 (got %d)" % [n, int(est["total"])])
+	# Informational only since the Steam switch (2026-11-30):
+	# the mobile <200 draw-call ceiling is retired as a gate.
+	print("[drawcalls] S%d static draw estimate ~%d (informational)" % [n, int(est["total"])])
 	# NPCs must sit OUTSIDE the field rectangle on every stage.
 	var hw: float = float(b.cols) * Battle.TILE * 0.5 + 1.0
 	var hd: float = float(b.rows) * Battle.TILE * 0.5 + 1.0
@@ -415,8 +409,7 @@ func _check_gimmicks(b: Battle, n: int) -> void:
 		var altar: Vector2i = Vector2i(1, 0)
 		_check(absf(b._gimmick_damage_mult(altar) - 1.2) < 0.001, "S3 altar cell damage x1.2")
 		_check(absf(b._gimmick_damage_mult(Vector2i(5, 5)) - 1.0) < 0.001, "S3 non-altar cell damage x1.0")
-		b.bench.append(b.data.tower("1-A"))
-		b.placing_def = b.bench[0]
+		b.placing_def = b.data.tower("1-A")
 		_check(b._place_tower_at(altar), "S3 tower placed on altar cell")
 		b._select_tower(b.field[altar])
 		_check(str(b._select_stats.text).contains("제단"), "S3 panel shows altar bonus")
@@ -431,11 +424,9 @@ func _check_gimmicks(b: Battle, n: int) -> void:
 					break
 			if flat_cell.x >= 0:
 				break
-		b.bench.append(b.data.tower("1-A"))
-		b.bench.append(b.data.tower("1-A"))
-		b.placing_def = b.bench[0]
+		b.placing_def = b.data.tower("1-A")
 		_check(b._place_tower_at(high_cell), "S5 tower placed on high ground")
-		b.placing_def = b.bench[0]
+		b.placing_def = b.data.tower("1-A")
 		_check(b._place_tower_at(flat_cell), "S5 tower placed on flat ground")
 		var base_range: float = float(b.data.tower("1-A").get("range", 3.0))
 		_check(absf(b._gimmick_range(b.field[high_cell], high_cell) - base_range) < 0.001, "S5 high ground keeps full range %.2f" % base_range)
@@ -443,8 +434,7 @@ func _check_gimmicks(b: Battle, n: int) -> void:
 	if n == 6:
 		var locked_cell: Vector2i = b.locked_cells_order[0]
 		_check(not b.is_slot_cell(locked_cell), "S6 locked cell is not a slot")
-		b.bench.append(b.data.tower("1-A"))
-		b.placing_def = b.bench[0]
+		b.placing_def = b.data.tower("1-A")
 		_check(not b._place_tower_at(locked_cell), "S6 cannot place on locked cell")
 		b._cancel_placing()
 		b.mana = 10
@@ -489,6 +479,34 @@ func _expected_shares(count: int, n_paths: int) -> Array:
 
 
 func _check_wave_split(b: Battle, n: int) -> void:
+	if n == 1:
+		# Stage-1 pilot: no waves — the flood. 100 mobs + 1 final
+		# boss, pre-built as one queue; bursts of 4 across 5 lanes.
+		b.wave_index = 0
+		b.phase = "prep"
+		b.start_wave(0)
+		_check(b.phase == "fighting", "S1 flood starts")
+		_check(b._is_flood_stage, "S1 runs the flood (no waves)")
+		_check(b.spawn_events.size() == 101, "S1 flood queue 100 mobs + 1 boss (got %d)" % b.spawn_events.size())
+		var boss_ev: Array = []
+		var lanes: Dictionary = {}
+		var times: Dictionary = {}
+		for ev in b.spawn_events:
+			if str(ev.get("enemyId", "")).contains("boss"):
+				boss_ev.append(ev)
+			lanes[float(ev.get("lane", 0.0))] = true
+			times[float(ev.get("time", 0.0))] = int(times.get(float(ev.get("time", 0.0)), 0)) + 1
+		_check(boss_ev.size() == 1, "S1 flood has exactly 1 boss (got %d)" % boss_ev.size())
+		if boss_ev.size() == 1:
+			_check(str(boss_ev[0].get("enemyId", "")) == "e-s1-boss-10", "S1 flood boss is e-s1-boss-10")
+			_check(int(boss_ev[0].get("pathIdx", -1)) == 0, "S1 flood boss on main entrance")
+			_check(b.spawn_events[b.spawn_events.size() - 1] == boss_ev[0], "S1 flood boss is the last spawn")
+		_check(lanes.size() >= 3, "S1 flood uses >=3 lanes (got %d)" % lanes.size())
+		var max_burst: int = 0
+		for t in times.keys():
+			max_burst = maxi(max_burst, int(times[t]))
+		_check(max_burst >= 3, "S1 flood spawns in bursts (max %d at one time)" % max_burst)
+		return
 	var w1: Dictionary = {}
 	for w in b.data.waves_for_stage("stage-%d" % n):
 		if int(w.get("waveIndex", 0)) == 1:
@@ -536,6 +554,11 @@ func _check_wave_split(b: Battle, n: int) -> void:
 
 
 func _check_boss_wave(b: Battle, n: int) -> void:
+	if n == 1:
+		# Stage-1 pilot: no wave 5 — the single final boss is
+		# already asserted in _check_wave_split (flood variant).
+		_check(str(b._final_boss_id) == "e-s1-boss-10", "S1 final boss id e-s1-boss-10")
+		return
 	b.phase = "prep"
 	b.wave_index = 4
 	b.start_wave(0)
@@ -581,8 +604,7 @@ func _check_busy_draw(b: Battle) -> void:
 	# 12 towers on the field + 20 live enemies.
 	b.wave_index = 1
 	while b.field.size() < 12:
-		b.bench.append(b.data.tower("1-A"))
-		b.placing_def = b.bench[b.bench.size() - 1]
+		b.placing_def = b.data.tower("1-A")
 		var done: bool = false
 		for y in range(b.rows):
 			for x in range(b.cols):
@@ -600,23 +622,26 @@ func _check_busy_draw(b: Battle) -> void:
 		b._spawn_enemy("e-s10-basic")
 	var est: Dictionary = b.estimate_draw_calls()
 	print("[drawcalls] S10 busy snapshot (towers=%d enemies=%d): base=%d shadow=%d total~%d" % [b.field.size(), b.enemies.size(), int(est["base"]), int(est["shadow"]), int(est["total"])])
-	_check(int(est["total"]) < 200, "S10 busy-scene estimate < 200 (got %d)" % int(est["total"]))
+	# Informational only since the Steam switch (2026-11-30).
 
 
 ## Every live enemy must stay on ITS OWN route's polyline.
+## Horizontal (XZ) distance only: flying mobs hover at Y ~1.1
+## by design, so a 3D distance would flag them as drifted.
 func _check_live_drift() -> void:
 	for e in _battle.enemies:
 		if not is_instance_valid(e) or not e.alive:
 			continue
 		var pts: Array = e.path_points
+		var ep: Vector2 = Vector2(e.global_position.x, e.global_position.z)
 		var best: float = 1e9
 		for i in range(pts.size() - 1):
-			var a: Vector3 = pts[i]
-			var b2: Vector3 = pts[i + 1]
-			var ab: Vector3 = b2 - a
-			var t: float = clampf((e.global_position - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
-			var closest: Vector3 = a + ab * t
-			best = minf(best, e.global_position.distance_to(closest))
+			var a: Vector2 = Vector2((pts[i] as Vector3).x, (pts[i] as Vector3).z)
+			var b2: Vector2 = Vector2((pts[i + 1] as Vector3).x, (pts[i + 1] as Vector3).z)
+			var ab: Vector2 = b2 - a
+			var t: float = clampf((ep - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
+			var closest: Vector2 = a + ab * t
+			best = minf(best, ep.distance_to(closest))
 		if best > 1.0:
 			_failures.append("S5 live enemy drifted %.2f off its own path" % best)
 			print("[FAIL] S5 live enemy drifted %.2f off its own path" % best)

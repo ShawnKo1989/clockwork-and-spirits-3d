@@ -121,12 +121,16 @@ const TOWER_ART: Dictionary = {
 	"2-D": "t-guardian", "2-E": "t-mace", "2-F": "t-magma",
 	"2-G": "t-amplifier", "2-H": "t-freezecrystal", "2-I": "t-rod",
 	"2-J": "t-gearcrusher", "2-K": "t-abyssaltar",
+	"2-L": "t-vibmortar",
 	"3-A": "t-ballista", "3-B": "t-furnace", "3-C": "t-snowtower",
 	"3-D": "t-golem", "3-E": "t-obelisk", "3-F": "t-stele",
+	"3-I": "t-gravlauncher", "3-J": "t-coil",
 	"4-A": "t-crusher", "4-B": "t-ifrit", "4-C": "t-zeroguardian",
 	"4-D": "t-executor", "4-E": "t-judge", "4-F": "t-valkyrie",
+	"4-I": "t-furnaceballista", "4-J": "t-gravbombard", "4-K": "t-railgun",
 	"5-A": "t-omega", "5-B": "t-ra", "5-C": "t-skadi",
 	"5-D": "t-akashic",
+	"5-G": "t-blackhole", "5-H": "t-orbitcannon",
 	"6-A": "t-asgard", "6-B": "t-surtr", "6-C": "t-jormun", "6-D": "t-deus",
 	"6-E": "t-chronos",
 	"H-1": "t-scrap", "H-2": "t-doll", "H-3": "t-chimera", "H-4": "t-rift",
@@ -258,6 +262,12 @@ static func stage_gimmick_text(s: Dictionary) -> String:
 const UI_ART: Dictionary = {
 	"gallery": "res://assets/art/lobby-ui/gallery-book.png",
 	"settings_gear": "res://assets/art/lobby-ui/settings-gear-button.png",
+	# 스킬창 gear icon (2026-12-02, user-approved): brass gear with
+	# glowing center, bg-removed from the dark source
+	# (media-generation-skill-window-gear-icon-*.webp) via
+	# luminance-smoothstep alpha (lo=32/hi=96), 512x512 — same
+	# treatment as the gallery chain/padlock.
+	"skill_gear": "res://assets/art/lobby-ui/skill-gear-icon.png",
 	"launch": "res://assets/art/lobby-ui/launch-frame.png",
 	"logo": "res://assets/art/lobby-ui/game-logo.png",
 	# Preview-panel frame assembly (2026-11-26, user-supplied
@@ -1540,10 +1550,10 @@ func _build_ui() -> void:
 	_logo = logo
 	title_center.add_child(logo)
 	# Skill tree (2026-12-02, Lucky Defense): replaces the removed
-	# recipe book in this slot. No icon art exists for it, so the
-	# button is text-only — _load_texture("") returns null and the
-	# 56px icon area stays blank, same column layout as the others.
-	top.add_child(_make_icon_button("", "스킬창", _open_skill_tree))
+	# recipe book in this slot. Icon: the user-approved brass gear
+	# (UI_ART["skill_gear"], bg-removed) in the same 56px icon
+	# column as the gallery/settings buttons.
+	top.add_child(_make_icon_button(str(UI_ART["skill_gear"]), "스킬창", _open_skill_tree))
 	top.add_child(_make_icon_button(str(UI_ART["gallery"]), "타워 도감", _open_gallery))
 	# Settings (2026-11-27, gear emblem): the user-supplied bg-removed
 	# gear medallion replaces the old plain text button — the emblem
@@ -2103,7 +2113,11 @@ func _refresh_preview() -> void:
 	else:
 		_preview_art.modulate = Color.WHITE
 	_preview_name.text = "%d. %s" % [n, str(s.get("name", _selected_stage))]
-	_preview_info.text = "%d웨이브 · %s" % [int(s.get("totalWaves", 10)), _stage_state_text(_selected_stage, n)]
+	# No-wave pilot (2026-12-02, Ch.47): Stage 1 has no waves — ~100
+	# mobs flood in — so the preview must not say "10웨이브".
+	# Other stages keep their wave count until their own pilot.
+	var _waves_text: String = "~100기" if _selected_stage == "stage-1" else "%d웨이브" % int(s.get("totalWaves", 10))
+	_preview_info.text = "%s · %s" % [_waves_text, _stage_state_text(_selected_stage, n)]
 	# Info chip centered above the name banner (final lobby change
 	# 2026-11-26): drawn stars + difficulty label, then waves /
 	# entrances / gimmick. Entrance count comes from the stage's
@@ -2118,7 +2132,7 @@ func _refresh_preview() -> void:
 		_preview_diff_label.text = str(diff[1])
 		var paths: Array = s.get("paths", [])
 		var entrances: int = maxi(1, paths.size())
-		_preview_overlay_info.text = "%d웨이브 · 입구 %d개\n%s" % [int(s.get("totalWaves", 10)), entrances, stage_gimmick_text(s)]
+		_preview_overlay_info.text = "%s · 입구 %d개\n%s" % [_waves_text, entrances, stage_gimmick_text(s)]
 
 
 # ---------------------------------------------------------------- stage select / launch
@@ -2374,19 +2388,20 @@ func _make_dark_plaque_button(text: String) -> Button:
 
 ## Skill tree overlay (2026-12-02, Lucky Defense final — 5 tiers
 ## only; replaces the removed recipe book): the same dark warm
-## panel as the gallery (1080x640, double gold border, 64px gear
-## corner ornaments), header "스킬트리" in ETHER cyan and a DARK
-## plaque "닫기" with gold trim at top-right. Two rule lines under
-## the header, then a ScrollContainer (horizontal + vertical — the
-## tree is 3400x960) holding the SkillTreeView mind-map, and an
-## info line at the bottom showing the hovered/clicked tower.
+## panel as the gallery (1220x672 — nearly full screen, double gold
+## border, 64px gear corner ornaments), header "스킬트리" in ETHER
+## cyan and a DARK plaque "닫기" with gold trim at top-right. Two
+## rule lines under the header, then the SkillTreeView mind-map in
+## a plain host Control — the compact 1170x386 layout fits the
+## whole 34-node tree at once, NO scrolling in any direction (the
+## view scales itself down to fit the host if the detail line
+## grows; the old 3400x960 ScrollContainer is gone 2026-12-02) —
+## and an info line at the bottom showing the hovered/clicked tower.
 ## Actions (2026-12-02, worker A): the selected node shows a
 ## detail line + a 해금 button (1 evolution stone, prereq-gated)
 ## or 3 upgrade buttons (gold only) below the info line, and the
 ## header shows the gold / evolution-stone balances.
-## (Steam PC-first: both scrollbars AUTO so the wide tree's
-## scrollability is visible; wheel/drag scrolling works too.)
-const SKILL_PANEL_SIZE := Vector2(1080, 640)
+const SKILL_PANEL_SIZE := Vector2(1220, 672)
 
 
 func _build_skill_overlay() -> void:
@@ -2489,13 +2504,16 @@ func _build_skill_overlay() -> void:
 	currency_hint.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
 	currency_hint.text = "금화는 처치 보상, 진화석은 보스 처치로 얻습니다 (임시 수치)"
 	currency_row.add_child(currency_hint)
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	vbox.add_child(scroll)
+	# Tree host (2026-12-02, skill-window UI): a plain Control, not
+	# a ScrollContainer — the compact tree fits the whole panel, so
+	# there is nothing to scroll. The view anchors full-rect to
+	# the host and scales its grid to fit the host's size.
+	var tree_host := Control.new()
+	tree_host.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vbox.add_child(tree_host)
 	_skill_view = SkillTreeView.new()
-	scroll.add_child(_skill_view)
+	_skill_view.set_anchors_preset(Control.PRESET_FULL_RECT)
+	tree_host.add_child(_skill_view)
 	_skill_view.node_hovered.connect(_on_skill_node_hover)
 	_skill_view.node_chosen.connect(_on_skill_node_chosen)
 	_skill_info_label = _make_label()

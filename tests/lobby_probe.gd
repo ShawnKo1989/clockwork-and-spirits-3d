@@ -192,7 +192,10 @@ func _run_checks() -> void:
 			# the ~0.31s fade before asserting the new content.
 			await get_tree().create_timer(0.45).timeout
 			_check(pv_n != null and str(pv_n.text).contains(str(e[1])), "preview name for %s is '%s'" % [str(e[0]), str(e[1])])
-			_check(pv_i != null and str(pv_i.text).contains("%d웨이브" % int(e[2])), "preview info for %s shows '%d웨이브'" % [str(e[0]), int(e[2])])
+			# No-wave pilot (2026-12-02, Ch.47): Stage 1 shows "~100기"
+			# instead of a wave count; other stages keep "%d웨이브".
+			var _want: String = "~100기" if str(e[0]) == "stage-1" else "%d웨이브" % int(e[2])
+			_check(pv_i != null and str(pv_i.text).contains(_want), "preview info for %s shows '%s'" % [str(e[0]), _want])
 			_check(pv_ov != null and str(pv_ov.text).contains("입구 %d개" % int(eo[1])), "preview overlay for %s shows '입구 %d개'" % [str(e[0]), int(eo[1])])
 			_check(pv_ov != null and str(pv_ov.text).contains(str(eo[2])), "preview overlay for %s shows gimmick '%s'" % [str(e[0]), str(eo[2])])
 			_check(pv_stars != null and int(pv_stars.get("stars")) == int(ed[0]), "preview stars for %s is %d" % [str(e[0]), int(ed[0])])
@@ -259,7 +262,7 @@ func _run_checks() -> void:
 	var pv_info: Label = lobby.get("_preview_info")
 	var pv_art: TextureRect = lobby.get("_preview_art")
 	_check(pv_name != null and str(pv_name.text).contains("푸른 초원"), "preview name shows stage 1 (푸른 초원)")
-	_check(pv_info != null and str(pv_info.text).contains("10웨이브"), "preview info shows 10웨이브")
+	_check(pv_info != null and str(pv_info.text).contains("~100기"), "preview info shows ~100기 (no-wave stage 1)")
 	_check(pv_art != null, "preview art node exists")
 	_check(pv_art != null and pv_art.texture != null, "preview art texture loads (stage-1 concept or bg art)")
 	var pv_path: String = str(pv_art.texture.resource_path) if pv_art != null and pv_art.texture != null else "none"
@@ -268,7 +271,7 @@ func _run_checks() -> void:
 	_check(pv_path.contains("bg-stage1.webp") or pv_path.contains("concept-stage1.webp"), "preview art is concept- or bg-stage1.webp (got %s)" % pv_path)
 	_check(pv_art != null and pv_art.stretch_mode == TextureRect.STRETCH_KEEP_ASPECT_COVERED, "preview art is cover-fit (no letterboxing)")
 	var pv_ov2: Label = lobby.get("_preview_overlay_info")
-	_check(pv_ov2 != null and str(pv_ov2.text).contains("10웨이브") and str(pv_ov2.text).contains("입구 1개"), "preview overlay shows waves + entrances (got '%s')" % str(pv_ov2.text if pv_ov2 != null else "none"))
+	_check(pv_ov2 != null and str(pv_ov2.text).contains("~100기") and str(pv_ov2.text).contains("입구 1개"), "preview overlay shows mob count + entrances (got '%s')" % str(pv_ov2.text if pv_ov2 != null else "none"))
 
 	# --- Island + UI art textures all load.
 	var card_art: Dictionary = lobby.get("_card_art")
@@ -784,14 +787,15 @@ func _run_bgm_checks(lobby: Control) -> void:
 
 ## Tower gallery redesign (2026-11-26, reference
 ## Gemini_Generated_Image_mx4hq6mx4hq6mx4h.jpg): 39 of the 45
-## towers have illustrations, so the gallery shows art cards
+## towers have illustrations (53 playable after the 2026-12-02
+## Lucky Defense round added 8), so the gallery shows art cards
 ## only — no
 ## BenchPreview anywhere in the gallery subtree. Unlocked cards
 ## show the illustration + gold name + "N티어 · 원소 · 역할";
 ## locked cards show the black silhouette + chains across the top
 ## + padlock at the bottom and NO text. Panel: dark warm
 ## near-black brown, double gold border, 4 gear corners, cyan
-## title + "해금 X / 45" count, gold 닫기 button.
+## title + "해금 X / 53" count, gold 닫기 button.
 func _run_gallery_checks(lobby: Control) -> void:
 	# A known mix: 13 unlocked spanning tiers 1/2/3/4/5/6 + H-1,
 	# so both illustrated and locked cards are exercised.
@@ -802,7 +806,7 @@ func _run_gallery_checks(lobby: Control) -> void:
 		"H-1": true,
 	}
 	var ids: Array = lobby.call("_gallery_tower_ids")
-	_check(ids.size() == 45, "gallery: 45 playable towers (got %d)" % ids.size())
+	_check(ids.size() == 53, "gallery: 53 playable towers (got %d)" % ids.size())
 	_check(not lobby.get("_gallery_built"), "gallery: not built before first open (lazy build)")
 	if lobby.has_method("_open_gallery"):
 		lobby.call("_open_gallery")
@@ -829,7 +833,7 @@ func _run_gallery_checks(lobby: Control) -> void:
 		return
 	_check(grid.columns == 5, "gallery: 5-column grid (got %d)" % grid.columns)
 	var cards: Array = grid.get_children()
-	_check(cards.size() == 45, "gallery: 45 cards in the grid (got %d)" % cards.size())
+	_check(cards.size() == 53, "gallery: 53 cards in the grid (got %d)" % cards.size())
 
 	# ZERO BenchPreview nodes anywhere in the gallery subtree
 	# (script-path check — the bare class name does not reliably
@@ -877,9 +881,9 @@ func _run_gallery_checks(lobby: Control) -> void:
 			if gr2 != null:
 				_check(not close_btn.get_global_rect().intersects(gr2.get_global_rect()), "gallery: 닫기 button does not intersect a gear corner (button %s vs gear %s)" % [str(close_btn.get_global_rect()), str(gr2.get_global_rect())])
 
-	# Count label matches the obtained count (13 / 45).
+	# Count label matches the obtained count (13 / 53).
 	var count_l: Label = lobby.get("_gallery_count_label")
-	_check(count_l != null and str(count_l.text) == "해금 13 / 45", "gallery: count label '해금 13 / 45' (got '%s')" % str(count_l.text if count_l != null else "none"))
+	_check(count_l != null and str(count_l.text) == "해금 13 / 53", "gallery: count label '해금 13 / 53' (got '%s')" % str(count_l.text if count_l != null else "none"))
 
 	# Per-card checks.
 	var unlocked_seen: int = 0
@@ -952,7 +956,7 @@ func _run_gallery_checks(lobby: Control) -> void:
 			_check(name_l != null and str(name_l.text) == "", "gallery: locked card %s has NO name text (got '%s')" % [tid, str(name_l.text if name_l != null else "none")])
 			_check(sub_l != null and str(sub_l.text) == "", "gallery: locked card %s has NO sub text (got '%s')" % [tid, str(sub_l.text if sub_l != null else "none")])
 	_check(unlocked_seen == 13, "gallery: 13 unlocked cards in the mix (got %d)" % unlocked_seen)
-	_check(locked_seen == 32, "gallery: 32 locked cards in the mix (got %d)" % locked_seen)
+	_check(locked_seen == 40, "gallery: 40 locked cards in the mix (got %d)" % locked_seen)
 
 	# Close button hides the overlay.
 	if close_btn != null:
@@ -1061,8 +1065,10 @@ func _run_scrollbar_checks(lobby: Control) -> void:
 	# --- Skill tree (2026-12-02, Lucky Defense): replaces the
 	# removed recipe book in this slot — the recipe button is gone
 	# (old system dropped), 스킬창 opens the skill tree instead.
-	# Same dark-plaque 닫기, and the 3400x960 tree scrolls both
-	# ways (scrollbars AUTO).
+	# Same dark-plaque 닫기. NO SCROLL (2026-12-02, skill-window
+	# UI): the compact tree fits one screen — the view's parent is
+	# a plain Control, not a ScrollContainer, and the view scales
+	# its grid to fit the host.
 	if lobby.has_method("_open_skill_tree"):
 		lobby.call("_open_skill_tree")
 		await get_tree().process_frame
@@ -1075,30 +1081,18 @@ func _run_scrollbar_checks(lobby: Control) -> void:
 	_check(s_overlay != null and s_overlay.visible, "scrollbar: skill overlay open")
 	var s_view: Control = lobby.get("_skill_view")
 	_check(s_view != null, "scrollbar: skill view exists")
-	var s_scroll: ScrollContainer = s_view.get_parent() as ScrollContainer if s_view != null else null
-	_check(s_scroll != null, "scrollbar: skill ScrollContainer found (view parent)")
-	if s_scroll == null:
+	var s_host: Control = s_view.get_parent() as Control if s_view != null else null
+	_check(s_host != null and not (s_host is ScrollContainer), "scrollbar: skill host is NOT a ScrollContainer (no scroll)")
+	if s_host == null:
 		return
-	_check(s_scroll.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_AUTO, "scrollbar: skill horizontal_scroll_mode is AUTO (got %d)" % s_scroll.horizontal_scroll_mode)
-	_check(s_scroll.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_AUTO, "scrollbar: skill vertical_scroll_mode is AUTO (got %d)" % s_scroll.vertical_scroll_mode)
-	var s_hbar: HScrollBar = s_scroll.get_h_scroll_bar()
-	_check(s_hbar.max_value > s_hbar.page, "scrollbar: skill content overflows horizontally (max %.0f > page %.0f) — scroll test is real" % [s_hbar.max_value, s_hbar.page])
-	var s_vbar: VScrollBar = s_scroll.get_v_scroll_bar()
-	_check(s_vbar.max_value > s_vbar.page, "scrollbar: skill content overflows vertically (max %.0f > page %.0f)" % [s_vbar.max_value, s_vbar.page])
-	var s_before: float = s_scroll.scroll_vertical
-	_check(s_before == 0.0, "scrollbar: skill starts at scroll_vertical 0 (got %.1f)" % s_before)
-	await _wheel(s_scroll, true, 5)
-	var s_down: float = s_scroll.scroll_vertical
-	print("[scrollbar] skill wheel-down: %.1f -> %.1f" % [s_before, s_down])
-	_check(s_down > s_before, "scrollbar: skill wheel-down moves content (%.1f -> %.1f)" % [s_before, s_down])
-	await _wheel(s_scroll, false, 5)
-	var s_up: float = s_scroll.scroll_vertical
-	print("[scrollbar] skill wheel-up: %.1f -> %.1f" % [s_down, s_up])
-	_check(s_up < s_down, "scrollbar: skill wheel-up moves content back (%.1f -> %.1f)" % [s_down, s_up])
-	# Wheel steps are ~24px and down/up are not exactly symmetric
-	# (119 -> 6.0 after 5+5), so "back to the top" allows less
-	# than one step of residue instead of the gallery's 0.5.
-	_check(s_up <= 10.0, "scrollbar: skill wheel-up returns to (near) the top (got %.1f)" % s_up)
+	_check(s_view.size == s_host.size, "scrollbar: skill view fills its host (%s vs %s)" % [str(s_view.size), str(s_host.size)])
+	var s_scale: float = float(s_view.get("_scale"))
+	_check(s_scale > 0.8 and s_scale <= 1.0, "scrollbar: skill fit scale readable (got %.2f)" % s_scale)
+	# No scrollbar nodes anywhere under the skill overlay.
+	var s_has_bar: bool = false
+	for ch in s_overlay.find_children("*", "ScrollBar", true, false):
+		s_has_bar = true
+	_check(not s_has_bar, "scrollbar: no ScrollBar node under the skill overlay")
 	# Skill 닫기: the same dark plaque as the gallery's.
 	var s_close: Button = _find_button(s_overlay, "닫기")
 	_check_dark_plaque(s_close, "skill")

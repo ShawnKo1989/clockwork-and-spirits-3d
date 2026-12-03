@@ -16,6 +16,18 @@ const HP_PER_LIFE: int = 50
 
 var lives: int = 20
 var max_lives: int = 20
+## Stage-1 pilot core mode: when true the center label shows the
+## CORE's HP ("핵 HP 20 / 20") instead of the old lives-as-1000
+## display ("체력 100% · 1000 / 1000"). Set by battle from
+## _is_flood_stage. The gauge fraction is the same either way.
+var core_mode: bool = false:
+	set(v):
+		if v == core_mode:
+			return
+		core_mode = v
+		if _hp_label != null:
+			_update_texts()
+			queue_redraw()
 var prep_left: float = 20.0
 var phase: String = "prep"
 
@@ -90,10 +102,13 @@ func _update_texts() -> void:
 		else:
 			_prep_label.text = "—"
 	if _hp_label != null:
-		var hp: int = maxi(0, lives) * HP_PER_LIFE
-		var max_hp: int = maxi(1, max_lives) * HP_PER_LIFE
-		var pct: int = int(round(100.0 * float(maxi(0, lives)) / float(maxi(1, max_lives))))
-		_hp_label.text = "체력 %d%% · %d / %d" % [pct, hp, max_hp]
+		if core_mode:
+			_hp_label.text = "핵 HP %d / %d" % [maxi(0, lives), maxi(1, max_lives)]
+		else:
+			var hp: int = maxi(0, lives) * HP_PER_LIFE
+			var max_hp: int = maxi(1, max_lives) * HP_PER_LIFE
+			var pct: int = int(round(100.0 * float(maxi(0, lives)) / float(maxi(1, max_lives))))
+			_hp_label.text = "체력 %d%% · %d / %d" % [pct, hp, max_hp]
 	if _upg_label != null:
 		_upg_label.text = "업그레이드"
 

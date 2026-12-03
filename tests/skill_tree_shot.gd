@@ -5,9 +5,11 @@ extends Node
 ##     ~/godot/godot --path <project> --resolution 1280x720 \
 ##     res://tests/skill_tree_shot.tscn
 ## Captures into ~/workspace/skill-tree-verification/:
-##   skill_tree_open.png      overlay open, left (magic) lanes
-##   skill_tree_center.png    scrolled to the center (유저 + hubs)
+##   skill_tree_fresh.png   overlay open, fresh state (blind: only
+##                          the 9 lane-first nodes visible)
 ##   skill_tree_unlocked.png  1-D unlocked + power Lv1 bought
+##   skill_tree_revealed.png  1-D completed -> fire-2 revealed
+##   (no scrolling anymore — the compact tree fits one screen)
 ## Prints SKILL_TREE_SHOT_OK on success. The GameState save is
 ## snapshotted and restored on exit.
 
@@ -57,36 +59,74 @@ func _ready() -> void:
 	await get_tree().process_frame
 	var draws: int = RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
 	print("[drawcalls] skill tree open draw calls in frame: %d" % draws)
-	var ok1: bool = _capture(OUT_DIR + "/skill_tree_open.png")
-
-	# Scroll to the center of the 3400-wide tree (유저 + hubs).
 	var view: Control = lobby.get("_skill_view")
-	var scroll: ScrollContainer = null
-	if view != null and view.get_parent() is ScrollContainer:
-		scroll = view.get_parent() as ScrollContainer
-		scroll.scroll_horizontal = 1100
-	await get_tree().process_frame
-	await get_tree().process_frame
-	var ok2: bool = _capture(OUT_DIR + "/skill_tree_center.png")
+	print("[fit] view size=%s scale=%.2f" % [str(view.size), float(view.get("_scale"))])
+	var ok1: bool = _capture(OUT_DIR + "/skill_tree_fresh.png")
 
 	# Select 1-D, unlock it, buy power Lv1 — states must update.
 	lobby.call("_on_skill_node_chosen", {"id": "fire-1", "name": "불씨\n정령"})
 	lobby.call("_on_skill_unlock_pressed")
 	lobby.call("_on_skill_upgrade_pressed", "power")
-	if scroll != null:
-		scroll.scroll_horizontal = 0
 	await get_tree().process_frame
 	await get_tree().process_frame
-	var ok3: bool = _capture(OUT_DIR + "/skill_tree_unlocked.png")
-	print("[state] 1-D unlocked=%s power=%d gold=%d stones=%d" % [
-		str(_gs.is_tower_unlocked("1-D")), _gs.skill_upgrade_level("1-D", "power"), _gs.gold, _gs.evolution_stones,
+	var ok2: bool = _capture(OUT_DIR + "/skill_tree_unlocked.png")
+
+	# Complete 1-D (remaining 8 upgrades) -> fire-2 is revealed.
+	for track in SkillTreeData.TRACKS:
+		while _gs.skill_upgrade_level("1-D", str(track)) < SkillTreeData.UPGRADE_MAX_LEVEL:
+			_gs.upgrade_track("1-D", str(track))
+	lobby.call("_refresh_skill_panel")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var btns: Dictionary = view.get("_node_buttons")
+	var fire2: Button = btns.get("fire-2", null) as Button
+	print("[state] 1-D completed=%s fire-2 visible=%s gold=%d stones=%d" % [
+		str(_gs.is_node_completed("1-D")), str(fire2.visible if fire2 != null else false), _gs.gold, _gs.evolution_stones,
 	])
+	var ok3: bool = _capture(OUT_DIR + "/skill_tree_revealed.png")
+
+	# Full tree: complete every node (prereq order, repeat until
+	# no progress) — the densest state, all 34 nodes + 26 boxes.
+	_gs.gold = 100000
+	_gs.evolution_stones = 100
+	for _pass in range(6):
+		var progressed: bool = false
+		for lane_id in SkillTreeData.LANE_NODE_TO_TOWER.keys():
+			var tid: String = SkillTreeData.tower_id_for_lane_node(str(lane_id))
+			if _gs.is_node_completed(tid):
+				continue
+			if not _gs.is_tower_unlocked(tid):
+				if _gs.unlock_tower(tid):
+					progressed = true
+				else:
+					continue
+			var bought: bool = true
+			for track in SkillTreeData.TRACKS:
+				while _gs.skill_upgrade_level(tid, str(track)) < SkillTreeData.UPGRADE_MAX_LEVEL:
+					if not _gs.upgrade_track(tid, str(track)):
+						bought = false
+						break
+				if not bought:
+					break
+			if bought and _gs.is_node_completed(tid):
+				progressed = true
+		if not progressed:
+			break
+	lobby.call("_refresh_skill_panel")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var done: int = 0
+	for lane_id in SkillTreeData.LANE_NODE_TO_TOWER.keys():
+		if _gs.is_node_completed(SkillTreeData.tower_id_for_lane_node(str(lane_id))):
+			done += 1
+	print("[state] full tree completed=%d/34 scale=%.2f" % [done, float(view.get("_scale"))])
+	var ok4: bool = _capture(OUT_DIR + "/skill_tree_full.png")
 	_restore()
-	if ok1 and ok2 and ok3:
+	if ok1 and ok2 and ok3 and ok4:
 		print("SKILL_TREE_SHOT_OK")
 		get_tree().quit(0)
 	else:
-		print("SKILL_TREE_SHOT_FAIL: captures ok=%s/%s/%s" % [str(ok1), str(ok2), str(ok3)])
+		print("SKILL_TREE_SHOT_FAIL: captures ok=%s/%s/%s/%s" % [str(ok1), str(ok2), str(ok3), str(ok4)])
 		get_tree().quit(1)
 
 
