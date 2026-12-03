@@ -87,17 +87,20 @@ const FLOOD_LANES: Array[float] = [-1.7, -0.85, 0.0, 0.85, 1.7] # lateral lanes 
 ## 3+ cells wide — was: only the first 5 cells of each entrance
 ## flared, then the road narrowed back to 1 cell). The 1.9 ribbon
 ## is capped by the hill-pad slopes (visible ~1.22 half-width),
-## so widening the ribbon alone changes nothing on S2 — the
-## roadbed itself must widen. Stage-2 data carries `roadbedCells`
-## (flat, non-buildable ground: the full 3-cell band flanking
-## every route's centerline, 75 cells); here the ribbon stays at
-## 2.9 half-width (≈3 cells, TILE 2.0) along the WHOLE route —
-## no taper — and the flood lanes stay spread to ±2.4 the whole
-## way, so mobs pour in 5-across and stay spread. The choke
-## ribbon pinch is skipped on S2 (the road never narrows); the
-## lane choke taper in enemy.gd still bunches mobs at the merge
-## — the bottleneck is the merge, not a narrow road. Stage-1
-## keeps the 1.9 ribbon and ±1.2 lanes.
+## so widening the ribbon alone changes nothing — the
+## roadbed itself must widen. A wide-road stage's data carries
+## `roadbedCells` (flat, non-buildable ground: the full 3-cell
+## band flanking every route's centerline; S2 75 cells, S3 58);
+## here the ribbon stays at 2.9 half-width (≈3 cells, TILE 2.0)
+## along the WHOLE route — no taper — and the flood lanes stay
+## spread to ±2.4 the whole way, so mobs pour in 5-across and
+## stay spread. The choke ribbon pinch is skipped on wide-road
+## stages (the road never narrows); the lane choke taper in
+## enemy.gd still bunches mobs at the merge — the bottleneck is
+## the merge, not a narrow road. Stage-1 keeps the 1.9 ribbon
+## and ±1.2 lanes. Stage-3 joined the wide road in Ch.55
+## (2026-12-03): _wide_road_stage covers stages 2-3; the S2_*
+## constant names are kept so the stage-2 probes keep passing.
 const S2_LANE_FLARE_MAX := 2.4 # mob-center lateral max on S2 (whole route, was: mouth only)
 const S2_RIBBON_FLARE_HALF_W := 2.9 # S2 ribbon half-width (whole route, was: mouth only)
 const S2_FLOOD_LANES: Array[float] = [-2.4, -1.2, 0.0, 1.2, 2.4]
@@ -124,17 +127,19 @@ const FLOOD_BOSS_DELAY := 3.0 # seconds after the last mob burst before the fina
 const CHOKE_FROM_FRAC := 0.55 # choke window along the main path (ribbon narrows + lanes converge here)
 const CHOKE_TO_FRAC := 0.70
 ## Flood stages (2026-12-02 pilot, 2026-12-03 round 50: stage-2
-## joins): the no-wave flood runs on stages 1-2. Stages 3-10
-## keep the old wave combat and their old maps.
+## joins, Ch.55: stage-3 joins): the no-wave flood runs on
+## stages 1-3. Stages 4-10 keep the old wave combat and their
+## old maps.
 ## _is_flood_stage is set in _ready from the stage id; every
 ## wave/flood branch keys off it. Carryover removal is NOT
 ## pilot-limited — it is global.
 ## _flat_pads (stage-1 ONLY): flat disc pads + minimal pilot
-## decor stay stage-1-only. Stage-2 flood keeps hill pads
+## decor stay stage-1-only. Stage-2/3 flood keeps hill pads
 ## (0.5, blocks 0.85) and the classic procedural scenery.
 var _is_flood_stage: bool = false
-var _is_stage2: bool = false # stage-2 only: entrance flare + roadbed
-var roadbed_cells: Dictionary = {} # stage-2 roadbed (flat, non-buildable)
+var _is_stage2: bool = false # stage-2 only: kept for the stage-2 probes
+var _wide_road_stage: bool = false # stages 2-3: wide-road flare + roadbed (S2_* constants)
+var roadbed_cells: Dictionary = {} # wide-road stage roadbed (flat, non-buildable)
 var _flat_pads: bool = true
 ## S1 pilot flood tuning — PREVIEW ONLY (2026-12-02, user feedback):
 ##  * 500 mobs (was ~100): the queue cycles the wave-def mix to
@@ -426,14 +431,15 @@ func _ready() -> void:
 	if stage.is_empty():
 		push_warning("Battle: unknown stage %s, falling back to stage-1" % stage_id)
 		stage = data.stage("stage-1")
-	# Flood stages (2026-12-03, round 50): stages 1-2 run the
+	# Flood stages (2026-12-03, round 50 + Ch.55): stages 1-3 run the
 	# no-wave flood. Flat disc pads + minimal pilot decor stay
-	# stage-1 only (_flat_pads); stage-2 keeps hill pads and
+	# stage-1 only (_flat_pads); stages 2-3 keep hill pads and
 	# the classic procedural scenery.
-	_is_flood_stage = str(stage.get("id", "stage-1")) in ["stage-1", "stage-2"]
+	_is_flood_stage = str(stage.get("id", "stage-1")) in ["stage-1", "stage-2", "stage-3"]
 	_is_stage2 = str(stage.get("id", "stage-1")) == "stage-2"
+	_wide_road_stage = str(stage.get("id", "stage-1")) in ["stage-2", "stage-3"]
 	_flat_pads = str(stage.get("id", "stage-1")) == "stage-1"
-	# Stage-2 roadbed (2026-12-03): flat non-buildable ground
+	# Wide-road stage roadbed (2026-12-03): flat non-buildable ground
 	# flanking the entrance mouths (see S2_FLARE constants).
 	roadbed_cells.clear()
 	for c in stage.get("roadbedCells", []):
@@ -2393,10 +2399,11 @@ func _build_path_ribbon() -> void:
 		# narrows at CHOKE_FROM..TO_FRAC so the bottleneck reads on
 		# the ground, not just in the mob lanes. Flood stages: the
 		# ribbon is wider on EVERY entrance (FLOOD_RIBBON_HALF_W),
-		# so each stream pours in side-to-side. Stage-2 skips the
-		# pinch (2026-12-03, user: every S2 road stays 3+ cells
-		# wide) — its bottleneck is the merge, not a narrow road.
-		_add_path_ribbon(st, pts, 20261126 + pi * 101, pi == 0 and not _is_stage2, _is_flood_stage)
+		# so each stream pours in side-to-side. Wide-road stages
+		# skip the pinch (2026-12-03, user: every road stays 3+
+		# cells wide) — their bottleneck is the merge, not a
+		# narrow road.
+		_add_path_ribbon(st, pts, 20261126 + pi * 101, pi == 0 and not _wide_road_stage, _is_flood_stage)
 	var ribbon_mat := StandardMaterial3D.new()
 	ribbon_mat.vertex_color_use_as_albedo = true
 	ribbon_mat.metallic = 0.0
@@ -2421,13 +2428,14 @@ func _build_path_ribbon() -> void:
 
 
 ## One entrance route's ribbon, appended to the shared SurfaceTool.
-## narrow_choke (main route only, never on stage-2): pinch the
-## ribbon to ~55% width across the choke window so the bottleneck
-## is visible. Stage-2 passes narrow_choke=false (2026-12-03:
-## every S2 road stays 3+ cells wide, no pinch anywhere).
+## narrow_choke (main route only, never on wide-road stages):
+## pinch the ribbon to ~55% width across the choke window so the
+## bottleneck is visible. Wide-road stages pass narrow_choke=false
+## (2026-12-03: every road stays 3+ cells wide, no pinch anywhere).
 ## wide_ribbon (flood stages): base half-width 1.9 instead of 0.95,
 ## so the entrance + path read wide and the flood fills the path
-## side-to-side; the choke pinch still applies on top (not on S2).
+## side-to-side; the choke pinch still applies on top (not on
+## wide-road stages).
 func _add_path_ribbon(st: SurfaceTool, pts: Array[Vector3], seed: int, narrow_choke: bool = false, wide_ribbon: bool = false) -> void:
 	var n: int = pts.size()
 	if n < 2:
@@ -2478,13 +2486,14 @@ func _add_path_ribbon(st: SurfaceTool, pts: Array[Vector3], seed: int, narrow_ch
 		var miter: Vector3 = (n_in + n_out).normalized()
 		var mscale: float = clampf(1.0 / maxf(0.5, miter.dot(n_out)), 1.0, 2.0)
 		var half_w: float = (FLOOD_RIBBON_HALF_W if wide_ribbon else 0.95) * (1.0 + 0.05 * sin(float(i) * 1.3 + 0.7)) * mscale
-		# Stage-2 wide road (2026-12-03): the ribbon stays at
-		# S2_RIBBON_FLARE_HALF_W along the WHOLE route — no taper
-		# (the old mouth-only flare narrowed back after 5 cells).
-		# The choke pinch below is skipped on S2: narrow_choke is
-		# passed false for stage-2 in _build_path_ribbon, so the
-		# road never narrows anywhere on S2.
-		if _is_stage2:
+		# Wide-road stages (2026-12-03, S2; Ch.55: S3 joins): the
+		# ribbon stays at S2_RIBBON_FLARE_HALF_W along the WHOLE
+		# route — no taper (the old mouth-only flare narrowed
+		# back after 5 cells). The choke pinch below is skipped
+		# on wide-road stages: narrow_choke is passed false
+		# for them in _build_path_ribbon, so the road never
+		# narrows anywhere.
+		if _wide_road_stage:
 			half_w = maxf(half_w, S2_RIBBON_FLARE_HALF_W * (1.0 + 0.05 * sin(float(i) * 1.3 + 0.7)))
 		if narrow_choke and dists[n - 1] > 0.0:
 			var frac2: float = clampf(dists[i] / dists[n - 1], 0.0, 1.0)
@@ -2513,8 +2522,8 @@ func _add_path_ribbon(st: SurfaceTool, pts: Array[Vector3], seed: int, narrow_ch
 		var outward: Vector3 = -dir if end == 0 else dir
 		var perp := Vector3(-dir.z, 0.0, dir.x)
 		var radius: float = 0.95 * (1.0 + 0.05 * sin(float(ci) * 1.3 + 0.7))
-		if _is_stage2:
-			radius = S2_RIBBON_FLARE_HALF_W # S2 caps match the 2.9-wide ribbon, both ends
+		if _wide_road_stage:
+			radius = S2_RIBBON_FLARE_HALF_W # wide-road caps match the 2.9-wide ribbon, both ends
 		var arc: Array[Vector3] = []
 		for k in range(cap_steps + 1):
 			var a: float = -PI * 0.5 + PI * float(k) / float(cap_steps)
@@ -3896,12 +3905,13 @@ func _spawn_enemy(enemy_id: String, path_idx: int = 0, lane: float = 0.0, hp_sca
 		wpts = path_worlds[path_idx]
 	var enemy: Enemy = Enemy.new()
 	# Flood lane clamp: the wide ribbon takes lanes to ±1.2;
-	# other stages keep the old ±0.85 clamp. Stage-2 keeps the
-	# wide lanes to ±2.4 along the WHOLE route (2026-12-03, user:
-	# every road 3+ cells wide — no funnel back to ±1.2), so
-	# mobs stay spread and never leave the road. flare_to_frac
-	# 0.0 = no taper in enemy.gd (eff_max stays lane_max).
-	if _is_stage2:
+	# other stages keep the old ±0.85 clamp. Wide-road stages
+	# keep the wide lanes to ±2.4 along the WHOLE route
+	# (2026-12-03, user: every road 3+ cells wide — no funnel
+	# back to ±1.2), so mobs stay spread and never leave the
+	# road. flare_to_frac 0.0 = no taper in enemy.gd (eff_max
+	# stays lane_max).
+	if _wide_road_stage:
 		enemy.lane_offset = clampf(lane, -S2_LANE_FLARE_MAX, S2_LANE_FLARE_MAX)
 		enemy.lane_max = S2_LANE_FLARE_MAX
 		enemy.flare_to_frac = 0.0
@@ -4362,7 +4372,7 @@ func _build_flood_queue() -> void:
 				gi += 1
 				var prog: float = float(idx + gi - 1) / float(maxi(1, sampled.size()))
 				var sc: Vector2 = _flood_scale_at(prog)
-				var lanes: Array = S2_FLOOD_LANES if _is_stage2 else FLOOD_LANES
+				var lanes: Array = S2_FLOOD_LANES if _wide_road_stage else FLOOD_LANES
 				spawn_events.append({"time": t_base + pdelay, "enemyId": eid2, "pathIdx": pi, "lane": float(lanes[(idx + gi - 1) % lanes.size()]), "hpScale": sc.x, "speedScale": sc.y})
 		idx += group_ids.size()
 		bi += 1
