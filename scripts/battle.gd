@@ -83,20 +83,23 @@ var wave_time: float = 0.0 # combat clock since the flood started (Flutter _wave
 ## (see _flood_target_total).
 const FLOOD_BURST_SIZE := 10 # PREVIEW ONLY (2026-12-02, user feedback): mobs per burst — was 4; the flood pours in groups, never single-file
 const FLOOD_LANES: Array[float] = [-1.7, -0.85, 0.0, 0.85, 1.7] # lateral lanes across the WIDER pilot ribbon (half-width 1.9)
-## STAGE-2 ENTRANCE FLARE (2026-12-03, user: both S2 entrances
-## read too narrow + mobs must never leave the road). The 1.9
-## ribbon is capped by the hill-pad slopes (visible ~1.22
-## half-width), so widening the ribbon alone changes nothing on
-## S2 — the roadbed itself must widen. Stage-2 data carries
-## `roadbedCells` (flat, non-buildable ground flanking the first
-## 5 cells of each entrance leg, 20 cells); here the ribbon
-## flares to 2.9 at the mouth and the flood lanes spread to
-## ±2.4, both tapering back to the normal 1.9 / ±1.2 by 25% of
-## each route, so the burst pours in 5-across and funnels into
-## the normal road. Stage-1 keeps the 1.9 ribbon and ±1.2 lanes.
-const S2_FLARE_TO_FRAC := 0.25 # flare window: mouth -> 25% of the route
-const S2_LANE_FLARE_MAX := 2.4 # mob-center lateral max at the S2 mouth
-const S2_RIBBON_FLARE_HALF_W := 2.9 # ribbon half-width at the S2 mouth
+## STAGE-2 WIDE ROAD (2026-12-03, user: every mob road must be
+## 3+ cells wide — was: only the first 5 cells of each entrance
+## flared, then the road narrowed back to 1 cell). The 1.9 ribbon
+## is capped by the hill-pad slopes (visible ~1.22 half-width),
+## so widening the ribbon alone changes nothing on S2 — the
+## roadbed itself must widen. Stage-2 data carries `roadbedCells`
+## (flat, non-buildable ground: the full 3-cell band flanking
+## every route's centerline, 75 cells); here the ribbon stays at
+## 2.9 half-width (≈3 cells, TILE 2.0) along the WHOLE route —
+## no taper — and the flood lanes stay spread to ±2.4 the whole
+## way, so mobs pour in 5-across and stay spread. The choke
+## ribbon pinch is skipped on S2 (the road never narrows); the
+## lane choke taper in enemy.gd still bunches mobs at the merge
+## — the bottleneck is the merge, not a narrow road. Stage-1
+## keeps the 1.9 ribbon and ±1.2 lanes.
+const S2_LANE_FLARE_MAX := 2.4 # mob-center lateral max on S2 (whole route, was: mouth only)
+const S2_RIBBON_FLARE_HALF_W := 2.9 # S2 ribbon half-width (whole route, was: mouth only)
 const S2_FLOOD_LANES: Array[float] = [-2.4, -1.2, 0.0, 1.2, 2.4]
 ## STAGE-1 PILOT size/width tuning (2026-12-02, user final spec):
 ##  * map 16x17 (2026-12-02, user: "too long, shorten by ~1/3 and
@@ -2390,8 +2393,10 @@ func _build_path_ribbon() -> void:
 		# narrows at CHOKE_FROM..TO_FRAC so the bottleneck reads on
 		# the ground, not just in the mob lanes. Flood stages: the
 		# ribbon is wider on EVERY entrance (FLOOD_RIBBON_HALF_W),
-		# so each stream pours in side-to-side.
-		_add_path_ribbon(st, pts, 20261126 + pi * 101, pi == 0, _is_flood_stage)
+		# so each stream pours in side-to-side. Stage-2 skips the
+		# pinch (2026-12-03, user: every S2 road stays 3+ cells
+		# wide) — its bottleneck is the merge, not a narrow road.
+		_add_path_ribbon(st, pts, 20261126 + pi * 101, pi == 0 and not _is_stage2, _is_flood_stage)
 	var ribbon_mat := StandardMaterial3D.new()
 	ribbon_mat.vertex_color_use_as_albedo = true
 	ribbon_mat.metallic = 0.0
@@ -2416,11 +2421,13 @@ func _build_path_ribbon() -> void:
 
 
 ## One entrance route's ribbon, appended to the shared SurfaceTool.
-## narrow_choke (main route only): pinch the ribbon to ~55% width
-## across the choke window so the bottleneck is visible.
+## narrow_choke (main route only, never on stage-2): pinch the
+## ribbon to ~55% width across the choke window so the bottleneck
+## is visible. Stage-2 passes narrow_choke=false (2026-12-03:
+## every S2 road stays 3+ cells wide, no pinch anywhere).
 ## wide_ribbon (flood stages): base half-width 1.9 instead of 0.95,
 ## so the entrance + path read wide and the flood fills the path
-## side-to-side; the choke pinch still applies on top.
+## side-to-side; the choke pinch still applies on top (not on S2).
 func _add_path_ribbon(st: SurfaceTool, pts: Array[Vector3], seed: int, narrow_choke: bool = false, wide_ribbon: bool = false) -> void:
 	var n: int = pts.size()
 	if n < 2:
@@ -2471,15 +2478,14 @@ func _add_path_ribbon(st: SurfaceTool, pts: Array[Vector3], seed: int, narrow_ch
 		var miter: Vector3 = (n_in + n_out).normalized()
 		var mscale: float = clampf(1.0 / maxf(0.5, miter.dot(n_out)), 1.0, 2.0)
 		var half_w: float = (FLOOD_RIBBON_HALF_W if wide_ribbon else 0.95) * (1.0 + 0.05 * sin(float(i) * 1.3 + 0.7)) * mscale
-		# Stage-2 entrance flare (2026-12-03): the mouth of every
-		# route widens to S2_RIBBON_FLARE_HALF_W and tapers back
-		# to the normal width by S2_FLARE_TO_FRAC, matching the
-		# roadbed + the mob-lane flare (enemy.gd). The choke pinch
-		# below is far down-route (55-70%), so the two never meet.
-		if _is_stage2 and dists[n - 1] > 0.0:
-			var frac3: float = clampf(dists[i] / dists[n - 1], 0.0, 1.0)
-			var fw: float = 1.0 - smoothstep(0.0, S2_FLARE_TO_FRAC, frac3)
-			half_w = maxf(half_w, lerpf(FLOOD_RIBBON_HALF_W, S2_RIBBON_FLARE_HALF_W, fw))
+		# Stage-2 wide road (2026-12-03): the ribbon stays at
+		# S2_RIBBON_FLARE_HALF_W along the WHOLE route — no taper
+		# (the old mouth-only flare narrowed back after 5 cells).
+		# The choke pinch below is skipped on S2: narrow_choke is
+		# passed false for stage-2 in _build_path_ribbon, so the
+		# road never narrows anywhere on S2.
+		if _is_stage2:
+			half_w = maxf(half_w, S2_RIBBON_FLARE_HALF_W * (1.0 + 0.05 * sin(float(i) * 1.3 + 0.7)))
 		if narrow_choke and dists[n - 1] > 0.0:
 			var frac2: float = clampf(dists[i] / dists[n - 1], 0.0, 1.0)
 			var edge2: float = 0.05
@@ -2507,8 +2513,8 @@ func _add_path_ribbon(st: SurfaceTool, pts: Array[Vector3], seed: int, narrow_ch
 		var outward: Vector3 = -dir if end == 0 else dir
 		var perp := Vector3(-dir.z, 0.0, dir.x)
 		var radius: float = 0.95 * (1.0 + 0.05 * sin(float(ci) * 1.3 + 0.7))
-		if _is_stage2 and end == 0:
-			radius = S2_RIBBON_FLARE_HALF_W # mouth cap matches the flared ribbon
+		if _is_stage2:
+			radius = S2_RIBBON_FLARE_HALF_W # S2 caps match the 2.9-wide ribbon, both ends
 		var arc: Array[Vector3] = []
 		for k in range(cap_steps + 1):
 			var a: float = -PI * 0.5 + PI * float(k) / float(cap_steps)
@@ -3890,13 +3896,15 @@ func _spawn_enemy(enemy_id: String, path_idx: int = 0, lane: float = 0.0, hp_sca
 		wpts = path_worlds[path_idx]
 	var enemy: Enemy = Enemy.new()
 	# Flood lane clamp: the wide ribbon takes lanes to ±1.2;
-	# other stages keep the old ±0.85 clamp. Stage-2 takes the
-	# flared mouth lanes to ±2.4 (enemy.gd funnels them back to
-	# ±1.2 past the flare window, so they never leave the road).
+	# other stages keep the old ±0.85 clamp. Stage-2 keeps the
+	# wide lanes to ±2.4 along the WHOLE route (2026-12-03, user:
+	# every road 3+ cells wide — no funnel back to ±1.2), so
+	# mobs stay spread and never leave the road. flare_to_frac
+	# 0.0 = no taper in enemy.gd (eff_max stays lane_max).
 	if _is_stage2:
 		enemy.lane_offset = clampf(lane, -S2_LANE_FLARE_MAX, S2_LANE_FLARE_MAX)
-		enemy.lane_max = 1.2
-		enemy.flare_to_frac = S2_FLARE_TO_FRAC
+		enemy.lane_max = S2_LANE_FLARE_MAX
+		enemy.flare_to_frac = 0.0
 		enemy.flare_lane_max = S2_LANE_FLARE_MAX
 	elif _is_flood_stage:
 		enemy.lane_offset = clampf(lane, -1.2, 1.2)

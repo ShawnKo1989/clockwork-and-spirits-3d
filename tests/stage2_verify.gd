@@ -12,7 +12,8 @@ extends Node
 ##   stage2_pan.png    camera panned east (pan works on the big map)
 ## Asserts (printed, STAGE2_VERIFY_OK/FAIL):
 ##   * S2 grid 21x15, 3 entrances, 3 cores, every path ends at a core
-##   * slots == slotCount (212), 61 block obstacles (buildable,
+##   * slots == slotCount (137 after Ch.54 full 3-cell roadbed,
+##     was 192 / 212), 61 block obstacles (buildable,
 ##     pad_top_y 0.85) + 42 wall obstacles (not buildable)
 ##   * S2 is a flood stage (_is_flood_stage, not _flat_pads):
 ##     _flood_total == 700, queue split over 3 paths, start button
@@ -179,7 +180,7 @@ func _process(_delta: float) -> void:
 			_check(b._is_flood_stage and not b._flat_pads, "S2 is flood stage, not flat pads")
 			_check(b._pad_mesh != null and b._pad_mesh.visible, "S2 hill pads visible")
 			_check(is_equal_approx(b.pad_top_y(Vector2i(4, 7)), 0.85), "S2 block pad top y 0.85")
-			_check(is_equal_approx(b.pad_top_y(Vector2i(12, 4)), 0.5), "S2 normal pad top y 0.5")
+			_check(is_equal_approx(b.pad_top_y(Vector2i(12, 1)), 0.5), "S2 normal pad top y 0.5")
 			_check(b.is_slot_cell(Vector2i(4, 7)), "S2 block cell is a build slot")
 			_check(not b.is_slot_cell(Vector2i(10, 0)), "S2 wall cell is not a slot")
 			# Core color: every core crystal reads RED.
@@ -200,10 +201,10 @@ func _process(_delta: float) -> void:
 			_check(b._place_tower_at(Vector2i(4, 7)), "tower placed on block (4,7)")
 			b._cancel_placing()
 			b.placing_def = td
-			_check(b._place_tower_at(Vector2i(12, 4)), "tower placed on pad (12,4)")
+			_check(b._place_tower_at(Vector2i(12, 1)), "tower placed on pad (12,1)")
 			b._cancel_placing()
 			b.placing_def = td
-			_check(b._place_tower_at(Vector2i(19, 4)), "tower placed near core (19,4)")
+			_check(b._place_tower_at(Vector2i(19, 3)), "tower placed near core (19,3)")
 			b._cancel_placing()
 			b.placing_def = td
 			_check(not b._place_tower_at(Vector2i(10, 0)), "wall cell refuses tower")

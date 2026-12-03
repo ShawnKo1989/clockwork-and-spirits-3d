@@ -9,22 +9,24 @@ extends Node
 ##   stage2_pathfix_entrances.png  both entrances pouring 5-across at once
 ##   stage2_pathfix_bend.png       mobs rounding the col-10 bend (no corner cut)
 ## Asserts (printed, STAGE2_PATHFIX_OK/FAIL):
-##   * S2 roadbed: 20 roadbedCells, slots 192 == slotCount, roadbed
+##   * S2 roadbed: 75 roadbedCells (2026-12-03 Ch.54: full 3-cell
+##     band, was 20 mouth-only), slots 137 == slotCount, roadbed
 ##     cells are not slots, tower placement on roadbed refused
-##   * S2 flare constants: ribbon 2.9 at the mouth, lanes ±2.4,
-##     flare window 0.25; flood queue actually uses ±2.4 lanes
+##   * S2 wide-road constants: ribbon 2.9 whole route, lanes ±2.4
+##     whole route (flare window retired — flare_to_frac 0.0);
+##     flood queue actually uses ±2.4 lanes
 ##   * CONTAINMENT (sampled every frame while the flood runs):
 ##     every alive mob's center stays within the road — lateral
-##     distance from its own path centerline <= 2.45 in the flare
-##     zone (frac < 0.25) and <= 1.25 past it — and no mob center
-##     ever sits in a wall or block obstacle cell (the literal
-##     walls / tall blocks). Zero violations allowed. (The cell
-##     check is deliberately NOT "cell must be a path cell": a
-##     lane of 1.2 legitimately puts a center up to 0.2 into the
-##     neighboring cell while still on the 1.9 ribbon — the
-##     lateral bound is the precise road check.) Mobs are also
-##     watched past the first bend (distance > 21) so
-##     corner-cutting is covered.
+##     distance from its own path centerline <= 2.45 ANYWHERE
+##     (uniform now: the whole S2 road is 3 cells wide, no narrow
+##     zone past a flare) — and no mob center ever sits in a wall
+##     or block obstacle cell (the literal walls / tall blocks).
+##     Zero violations allowed. (The cell check is deliberately
+##     NOT "cell must be a path cell": a lane of 2.4 legitimately
+##     puts a center into the neighboring roadbed cell while still
+##     on the 2.9 ribbon — the lateral bound is the precise road
+##     check.) Mobs are also watched past the first bend
+##     (distance > 21) so corner-cutting is covered.
 ##   * Regression: S1 still flood + flat pads, no flare
 ##     (lane_max 1.2, flare_to_frac 0.0, |lane| <= 1.2); S3 still
 ##     classic (15x11, slotCount 125, obstacles 0).
@@ -126,7 +128,7 @@ func _sample_containment() -> void:
 		var frac: float = clampf(e.distance / e.path_total, 0.0, 1.0)
 		var c: Vector3 = e._pos_at(e.distance)
 		var lat: float = Vector2(e.position.x - c.x, e.position.z - c.z).length()
-		var allowed: float = 2.4 if frac < 0.25 else 1.2
+		var allowed: float = 2.4 # uniform (Ch.54): whole S2 road is 3 cells wide
 		if frac < 0.25:
 			_max_lat_flare = maxf(_max_lat_flare, lat)
 		else:
@@ -193,21 +195,20 @@ func _process(_delta: float) -> void:
 				return
 			var b: Battle = _battle
 			_check(b._is_stage2, "S2 flag _is_stage2")
-			_check(b.roadbed_cells.size() == 20, "S2 roadbed cells 20 (got %d)" % b.roadbed_cells.size())
+			_check(b.roadbed_cells.size() == 75, "S2 roadbed cells 75 (got %d)" % b.roadbed_cells.size())
 			var counted: int = 0
 			for y in range(b.rows):
 				for x in range(b.cols):
 					if b.is_slot_cell(Vector2i(x, y)):
 						counted += 1
-			_check(counted == 192, "S2 slots 192 (got %d)" % counted)
-			_check(counted == int(b.stage.get("slotCount", 0)), "S2 slots == slotCount 192")
+			_check(counted == 137, "S2 slots 137 (got %d)" % counted)
+			_check(counted == int(b.stage.get("slotCount", 0)), "S2 slots == slotCount 137")
 			_check(not b.is_slot_cell(Vector2i(0, 1)), "roadbed (0,1) is not a slot")
 			_check(not b.is_slot_cell(Vector2i(4, 3)), "roadbed (4,3) is not a slot")
 			_check(not b.is_slot_cell(Vector2i(2, 13)), "roadbed (2,13) is not a slot")
-			_check(b.is_slot_cell(Vector2i(12, 4)), "normal pad (12,4) still a slot")
-			_check(is_equal_approx(Battle.S2_RIBBON_FLARE_HALF_W, 2.9), "S2 ribbon flare half-width 2.9")
-			_check(is_equal_approx(Battle.S2_LANE_FLARE_MAX, 2.4), "S2 lane flare max 2.4")
-			_check(is_equal_approx(Battle.S2_FLARE_TO_FRAC, 0.25), "S2 flare window 0.25")
+			_check(b.is_slot_cell(Vector2i(12, 1)), "normal pad (12,1) still a slot")
+			_check(is_equal_approx(Battle.S2_RIBBON_FLARE_HALF_W, 2.9), "S2 ribbon half-width 2.9 whole route")
+			_check(is_equal_approx(Battle.S2_LANE_FLARE_MAX, 2.4), "S2 lane max 2.4 whole route")
 			_check(is_equal_approx(Battle.FLOOD_RIBBON_HALF_W, 1.9), "flood ribbon base still 1.9")
 			# Roadbed refuses towers; a normal pad still accepts.
 			var td: Dictionary = b.data.tower("1-A")
@@ -215,7 +216,7 @@ func _process(_delta: float) -> void:
 			_check(not b._place_tower_at(Vector2i(2, 1)), "roadbed cell refuses tower")
 			b._cancel_placing()
 			b.placing_def = td
-			_check(b._place_tower_at(Vector2i(12, 4)), "tower placed on pad (12,4)")
+			_check(b._place_tower_at(Vector2i(12, 1)), "tower placed on pad (12,1)")
 			b._cancel_placing()
 			# No towers in the flood run itself (they would kill the
 			# sample) — keep the field empty and lives high so the
@@ -267,7 +268,15 @@ func _process(_delta: float) -> void:
 			print("[flood] spawned=%d alive=%d top-west=%d bottom-west=%d wide-lane alive=%d (wall %dms)" % [b2._flood_spawned, b2.enemies.size(), top_n, bot_n, wide_spawned, Time.get_ticks_msec() - _flood_t0])
 			_check(b2._flood_spawned > 50, "flood spawned >50 (got %d)" % b2._flood_spawned)
 			_check(top_n > 0 and bot_n > 0, "both entrances pouring at once (top %d, bottom %d)" % [top_n, bot_n])
-			_check(wide_spawned > 0, "wide-lane mobs alive in the mouth (%d)" % wide_spawned)
+			var wide_lane_ok: bool = true
+			var wide_checked: int = 0
+			for e in b2.enemies:
+				if not is_instance_valid(e) or not e.alive:
+					continue
+				wide_checked += 1
+				if not is_equal_approx(e.lane_max, 2.4) or not is_equal_approx(e.flare_to_frac, 0.0):
+					wide_lane_ok = false
+			_check(wide_checked > 0 and wide_lane_ok, "S2 mobs: lane_max 2.4, flare_to_frac 0.0 whole route (%d checked)" % wide_checked)
 			_busy = true
 			_check(await _capture(OUT_DIR + "/stage2_pathfix_entrances.png"), "stage2_pathfix_entrances.png saved")
 			# Bend close-up: the col-10 bend (world x 0, z -10..-4).
@@ -288,7 +297,7 @@ func _process(_delta: float) -> void:
 			_check(_sampled > 1000, "containment sampled >1000 mob-frames (got %d)" % _sampled)
 			_check(_past_bend >= 5, "mobs observed past the first bend (%d)" % _past_bend)
 			_check(_max_lat_flare <= 2.45, "max lateral in flare zone %.2f <= 2.45" % _max_lat_flare)
-			_check(_max_lat_normal <= 1.25, "max lateral past flare %.2f <= 1.25" % _max_lat_normal)
+			_check(_max_lat_normal <= 2.45, "max lateral past flare %.2f <= 2.45 (whole route wide)" % _max_lat_normal)
 			_check(_violations == 0, "zero containment violations (got %d)" % _violations)
 			_free_battle()
 			for i in range(3):
