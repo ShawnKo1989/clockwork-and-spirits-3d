@@ -382,35 +382,36 @@ static func info_text(node: Dictionary) -> String:
 ## truth for the shape is data/skill_tree.json "passive_nodes"
 ## (same ids, prereqs, gold costs, effects); this function adds
 ## the VIEW data only (design position, glyph, pip, color, link).
-## Positions are design units on the view's 1800x480 grid
-## (SkillTreeView.BASE_SIZE): 48px nodes in an 8x2 grid above
-## 유저 (center 880,240, top edge 204) — row 1 y=60, row 2 y=150.
-## Spawn links fan out to staggered points on 유저's top edge;
-## the HP chain links horizontally (40 -> 30 -> 25), then down
-## to 유저. Costs are gold (stones stay tower-only — see the
-## JSON notes). Purchase / save lives in GameState
+## Positions are design units on the view's 1800x660 grid
+## (SkillTreeView.BASE_SIZE) — redesign 2026-12-03: the 13 spawn
+## nodes sit in ONE row at y=70 (135px pitch, x 140..1760) and
+## fan down to a "패시브" hub at (880,140); the HP chain hangs
+## down the center spine (25 -> 30 -> 40 -> 유저). Spawn links
+## go to the hub (user_point (880,140)); only P-HP-25 links up
+## to the hub, the rest of the chain links node-to-node. Costs
+## are gold (stones stay tower-only — see the JSON notes). Purchase / save lives in GameState
 ## (can_unlock_passive / unlock_passive, Ch.49) and the lobby
 ## feeds real states via set_passive_statuses().
 static func passive_nodes() -> Array:
 	var gold_col := Color(0.910, 0.737, 0.416)
 	var hp_col := Color(1.000, 0.365, 0.478)
 	return [
-		{"id": "P-SPAWN-RABBIT", "passive": true, "name": "토끼 출현", "kind_label": "몹 출현", "glyph": "토", "pip": "+1", "color": gold_col, "pos": Vector2(560, 60), "prereqs": [], "cost_gold": 800, "effect_text": "초원 토끼 출현 — 처치 시 골드 +1 (2원)", "link_to": "user", "user_point": Vector2(845, 204)},
-		{"id": "P-SPAWN-MUSHROOM", "passive": true, "name": "버섯 출현", "kind_label": "몹 출현", "glyph": "버", "pip": "+1", "color": gold_col, "pos": Vector2(640, 60), "prereqs": [], "cost_gold": 800, "effect_text": "버섯 처치 시 골드 +1", "link_to": "user", "user_point": Vector2(851, 204)},
-		{"id": "P-SPAWN-BOAR", "passive": true, "name": "멧돼지 출현", "kind_label": "몹 출현", "glyph": "멧", "pip": "+1", "color": gold_col, "pos": Vector2(720, 60), "prereqs": [], "cost_gold": 800, "effect_text": "멧돼지 처치 시 골드 +1", "link_to": "user", "user_point": Vector2(857, 204)},
-		{"id": "P-SPAWN-WINGED", "passive": true, "name": "날개달린 버섯", "kind_label": "몹 출현", "glyph": "날", "pip": "+1", "color": gold_col, "pos": Vector2(800, 60), "prereqs": [], "cost_gold": 800, "effect_text": "날개달린 버섯 처치 시 골드 +1", "link_to": "user", "user_point": Vector2(863, 204)},
-		{"id": "P-SPAWN-S2", "passive": true, "name": "2스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "2", "pip": "+1", "color": gold_col, "pos": Vector2(880, 60), "prereqs": [], "cost_gold": 800, "effect_text": "2스테이지 몹 출현 — 늑대, 바위게, 와이번, 하피 (처치 시 골드 +1~2)", "link_to": "user", "user_point": Vector2(869, 204)},
-		{"id": "P-SPAWN-S3", "passive": true, "name": "3스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "3", "pip": "+1", "color": gold_col, "pos": Vector2(960, 60), "prereqs": [], "cost_gold": 1000, "effect_text": "3스테이지 몹 출현 — 거미, 골렘, 가고일, 거신병 (처치 시 골드 +1~2)", "link_to": "user", "user_point": Vector2(875, 204)},
-		{"id": "P-SPAWN-S4", "passive": true, "name": "4스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "4", "pip": "+1", "color": gold_col, "pos": Vector2(1040, 60), "prereqs": [], "cost_gold": 1200, "effect_text": "4스테이지 몹 출현 — 도마뱀, 거북이, 유령 (처치 시 골드 +1~2)", "link_to": "user", "user_point": Vector2(881, 204)},
-		{"id": "P-SPAWN-S5", "passive": true, "name": "5스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "5", "pip": "+1", "color": gold_col, "pos": Vector2(1120, 60), "prereqs": [], "cost_gold": 1400, "effect_text": "5스테이지 몹 출현 — 여우, 모래괴물, 전갈, 독수리, 드레이크 (처치 시 골드 +1~2)", "link_to": "user", "user_point": Vector2(887, 204)},
-		{"id": "P-SPAWN-S6", "passive": true, "name": "6스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "6", "pip": "+1", "color": gold_col, "pos": Vector2(560, 150), "prereqs": [], "cost_gold": 1600, "effect_text": "6스테이지 몹 출현 — 그리핀, 오우거, 수호병, 새끼용, 익룡 (처치 시 골드 +1~2)", "link_to": "user", "user_point": Vector2(893, 204)},
-		{"id": "P-SPAWN-S7", "passive": true, "name": "7스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "7", "pip": "+1", "color": gold_col, "pos": Vector2(640, 150), "prereqs": [], "cost_gold": 1800, "effect_text": "7스테이지 몹 출현 — 군견, 망치병, 기사, 드론 (처치 시 골드 +1~2)", "link_to": "user", "user_point": Vector2(899, 204)},
-		{"id": "P-SPAWN-S8", "passive": true, "name": "8스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "8", "pip": "+1", "color": gold_col, "pos": Vector2(720, 150), "prereqs": [], "cost_gold": 2000, "effect_text": "8스테이지 몹 출현 — 눈표범, 매머드, 정령병, 올빼미, 서리요정 (처치 시 골드 +1~2)", "link_to": "user", "user_point": Vector2(905, 204)},
-		{"id": "P-SPAWN-S9", "passive": true, "name": "9스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "9", "pip": "+1", "color": gold_col, "pos": Vector2(800, 150), "prereqs": [], "cost_gold": 2200, "effect_text": "9스테이지 몹 출현 — 사냥개, 골렘, 사제, 불사조, 성체용 (처치 시 골드 +1~2)", "link_to": "user", "user_point": Vector2(911, 204)},
-		{"id": "P-SPAWN-S10", "passive": true, "name": "10스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "10", "pip": "+1", "color": gold_col, "pos": Vector2(880, 150), "prereqs": [], "cost_gold": 2400, "effect_text": "10스테이지 몹 출현 — 사냥개, 거신병, 사제, 가고일, 악마, 드레이크 (처치 시 골드 +1~2)", "link_to": "user", "user_point": Vector2(915, 204)},
-		{"id": "P-HP-25", "passive": true, "name": "생명력 강화(20 -> 25)", "kind_label": "생명력 강화", "glyph": "생", "pip": "25", "color": hp_col, "pos": Vector2(960, 150), "prereqs": [], "cost_gold": 1000, "effect_text": "최대 핵 생명 20 → 25", "link_to": "user", "user_point": Vector2(905, 204)},
-		{"id": "P-HP-30", "passive": true, "name": "생명력 강화(25 -> 30)", "kind_label": "생명력 강화", "glyph": "생", "pip": "30", "color": hp_col, "pos": Vector2(1040, 150), "prereqs": ["P-HP-25"], "cost_gold": 1500, "effect_text": "최대 핵 생명 25 → 30", "link_to": "P-HP-25", "user_point": Vector2.ZERO},
-		{"id": "P-HP-40", "passive": true, "name": "생명력 강화(30 -> 40)", "kind_label": "생명력 강화", "glyph": "생", "pip": "40", "color": hp_col, "pos": Vector2(1120, 150), "prereqs": ["P-HP-30"], "cost_gold": 2000, "effect_text": "최대 핵 생명 30 → 40", "link_to": "P-HP-30", "user_point": Vector2.ZERO},
+		{"id": "P-SPAWN-RABBIT", "passive": true, "name": "토끼 출현", "kind_label": "몹 출현", "glyph": "토", "pip": "+1", "color": gold_col, "pos": Vector2(140, 70), "prereqs": [], "cost_gold": 800, "effect_text": "초원 토끼 출현 — 처치 시 골드 +1 (2원)", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-SPAWN-MUSHROOM", "passive": true, "name": "버섯 출현", "kind_label": "몹 출현", "glyph": "버", "pip": "+1", "color": gold_col, "pos": Vector2(275, 70), "prereqs": [], "cost_gold": 800, "effect_text": "버섯 처치 시 골드 +1", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-SPAWN-BOAR", "passive": true, "name": "멧돼지 출현", "kind_label": "몹 출현", "glyph": "멧", "pip": "+1", "color": gold_col, "pos": Vector2(410, 70), "prereqs": [], "cost_gold": 800, "effect_text": "멧돼지 처치 시 골드 +1", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-SPAWN-WINGED", "passive": true, "name": "날개달린 버섯", "kind_label": "몹 출현", "glyph": "날", "pip": "+1", "color": gold_col, "pos": Vector2(545, 70), "prereqs": [], "cost_gold": 800, "effect_text": "날개달린 버섯 처치 시 골드 +1", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-SPAWN-S2", "passive": true, "name": "2스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "2", "pip": "+1", "color": gold_col, "pos": Vector2(680, 70), "prereqs": [], "cost_gold": 800, "effect_text": "2스테이지 몹 출현 — 늑대, 바위게, 와이번, 하피 (처치 시 골드 +1~2)", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-SPAWN-S3", "passive": true, "name": "3스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "3", "pip": "+1", "color": gold_col, "pos": Vector2(815, 70), "prereqs": [], "cost_gold": 1000, "effect_text": "3스테이지 몹 출현 — 거미, 골렘, 가고일, 거신병 (처치 시 골드 +1~2)", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-SPAWN-S4", "passive": true, "name": "4스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "4", "pip": "+1", "color": gold_col, "pos": Vector2(950, 70), "prereqs": [], "cost_gold": 1200, "effect_text": "4스테이지 몹 출현 — 도마뱀, 거북이, 유령 (처치 시 골드 +1~2)", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-SPAWN-S5", "passive": true, "name": "5스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "5", "pip": "+1", "color": gold_col, "pos": Vector2(1085, 70), "prereqs": [], "cost_gold": 1400, "effect_text": "5스테이지 몹 출현 — 여우, 모래괴물, 전갈, 독수리, 드레이크 (처치 시 골드 +1~2)", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-SPAWN-S6", "passive": true, "name": "6스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "6", "pip": "+1", "color": gold_col, "pos": Vector2(1220, 70), "prereqs": [], "cost_gold": 1600, "effect_text": "6스테이지 몹 출현 — 그리핀, 오우거, 수호병, 새끼용, 익룡 (처치 시 골드 +1~2)", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-SPAWN-S7", "passive": true, "name": "7스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "7", "pip": "+1", "color": gold_col, "pos": Vector2(1355, 70), "prereqs": [], "cost_gold": 1800, "effect_text": "7스테이지 몹 출현 — 군견, 망치병, 기사, 드론 (처치 시 골드 +1~2)", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-SPAWN-S8", "passive": true, "name": "8스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "8", "pip": "+1", "color": gold_col, "pos": Vector2(1490, 70), "prereqs": [], "cost_gold": 2000, "effect_text": "8스테이지 몹 출현 — 눈표범, 매머드, 정령병, 올빼미, 서리요정 (처치 시 골드 +1~2)", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-SPAWN-S9", "passive": true, "name": "9스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "9", "pip": "+1", "color": gold_col, "pos": Vector2(1625, 70), "prereqs": [], "cost_gold": 2200, "effect_text": "9스테이지 몹 출현 — 사냥개, 골렘, 사제, 불사조, 성체용 (처치 시 골드 +1~2)", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-SPAWN-S10", "passive": true, "name": "10스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "10", "pip": "+1", "color": gold_col, "pos": Vector2(1760, 70), "prereqs": [], "cost_gold": 2400, "effect_text": "10스테이지 몹 출현 — 사냥개, 거신병, 사제, 가고일, 악마, 드레이크 (처치 시 골드 +1~2)", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-HP-25", "passive": true, "name": "생명력 강화(20 -> 25)", "kind_label": "생명력 강화", "glyph": "생", "pip": "25", "color": hp_col, "pos": Vector2(880, 230), "prereqs": [], "cost_gold": 1000, "effect_text": "최대 핵 생명 20 → 25", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-HP-30", "passive": true, "name": "생명력 강화(25 -> 30)", "kind_label": "생명력 강화", "glyph": "생", "pip": "30", "color": hp_col, "pos": Vector2(880, 290), "prereqs": ["P-HP-25"], "cost_gold": 1500, "effect_text": "최대 핵 생명 25 → 30", "link_to": "P-HP-25", "user_point": Vector2.ZERO},
+		{"id": "P-HP-40", "passive": true, "name": "생명력 강화(30 -> 40)", "kind_label": "생명력 강화", "glyph": "생", "pip": "40", "color": hp_col, "pos": Vector2(880, 350), "prereqs": ["P-HP-30"], "cost_gold": 2000, "effect_text": "최대 핵 생명 30 → 40", "link_to": "P-HP-30", "user_point": Vector2.ZERO},
 	]
 
 

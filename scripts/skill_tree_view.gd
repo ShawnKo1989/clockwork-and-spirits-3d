@@ -10,8 +10,8 @@ extends Control
 ## fills the tree host and the map is bigger, so nodes are readable
 ## as icons. The old "whole tree fits one screen, NO scrolling"
 ## rule (2026-12-02) is SUPERSEDED by this round: the grid is
-## 1800x600 design units at a minimum zoom of 0.85 (icons stay
-## >= ~54px), and the player pans with RIGHT-CLICK + DRAG when
+## 1800x600 design units at a minimum zoom of 0.70 (icons stay
+## >= ~45px), and the player pans with RIGHT-CLICK + DRAG when
 ## the map is larger than the host.
 ##
 ## ICONS (2026-12-03): nodes are ICONS, not text — each node button
@@ -70,16 +70,20 @@ signal node_chosen(node: Dictionary)
 signal node_hovered(node: Dictionary)
 
 ## Design grid (design units — see _relayout for the zoom + pan).
-## 1800x480: 64px icon nodes, magic pitch 180 / eng pitch 150,
-## row pitch 88. At 1280x720 the fullscreen host is ~1168x396,
-## so the fit zoom would be ~0.65 — MIN_ZOOM 0.85 keeps icons
-## >= 54px on screen and the rest is reached by panning. The
-## 480 height is deliberate: at 0.85 the content is 408px tall
-## vs the ~396px host, so the top/bottom rows stay inside the
-## host instead of painting over the header (the old 600 height
-## put the top row over the hint row at 1280x720).
-const BASE_SIZE := Vector2(1800, 480)
-const MIN_ZOOM := 0.85
+## 1800x660: 64px icon nodes, magic pitch 180 / eng pitch 150,
+## row pitch 92. The top band (y 20-170) is a dedicated passive
+## zone: 13 spawn nodes in one row at y=70 feeding a "패시브"
+## hub at (880,140), HP chain down the center spine to 유저.
+## Tower rows start at TOP_Y=200 so the passive fan never
+## collides with lane nodes or upgrade boxes (redesign 2026-12-03:
+## the old 2-row passive band above 유저 made 13 lines converge
+## into a spiderweb). Spacing widened 2026-12-03 (user: nodes too
+## cramped): row pitch 80 -> 92, passive pitch 125 -> 135, canvas
+## 600 -> 660 tall. At 1280x720 the fullscreen host is
+## ~1168x396, so the fit zoom is ~0.60 — MIN_ZOOM 0.70 keeps
+## icons >= 45px on screen and the rest is reached by panning.
+const BASE_SIZE := Vector2(1800, 660)
+const MIN_ZOOM := 0.70
 const NODE_SIZE := 64.0
 const NODE_R := NODE_SIZE * 0.5
 const PASSIVE_SIZE := 48.0
@@ -90,11 +94,11 @@ const HUB_SIZE := 56.0
 const USER_SIZE := 72.0
 const MAGIC_PITCH := 180.0
 const ENG_PITCH := 150.0
-const ROW_PITCH := 88.0
-const TOP_Y := 40.0
+const ROW_PITCH := 92.0
+const TOP_Y := 200.0
 const ENG_ROW_OFFSET := 48.0
 const CENTER_X := 880.0
-const CENTER_Y := 240.0
+const CENTER_Y := 430.0
 const MAGIC_HUB_X := 800.0
 const ENG_HUB_X := 960.0
 const MAGIC_COL0_X := 730.0
@@ -142,7 +146,7 @@ var _node_flags: Dictionary = {} # lane node id -> flag string
 var _upgrade_labels: Dictionary = {} # from lane node id -> Label (edge box text)
 var _upgrade_panels: Dictionary = {} # from lane node id -> PanelContainer (edge box)
 var _upgrade_edge_to: Dictionary = {} # from lane node id -> to tower id
-var _merge_note: Label = null
+var _user_box: PanelContainer = null # center 유저 panel (test anchor)
 var _passive_buttons: Dictionary = {} # passive id -> Button
 var _passive_status_labels: Dictionary = {} # passive id -> Label
 var _passive_pos: Dictionary = {} # passive id -> Vector2 (design coords)
@@ -184,7 +188,138 @@ func _draw() -> void:
 		if not bool(ln.get("visible", true)):
 			continue
 		var col: Color = BLIND_LINE_COLOR if bool(ln.get("blind", false)) else LINE_COLOR
-		draw_line(_xform(ln["a"]), _xform(ln["b"]), col, maxf(1.0, 1.5 * _scale))
+		for seg in _clipped_segments(ln["a"], ln["b"]):
+			draw_line(_xform(seg[0]), _xform(seg[1]), col, maxf(1.0, 1.5 * _scale))
+
+
+## LINE CLEANUP (2026-12-03, user: "스킬아이콘 위에 선이 지나가면
+## 안되지. 안보이게 바꿔줘"): connection lines are drawn ONLY in
+## the empty space between icons — never over an icon or a status
+## label. Root cause: node buttons use a nearly transparent
+## background (alpha 0.05-0.45), so the center-to-center lines
+## drawn in _draw() showed THROUGH the discs — and the passive
+## fan (13 nearly-horizontal lines from one row to a hub 70px
+## below) crossed every intermediate spawn icon. Fix: every line
+## is clipped against all occluders (node discs, hub discs, the
+## 유저 box, status-label rects) with a 3px gap, so a line stops
+## just short of an icon edge and resumes after it. The HP chain
+## is the one place the geometry collides: its status labels sit
+## exactly in the 12px gap between discs, so the HP labels moved
+## to the LEFT of their nodes (right-aligned) and are NOT
+## occluders — no line passes through their text.
+const LINE_GAP := 3.0 # design px of clearance around every icon/label
+var _occluders: Array = [] # {kind:"circle", c:Vector2, r:float} | {kind:"rect", rect:Rect2}
+
+
+func _occlude_circle(c: Vector2, r: float) -> void:
+	_occluders.append({"kind": "circle", "c": c, "r": r + LINE_GAP})
+
+
+func _occlude_rect(rect: Rect2) -> void:
+	_occluders.append({"kind": "rect", "rect": rect.grow(LINE_GAP)})
+
+
+func _clamp_interval(t0: float, t1: float) -> Array:
+	if t1 < 0.0 or t0 > 1.0:
+		return []
+	return [maxf(t0, 0.0), minf(t1, 1.0)]
+
+
+## Covered parameter interval [t0,t1] (clamped to [0,1]) of the
+## segment a -> a + d for one occluder; [] when it never covers.
+func _occluder_interval(a: Vector2, d: Vector2, len2: float, occ: Dictionary) -> Array:
+	if str(occ.get("kind", "")) == "circle":
+		var c: Vector2 = occ["c"]
+		var r: float = float(occ["r"])
+		var oc: Vector2 = a - c
+		var bq: float = 2.0 * d.dot(oc)
+		var cq: float = oc.length_squared() - r * r
+		var disc: float = bq * bq - 4.0 * len2 * cq
+		if disc < 0.0:
+			return []
+		var sq: float = sqrt(disc)
+		return _clamp_interval((-bq - sq) / (2.0 * len2), (-bq + sq) / (2.0 * len2))
+	var rect: Rect2 = occ["rect"]
+	var tmin: float = 0.0
+	var tmax: float = 1.0
+	for axis in range(2):
+		var o: float = a[axis]
+		var dv: float = d[axis]
+		var lo: float = rect.position[axis]
+		var hi: float = rect.position[axis] + rect.size[axis]
+		if absf(dv) < 0.000001:
+			if o < lo or o > hi:
+				return []
+		else:
+			var ta: float = (lo - o) / dv
+			var tb: float = (hi - o) / dv
+			if ta > tb:
+				var tmp: float = ta
+				ta = tb
+				tb = tmp
+			tmin = maxf(tmin, ta)
+			tmax = minf(tmax, tb)
+			if tmin > tmax:
+				return []
+	return _clamp_interval(tmin, tmax)
+
+
+## Visible sub-segments of line a->b (design coords) after
+## removing every occluded part. Returns an Array of [p0, p1].
+func _clipped_segments(a: Vector2, b: Vector2) -> Array:
+	var d: Vector2 = b - a
+	var len2: float = d.length_squared()
+	if len2 < 0.001:
+		return []
+	var covered: Array = []
+	for occ in _occluders:
+		var iv: Array = _occluder_interval(a, d, len2, occ)
+		if not iv.is_empty():
+			covered.append(iv)
+	covered.sort_custom(func(x: Array, y: Array) -> bool: return float(x[0]) < float(y[0]))
+	var merged: Array = []
+	for iv in covered:
+		if merged.is_empty() or float(iv[0]) > float(merged[merged.size() - 1][1]):
+			merged.append([float(iv[0]), float(iv[1])])
+		else:
+			merged[merged.size() - 1][1] = maxf(float(merged[merged.size() - 1][1]), float(iv[1]))
+	var out: Array = []
+	var cursor: float = 0.0
+	for iv in merged:
+		if float(iv[0]) > cursor:
+			out.append([a + d * cursor, a + d * float(iv[0])])
+		cursor = maxf(cursor, float(iv[1]))
+	if cursor < 1.0:
+		out.append([a + d * cursor, b])
+	return out
+
+
+func _point_in_occluder(p: Vector2, occ: Dictionary, tol: float) -> bool:
+	if str(occ.get("kind", "")) == "circle":
+		return p.distance_to(occ["c"]) < float(occ["r"]) - tol
+	var rect: Rect2 = (occ["rect"] as Rect2).grow(-tol)
+	return rect.has_point(p)
+
+
+## Self-check for the line cleanup: every visible sub-segment
+## of every line must lie outside every occluder (sampled at
+## 2%/25%/50%/75%/98% of the segment, 1px tolerance). Returns
+## false + prints the first offender when a line still crosses
+## an icon or a label.
+func _verify_lines_clipped() -> bool:
+	for ln in _lines:
+		if not bool(ln.get("visible", true)):
+			continue
+		for seg in _clipped_segments(ln["a"], ln["b"]):
+			var p0: Vector2 = seg[0]
+			var p1: Vector2 = seg[1]
+			for f in [0.02, 0.25, 0.5, 0.75, 0.98]:
+				var p: Vector2 = p0.lerp(p1, f)
+				for occ in _occluders:
+					if _point_in_occluder(p, occ, 1.0):
+						print("[line-clip] line ", ln["a"], " -> ", ln["b"], " crosses occluder at ", p)
+						return false
+	return true
 
 
 func _xform(p: Vector2) -> Vector2:
@@ -193,19 +328,28 @@ func _xform(p: Vector2) -> Vector2:
 
 ## Right-click + drag pans the map. Left-click is untouched (node
 ## Buttons handle it), so panning never steals a node click.
-## Buttons don't consume right-button events, so a drag that
-## starts on a node still reaches this _gui_input.
-func _gui_input(event: InputEvent) -> void:
+## Handled in _input, NOT _gui_input: a Button's mouse_filter
+## STOP consumes right-clicks inside its rect, so a drag that
+## starts on a node would never reach _gui_input (the 2026-12-03
+## redesign put the HP chain at the view center, so the natural
+## drag start point was blocked). _input runs before GUI delivery,
+## so the view grabs the right-button first — but only when the
+## press lands inside this view's rect and the overlay is visible.
+func _input(event: InputEvent) -> void:
+	if not is_visible_in_tree():
+		return
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_RIGHT:
 			if mb.pressed:
-				_panning = true
-				_hide_tooltip()
-				accept_event()
+				if get_global_rect().has_point(mb.position):
+					_panning = true
+					_hide_tooltip()
+					accept_event()
 			else:
-				_panning = false
-				accept_event()
+				if _panning:
+					_panning = false
+					accept_event()
 	elif event is InputEventMouseMotion and _panning:
 		var mm: InputEventMouseMotion = event as InputEventMouseMotion
 		_pan_offset += mm.relative
@@ -245,7 +389,7 @@ func _clamp_pan() -> void:
 
 ## Zoom: fit the grid into the view's rect, but never below
 ## MIN_ZOOM — below that, icons get too small to read, so the
-## map stays at 0.85 and the player pans instead. Never above
+## map stays at 0.70 and the player pans instead. Never above
 ## 1.0 (no upscaling blur). Called on resize and after _build.
 func _relayout() -> void:
 	if size.x <= 0.0 or size.y <= 0.0:
@@ -346,27 +490,31 @@ func _build() -> void:
 		_add_upgrade_box((from_pos + to_pos) * 0.5, "공격범위", str(e["from"]), to_tower, "eng", 14.0)
 	# --- Passive branches above 유저 (2026-12-03). ---
 	_build_passives()
-	# --- Merge note + footer line (from the diagram, joined). ---
-	var merge_note := Label.new()
-	merge_note.add_theme_font_override("font", load("res://fonts/NotoSansKR-Bold.otf") as Font)
-	merge_note.add_theme_color_override("font_color", Color(0.784, 0.588, 0.157))
-	merge_note.text = "합류 후 분기 없음"
-	merge_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	merge_note.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(merge_note)
-	_merge_note = merge_note
-	_fit_add(merge_note, Vector2(1300, 190), Vector2(120, 16), 10)
-	_add_footer_label(SkillTreeData.FOOTER_LINE_1 + " " + SkillTreeData.FOOTER_LINE_2, 452)
+	# --- Footer line (the merge note is folded into it: FOOTER_LINE_1
+	# already says "합류한 트리는 다시 갈라지지 않는다", so the separate
+	# "합류 후 분기 없음" label is gone — it collided with the eng lanes).
+	# Footer: y=610 keeps the label inside the host — the canvas
+	# is 660 tall but the host shows only ~424px, so at 0.70 the
+	# bottom of the content sits ~19px below the host and a footer
+	# at 640 would spill onto the lobby's info label below the
+	# host (found 2026-12-03 after the spacing widening).
+	_add_footer_label(SkillTreeData.FOOTER_LINE_1 + " " + SkillTreeData.FOOTER_LINE_2, 610)
 
 
-## Passive branches above 유저 (2026-12-03): branch labels + the
-## 16 monogram nodes + their links. Spawn nodes each link straight
-## to a staggered point on 유저's top edge (independent — no
-## chain); the HP chain links vertically (40 -> 30 -> 25) and
-## only P-HP-25 links down to 유저.
+## Passive branches (redesign 2026-12-03): a dedicated top band.
+## 13 spawn nodes in ONE row at y=70 (125px pitch, no overlap)
+## fan down to a "패시브" hub at (880,140); the HP chain hangs
+## down the center spine (25 -> 30 -> 40 -> 유저). The hub links
+## straight down to 유저's top edge. Lines are clipped at every
+## icon/label edge (see LINE CLEANUP above _draw) so no line ever
+## crosses an icon or a status label — the old 2-row band above
+## 유저 made 13 lines converge into a spiderweb.
+const PASSIVE_HUB_POS := Vector2(880, 140)
 func _build_passives() -> void:
-	_add_branch_label("몹 출현", Vector2(770, 6), Color(0.910, 0.737, 0.416))
-	_add_branch_label("생명력 강화", Vector2(1040, 6), Color(1.000, 0.365, 0.478))
+	_add_branch_label("몹 출현", Vector2(835, 25), Color(0.910, 0.737, 0.416))
+	_add_branch_label("생명력 강화", Vector2(915, 230), Color(1.000, 0.365, 0.478))
+	_add_hub(PASSIVE_HUB_POS, "패시브", Color(0.910, 0.737, 0.416))
+	_lines.append({"a": PASSIVE_HUB_POS + Vector2(0, HUB_SIZE * 0.5), "b": Vector2(CENTER_X, CENTER_Y - USER_SIZE * 0.5), "from_tower": "", "to_tower": "", "visible": true})
 	for n in SkillTreeData.passive_nodes():
 		var d: Dictionary = n as Dictionary
 		var pid: String = str(d["id"])
@@ -451,6 +599,7 @@ func _add_passive_node(n: Dictionary, pos: Vector2) -> void:
 	b.mouse_exited.connect(func() -> void: _hide_tooltip())
 	add_child(b)
 	_fit_add(b, pos - Vector2(PASSIVE_R, PASSIVE_R), Vector2(PASSIVE_SIZE, PASSIVE_SIZE), 20)
+	_occlude_circle(pos, PASSIVE_R)
 	var pip := Label.new()
 	pip.add_theme_font_override("font", load("res://fonts/NotoSansKR-Bold.otf") as Font)
 	pip.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
@@ -475,10 +624,22 @@ func _add_passive_node(n: Dictionary, pos: Vector2) -> void:
 	sl.add_theme_font_override("font", load("res://fonts/NotoSansKR-Bold.otf") as Font)
 	sl.add_theme_color_override("font_color", Color(0.55, 0.58, 0.62))
 	sl.text = "잠김"
-	sl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(sl)
-	_fit_add(sl, pos + Vector2(-48, PASSIVE_R + 2), Vector2(96, 12), 9)
+	# HP chain labels sit LEFT of their nodes (right-aligned):
+	# under-node labels would sit exactly in the 12px gap the
+	# chain lines pass through, so the line would cross the text
+	# (see LINE CLEANUP). Moved labels are NOT occluders — no
+	# line passes through their text (chain is at x=880, labels
+	# end at x=840; the magic hub->fire-1 line passes left of
+	# the glyphs).
+	if str(n["id"]).begins_with("P-HP-"):
+		sl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		_fit_add(sl, pos + Vector2(-136, -6), Vector2(96, 12), 9)
+	else:
+		sl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_fit_add(sl, pos + Vector2(-48, PASSIVE_R + 2), Vector2(96, 12), 9)
+		_occlude_rect(Rect2(pos + Vector2(-48, PASSIVE_R + 2), Vector2(96, 12)))
 	_passive_status_labels[str(n["id"])] = sl
 
 
@@ -608,9 +769,8 @@ func _update_visibility() -> void:
 		var t: String = str(ln.get("to_tower", ""))
 		ln["visible"] = true
 		ln["blind"] = (not f.is_empty() and bool(blind.get(f, false))) or (not t.is_empty() and bool(blind.get(t, false)))
-	# The merge note is a static hint — always visible.
-	if _merge_note != null:
-		_merge_note.visible = true
+	# The merge note was removed in the 2026-12-03 redesign (the
+	# footer already carries the merge sentence).
 
 
 func _status_text(status: String, flag: String) -> String:
@@ -728,7 +888,9 @@ func _add_center_box() -> void:
 	panel.add_theme_stylebox_override("panel", sb)
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(panel)
+	_user_box = panel
 	_fit_add(panel, Vector2(CENTER_X - USER_SIZE * 0.5, CENTER_Y - USER_SIZE * 0.5), Vector2(USER_SIZE, USER_SIZE), 0)
+	_occlude_rect(Rect2(Vector2(CENTER_X - USER_SIZE * 0.5, CENTER_Y - USER_SIZE * 0.5), Vector2(USER_SIZE, USER_SIZE)))
 	var l := Label.new()
 	l.add_theme_font_override("font", load("res://fonts/NotoSansKR-Bold.otf") as Font)
 	l.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
@@ -751,6 +913,7 @@ func _add_hub(pos: Vector2, text: String, color: Color) -> void:
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(panel)
 	_fit_add(panel, pos - Vector2(HUB_SIZE * 0.5, HUB_SIZE * 0.5), Vector2(HUB_SIZE, HUB_SIZE), 0)
+	_occlude_circle(pos, HUB_SIZE * 0.5)
 	var l := Label.new()
 	l.add_theme_font_override("font", load("res://fonts/NotoSansKR-Bold.otf") as Font)
 	l.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
@@ -789,6 +952,7 @@ func _add_node(n: Dictionary, pos: Vector2) -> void:
 	b.mouse_exited.connect(func() -> void: _hide_tooltip())
 	add_child(b)
 	_fit_add(b, pos - Vector2(NODE_R, NODE_R), Vector2(NODE_SIZE, NODE_SIZE), 0)
+	_occlude_circle(pos, NODE_R)
 	# Tier pip, anchored to the button's bottom-right corner so it
 	# survives the fit-scale resize (the button's size is scaled).
 	var tier := Label.new()
@@ -823,6 +987,7 @@ func _add_node(n: Dictionary, pos: Vector2) -> void:
 	sl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(sl)
 	_fit_add(sl, pos + Vector2(-60, NODE_R + 2), Vector2(120, 13), 10)
+	_occlude_rect(Rect2(pos + Vector2(-60, NODE_R + 2), Vector2(120, 13)))
 	_node_status_labels[str(n["id"])] = sl
 
 

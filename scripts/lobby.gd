@@ -2416,7 +2416,7 @@ func _make_dark_plaque_button(text: String) -> Button:
 ## SkillTreeView mind-map in a plain host Control that takes all
 ## remaining height — icon nodes (64px design), hover tooltips,
 ## right-click-drag panning (the old "whole tree fits one screen,
-## NO scrolling" rule is superseded: min zoom 0.85 + pan) — and an
+## NO scrolling" rule is superseded: min zoom 0.70 + pan) — and an
 ## info line at the bottom showing the hovered/clicked tower.
 ## Actions (2026-12-02, worker A): the selected node shows a
 ## detail line + a 해금 button (1 evolution stone, prereq-gated)

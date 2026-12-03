@@ -81,8 +81,8 @@ func _ready() -> void:
 		"overlay is fullscreen (%s vs viewport %s)" % [str(overlay.size), str(vp)])
 	_check(view != null and view.size.x >= 1100 and view.size.y >= 300,
 		"tree host is fullscreen-sized (%s)" % str(view.size))
-	_check(float(view.get("_scale")) >= 0.85 and float(view.get("_scale")) <= 1.0,
-		"zoom clamped to [0.85, 1.0] (got %.2f)" % float(view.get("_scale")))
+	_check(float(view.get("_scale")) >= 0.70 and float(view.get("_scale")) <= 1.0,
+		"zoom clamped to [0.70, 1.0] (got %.2f)" % float(view.get("_scale")))
 	var close_btn: Button = _find_button(lobby, "로비로 돌아가기")
 	_check(close_btn != null and close_btn.visible,
 		"'로비로 돌아가기' close button visible (found=%s)" % str(close_btn != null))
@@ -108,25 +108,41 @@ func _ready() -> void:
 	_check(fire1 != null and fire1.icon != null, "fire-1 (available) shows color art")
 	var fire2: Button = btns.get("fire-2", null) as Button
 	_check(fire2 != null and fire2.icon != null, "fire-2 (blinded) shows silhouette art")
-	# --- Passive nodes: 6 above 유저 (spawn 3 + HP chain 3). ---
+	# --- Passive nodes: 16 in a dedicated top band (spawn 13 + HP
+	# chain 3, redesign 2026-12-03) — all above 유저's center. ---
 	var pbtns: Dictionary = view.get("_passive_buttons")
-	_check(pbtns.size() == 6, "6 passive nodes (got %d)" % pbtns.size())
+	_check(pbtns.size() == 16, "16 passive nodes (got %d)" % pbtns.size())
 	var hp40: Button = pbtns.get("P-HP-40", null) as Button
 	var hp30: Button = pbtns.get("P-HP-30", null) as Button
 	var hp25: Button = pbtns.get("P-HP-25", null) as Button
 	_check(hp40 != null and hp30 != null and hp25 != null, "HP chain nodes exist")
-	var view_mid_y: float = view.get_global_rect().get_center().y
+	var user_box: Control = view.get("_user_box") as Control
+	var user_mid_y: float = user_box.get_global_rect().get_center().y if user_box != null else view.get_global_rect().get_center().y
 	var all_above: bool = true
 	for pb in pbtns.values():
-		if (pb as Button).get_global_rect().get_center().y >= view_mid_y:
+		if (pb as Button).get_global_rect().get_center().y >= user_mid_y:
 			all_above = false
-	_check(all_above, "all 6 passive nodes sit above the tree middle (above 유저)")
+	_check(all_above, "all 16 passive nodes sit above 유저 (center y %.0f)" % user_mid_y)
 	if hp40 != null and hp25 != null:
-		_check(hp40.get_global_rect().get_center().y < hp25.get_global_rect().get_center().y,
-			"HP-40 sits above HP-25 (chain rises upward)")
+		_check(hp25.get_global_rect().get_center().y < hp40.get_global_rect().get_center().y,
+			"HP-25 sits above HP-40 (chain descends downward)")
 	var hp30_label: Label = (view.get("_passive_status_labels") as Dictionary).get("P-HP-30", null) as Label
 	_check(hp30_label != null and str(hp30_label.text).begins_with("잠김"),
 		"HP-30 is locked until HP-25 (got '%s')" % str(hp30_label.text if hp30_label != null else "?"))
+	# --- Line cleanup (2026-12-03, user: lines must not cross
+	# icons): every line is clipped to the empty space between
+	# occluders — no segment crosses an icon or a label. ---
+	var occ: Array = view.get("_occluders")
+	var circles: int = 0
+	var rects: int = 0
+	for o in occ:
+		if str((o as Dictionary).get("kind", "")) == "circle":
+			circles += 1
+		else:
+			rects += 1
+	_check(circles == 53, "53 circle occluders (34 tower + 16 passive + 3 hubs, got %d)" % circles)
+	_check(rects == 48, "48 rect occluders (1 user box + 34 tower labels + 13 spawn labels, got %d)" % rects)
+	_check(bool(view.call("_verify_lines_clipped")), "no line segment crosses an icon or label (clip verify)")
 	var ok1: bool = _capture(OUT_DIR + "/skill_tree_fullscreen_fresh.png")
 
 	# --- Tooltip: warp the mouse onto fire-1 and hover it. ---
