@@ -40,6 +40,9 @@ var lane_offset: float = 0.0
 var choke_from_frac: float = 0.55 # fraction of path_total: choke starts
 var choke_to_frac: float = 0.70 # fraction of path_total: choke ends
 var choke_taper: float = 0.25 # lane-offset multiplier inside the choke
+var lane_max: float = 1.2 # hard cap on |lateral offset| past the flare (flood 1.2, classic 0.85; set at spawn in battle.gd)
+var flare_to_frac: float = 0.0 # 0 = no flare; stage-2: lanes widen to flare_lane_max at the mouth, tapering to lane_max here
+var flare_lane_max: float = 1.2 # lateral max at the mouth when the flare is on
 var path_points: Array = [] # Array[Vector3]
 var path_lengths: Array = [] # cumulative distances per waypoint
 var path_total: float = 0.0
@@ -661,31 +664,55 @@ func _process(delta: float) -> void:
 		alive = false
 		return
 	var pos: Vector3 = _pos_at(distance)
-	var next_pos: Vector3 = _pos_at(minf(distance + 0.5, path_total))
-	var dir: Vector3 = next_pos - pos
+	# Travel direction: a SYMMETRIC chord (0.6 behind -> 0.6
+	# ahead), not a 0.5 look-ahead. The old look-ahead rotated
+	# the lane perpendicular 0.5 units BEFORE a 90-degree bend,
+	# shoving the mob diagonally across the inner-corner cell —
+	# through the wall / onto the pad beside the bend. The chord
+	# centers the rotation ON the bend, so the offset swings
+	# around the corner point and the mob stays inside the
+	# mitered ribbon, like the road mesh itself.
+	var ahead: Vector3 = _pos_at(minf(distance + 0.6, path_total))
+	var behind: Vector3 = _pos_at(maxf(distance - 0.6, 0.0))
+	var dir: Vector3 = ahead - behind
 	# Flood lanes: offset perpendicular to the direction of travel.
 	# The offset tapers to choke_taper inside the choke window
 	# (smooth 0.05-fraction ramps at both ends) so the burst
 	# visibly bunches at the bottleneck instead of staying spread.
+	# HARD LATERAL CLAMP (2026-12-03, user: mobs must NEVER leave
+	# the road): after the choke taper, |lane| is clamped to the
+	# road half-width at this point — flare_lane_max at the
+	# (stage-2) mouth tapering to lane_max — so a mob center can
+	# never sit outside the ribbon, however wide its assigned
+	# lane is. The hit jolt folds into the same clamp instead of
+	# being added after it, so a hit can never shove a mob off
+	# the road either.
 	var lane: float = lane_offset
+	var frac: float = clampf(distance / path_total, 0.0, 1.0) if path_total > 0.0 else 0.0
 	if path_total > 0.0 and lane_offset != 0.0:
-		var frac: float = clampf(distance / path_total, 0.0, 1.0)
 		var edge: float = 0.05
 		var inside: float = clampf((frac - choke_from_frac) / edge, 0.0, 1.0) * clampf((choke_to_frac - frac) / edge, 0.0, 1.0)
 		lane = lerpf(lane_offset, lane_offset * choke_taper, inside)
-	if lane != 0.0 and dir.length() > 0.01:
-		var perp: Vector3 = Vector3(-dir.z, 0.0, dir.x).normalized()
-		pos += perp * lane
+	var eff_max: float = lane_max
+	if flare_to_frac > 0.0 and path_total > 0.0:
+		eff_max = lerpf(flare_lane_max, lane_max, smoothstep(0.0, flare_to_frac, frac))
+	lane = clampf(lane, -eff_max, eff_max)
+	var perp: Vector3 = Vector3.ZERO
+	if dir.length() > 0.01:
+		perp = Vector3(-dir.z, 0.0, dir.x).normalized()
+	# Hit jolt: a brief sideways shove that decays to zero. Visual
+	# only — `distance` (path progress) is never touched.
+	var jolt_lat: float = 0.0
+	if _jolt_time > 0.0:
+		_jolt_time -= delta
+		jolt_lat = _jolt.dot(perp) * clampf(_jolt_time / 0.12, 0.0, 1.0) if perp != Vector3.ZERO else 0.0
+	if perp != Vector3.ZERO:
+		pos += perp * clampf(lane + jolt_lat, -eff_max, eff_max)
 	# Walking bob + squash (ground mobs); flying mobs hover.
 	var hover: float = 1.1 if bool(def.get("flying", false)) else 0.0
 	_bob_phase += delta * (6.0 + base_speed * 3.0)
 	var bob: float = absf(sin(_bob_phase)) * 0.12
 	global_position = Vector3(pos.x, hover + bob, pos.z)
-	# Hit jolt: a brief sideways shove that decays to zero. Visual
-	# only — `distance` (path progress) is never touched.
-	if _jolt_time > 0.0:
-		_jolt_time -= delta
-		global_position += _jolt * clampf(_jolt_time / 0.12, 0.0, 1.0)
 	if dir.length() > 0.01:
 		rotation.y = atan2(dir.x, dir.z)
 	if _body != null:
