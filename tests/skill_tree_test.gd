@@ -5,19 +5,19 @@ extends Node
 ##  * data/skill_tree.json: 34 nodes, ids match SkillTreeData's lane
 ##    mapping, prereqs/tiers/middle tracks match the code rules,
 ##    real tower ids exist in towers.json with matching tier+name.
-##  * Economy (2026-12-02 rules: ~1 gold per kill, upgrade minimum
-##    200 gold): upgrade costs T1 200/240/288, full T1 node 2184
-##    gold; pacing note (Stage 1 full clear ~502 gold vs 2184,
-##    ~4.3 runs). Capacity tier caps: T1 max 3 units (cap Lv3),
-##    T2+ max 2 units (cap Lv1, Lv2/3 blocked); node completion
-##    counts capacity at its tier cap.
+##  * Economy (2026-12-02 rules: ~1 gold per kill; 2026-12-03
+##    prices raised, capacity track 2x): upgrade costs T1
+##    300/360/432, full T1 node 4368 gold; pacing note (Stage 1
+##    full clear ~502 gold vs 4368, ~8.7 runs). Capacity tier caps:
+##    T1 max 3 units (cap Lv3), T2+ max 2 units (cap Lv1, Lv2/3
+##    blocked); node completion counts capacity at its tier cap.
 ##  * GameState helpers: unlock (1 evolution stone, prereq-gated),
 ##    upgrades (gold only, power/middle 3 levels, capacity to its
 ##    tier cap), completion gating, the merge node 4-I (needs BOTH
 ##    3-A and 3-B completed), max units T1 0/1/2/3/3 and T2+
 ##    0/1/2/2, stat multipliers, save/load round-trip,
 ##    old-save compat (no skill_tree key -> defaults, starting
-##    stones granted), deadlock grant (0 unlocks + 0 stones -> 2
+##    stones granted), deadlock grant (0 unlocks + 0 stones -> 3
 ##    starting stones on load; no double grant when stones or
 ##    unlocks already exist).
 ##  * Lobby UI: skill overlay opens, 34 node buttons, selecting a
@@ -176,26 +176,33 @@ func _ready() -> void:
 	var info43: String = SkillTreeData.info_text({"id": "fire-3", "name": "이프리트\n용암 거신"})
 	_check(info43.begins_with("이프리트 용암 거신 — 화염 마법 · 4티어"), "info_text enriches lane dict (got first line: '%s')" % info43.split("\n")[0])
 
-	# --- 2. Economy (2026-12-02 rules: ~1 gold/kill, min 200) ---
-	_check(SkillTreeData.upgrade_cost(1, 1) == 200, "T1 Lv1 cost 200")
-	_check(SkillTreeData.upgrade_cost(1, 2) == 240, "T1 Lv2 cost 240")
-	_check(SkillTreeData.upgrade_cost(1, 3) == 288, "T1 Lv3 cost 288")
-	_check(SkillTreeData.upgrade_cost(2, 1) == 300, "T2 Lv1 cost 300")
-	_check(SkillTreeData.upgrade_cost(5, 1) == 900, "T5 Lv1 cost 900")
-	_check(SkillTreeData.total_upgrade_cost(1) == 2184, "T1 full node 2184 gold (got %d)" % SkillTreeData.total_upgrade_cost(1))
-	_check(SkillTreeData.total_upgrade_cost(2) == 2484, "T2 full node 2484 gold (capacity capped at Lv1, got %d)" % SkillTreeData.total_upgrade_cost(2))
-	_check(SkillTreeData.total_upgrade_cost(5) == 7452, "T5 full node 7452 gold (got %d)" % SkillTreeData.total_upgrade_cost(5))
+	# --- 2. Economy (2026-12-02 rules: ~1 gold/kill; 2026-12-03
+	# prices raised, capacity track 2x) ---
+	_check(SkillTreeData.upgrade_cost(1, 1) == 300, "T1 Lv1 cost 300")
+	_check(SkillTreeData.upgrade_cost(1, 2) == 360, "T1 Lv2 cost 360")
+	_check(SkillTreeData.upgrade_cost(1, 3) == 432, "T1 Lv3 cost 432")
+	_check(SkillTreeData.upgrade_cost(2, 1) == 450, "T2 Lv1 cost 450")
+	_check(SkillTreeData.upgrade_cost(5, 1) == 1300, "T5 Lv1 cost 1300")
+	_check(SkillTreeData.upgrade_cost(1, 1, "capacity") == 600, "T1 capacity Lv1 cost 600 (2x)")
+	_check(SkillTreeData.upgrade_cost(1, 3, "capacity") == 864, "T1 capacity Lv3 cost 864 (2x)")
+	_check(SkillTreeData.upgrade_cost(2, 1, "capacity") == 900, "T2 capacity Lv1 cost 900 (2x)")
+	_check(SkillTreeData.upgrade_cost(5, 1, "capacity") == 2600, "T5 capacity Lv1 cost 2600 (2x)")
+	_check(SkillTreeData.upgrade_cost(1, 1, "power") == 300, "T1 power Lv1 cost 300 (no multiplier)")
+	_check(SkillTreeData.total_upgrade_cost(1) == 4368, "T1 full node 4368 gold (got %d)" % SkillTreeData.total_upgrade_cost(1))
+	_check(SkillTreeData.total_upgrade_cost(2) == 4176, "T2 full node 4176 gold (capacity capped at Lv1, got %d)" % SkillTreeData.total_upgrade_cost(2))
+	_check(SkillTreeData.total_upgrade_cost(5) == 12064, "T5 full node 12064 gold (got %d)" % SkillTreeData.total_upgrade_cost(5))
 	# Pacing: Stage 1 full clear 500 kills x 1 gold + boss 2 =
-	# ~502, so a T1 node (2184) takes ~4.3 full clears — expensive
-	# on purpose (death keeps run gold now, so farming is easy).
-	print("[pacing] Stage 1 500 kills -> ~502 gold; T1 full node 2184 gold (~4.3 clears)")
+	# ~502, so a T1 node (4368) takes ~8.7 full clears.
+	# NOTE: T1 full (4368) costs slightly MORE than T2 full
+	# (4176) — T1 has 3 capacity levels (2184) vs T2's 1 (900).
+	print("[pacing] Stage 1 500 kills -> ~502 gold; T1 full node 4368 gold (~8.7 clears); T2 full 4176 (T1 > T2: capacity levels)")
 	# Starting stones (2026-12-02, user decision — new-save deadlock
 	# fix; 2 -> 3 -> back to 2 the same night): JSON economy and the
 	# code constant must agree, and the value is 2 — enough to
 	# unlock two T1 towers.
 	var econ: Dictionary = root.get("economy", {})
 	_check(int(econ.get("starting_evolution_stones", -1)) == SkillTreeData.STARTING_EVOLUTION_STONES, "JSON economy starting_evolution_stones matches SkillTreeData (got %s)" % str(econ.get("starting_evolution_stones", null)))
-	_check(SkillTreeData.STARTING_EVOLUTION_STONES == 2, "starting evolution stones = 2")
+	_check(SkillTreeData.STARTING_EVOLUTION_STONES == 3, "starting evolution stones = 3")
 
 	# --- 3. GameState helpers ---
 	_reset_skill_state()
@@ -210,19 +217,24 @@ func _ready() -> void:
 	_check(_gs.evolution_stones == 0, "stone spent (0 left)")
 	_check(_gs.node_status("1-A") == "unlocked", "1-A unlocked")
 	_check(_gs.tower_max_units("1-A") == 1, "unlocked, capacity 0 -> max 1 unit")
-	_check(_gs.upgrade_cost_for("1-A", "power") == 200, "1-A power Lv1 cost 200")
+	_check(_gs.upgrade_cost_for("1-A", "power") == 300, "1-A power Lv1 cost 300")
+	_check(_gs.upgrade_cost_for("1-A", "capacity") == 600, "1-A capacity Lv1 cost 600 (2x)")
 	_check(not _gs.upgrade_track("1-A", "power"), "upgrade refused with 0 gold")
 	_gs.gold = 500
-	_check(_gs.upgrade_track("1-A", "power"), "power Lv1 bought for 200")
-	_check(_gs.gold == 300, "gold 500 -> 300 after power Lv1 (got %d)" % _gs.gold)
+	_check(_gs.upgrade_track("1-A", "power"), "power Lv1 bought for 300")
+	_check(_gs.gold == 200, "gold 500 -> 200 after power Lv1 (got %d)" % _gs.gold)
 	_check(_gs.skill_upgrade_level("1-A", "power") == 1, "power level 1")
 	_check(is_equal_approx(_gs.tower_damage_mult("1-A"), 1.1), "damage x1.1 at power Lv1")
 	_check(is_equal_approx(_gs.tower_attack_speed_mult("1-A"), 1.0), "1-A speed x1.0 (middle not bought yet)")
-	_check(_gs.upgrade_track("1-A", "capacity"), "capacity Lv1 bought for 200")
+	# Capacity Lv1 costs 600 (2x) — the 200 left is not enough,
+	# so top up before buying it.
+	_gs.gold = 600
+	_check(_gs.upgrade_track("1-A", "capacity"), "capacity Lv1 bought for 600")
+	_check(_gs.gold == 0, "gold 600 -> 0 after capacity Lv1 (got %d)" % _gs.gold)
 	_check(_gs.tower_max_units("1-A") == 2, "capacity Lv1 -> max 2 units")
-	# Complete 1-A: power L2 240 + L3 288, middle L1 200 + L2 240 + L3 288,
-	# capacity L2 240 + L3 288 = 1784 more (gold 100 left -> top up).
-	_gs.gold = 2000
+	# Complete 1-A: power L2 360 + L3 432, middle L1 300 + L2 360 + L3 432,
+	# capacity L2 720 + L3 864 = 3468 more (gold 0 left -> top up).
+	_gs.gold = 4000
 	for track in SkillTreeData.TRACKS:
 		while _gs.skill_upgrade_level("1-A", str(track)) < 3:
 			var before: int = _gs.skill_upgrade_level("1-A", str(track))
@@ -239,7 +251,7 @@ func _ready() -> void:
 
 	# --- 4. Merge rule: 4-I needs BOTH 3-A and 3-B completed ---
 	_reset_skill_state()
-	_gs.gold = 40000
+	_gs.gold = 50000
 	_check(_complete_node("1-A"), "complete 1-A")
 	_check(_complete_node("2-A"), "complete 2-A")
 	_check(_complete_node("3-A"), "complete 3-A")
@@ -298,19 +310,19 @@ func _ready() -> void:
 	_check(_gs.gold == saved_gold and _gs.evolution_stones == saved_stones, "save/load: gold/stones persist (%d/%d)" % [saved_gold, saved_stones])
 	# Old save without the skill_tree key -> defaults, no crash.
 	# The deadlock grant applies here too: 0 unlocks + 0 stones
-	# loads as the 2 starting stones (a pre-skill-tree save is in
+	# loads as the 3 starting stones (a pre-skill-tree save is in
 	# exactly the same stuck position as a fresh save).
 	var old_save: Dictionary = {"save_version": 1, "cleared_stages": [], "checkpoint": {}, "selected_stage": "stage-1"}
 	var f: FileAccess = FileAccess.open(GameState.SAVE_PATH, FileAccess.WRITE)
 	f.store_string(JSON.stringify(old_save))
 	f.close()
 	_gs.load_save()
-	_check(_gs.skill_unlocked.is_empty() and _gs.gold == 0 and _gs.evolution_stones == SkillTreeData.STARTING_EVOLUTION_STONES, "old save (no skill_tree key) -> defaults + 2 starting stones (got %d)" % _gs.evolution_stones)
+	_check(_gs.skill_unlocked.is_empty() and _gs.gold == 0 and _gs.evolution_stones == SkillTreeData.STARTING_EVOLUTION_STONES, "old save (no skill_tree key) -> defaults + 3 starting stones (got %d)" % _gs.evolution_stones)
 	_check(_gs.node_status("1-A") == "available", "old save: 1-A available")
-	# Fresh save (no file at all) -> 2 starting stones.
+	# Fresh save (no file at all) -> 3 starting stones.
 	DirAccess.remove_absolute(GameState.SAVE_PATH)
 	_gs.load_save()
-	_check(_gs.skill_unlocked.is_empty() and _gs.gold == 0 and _gs.evolution_stones == SkillTreeData.STARTING_EVOLUTION_STONES, "fresh save (no file) -> 2 starting stones (got %d)" % _gs.evolution_stones)
+	_check(_gs.skill_unlocked.is_empty() and _gs.gold == 0 and _gs.evolution_stones == SkillTreeData.STARTING_EVOLUTION_STONES, "fresh save (no file) -> 3 starting stones (got %d)" % _gs.evolution_stones)
 	_check(_gs.can_unlock_tower("1-A"), "fresh save: 1-A unlockable with starting stones")
 	# Existing deadlock save (skill_tree key present, 0 unlocks,
 	# 0 stones) -> the grant fires on load.
@@ -319,7 +331,7 @@ func _ready() -> void:
 	f.store_string(JSON.stringify(deadlock_save))
 	f.close()
 	_gs.load_save()
-	_check(_gs.evolution_stones == SkillTreeData.STARTING_EVOLUTION_STONES, "deadlock save (0 unlocks, 0 stones) -> 2 starting stones on load (got %d)" % _gs.evolution_stones)
+	_check(_gs.evolution_stones == SkillTreeData.STARTING_EVOLUTION_STONES, "deadlock save (0 unlocks, 0 stones) -> 3 starting stones on load (got %d)" % _gs.evolution_stones)
 	# No double grant: stones already held, or unlocks already made.
 	var held_save: Dictionary = {"save_version": 1, "cleared_stages": [], "checkpoint": {}, "selected_stage": "stage-1", "skill_tree": {"unlocked": [], "upgrades": {}, "evolution_stones": 1, "gold": 0}}
 	f = FileAccess.open(GameState.SAVE_PATH, FileAccess.WRITE)
@@ -412,11 +424,11 @@ func _ready() -> void:
 	_check(power_btn != null and power_btn.visible and not power_btn.disabled, "upgrade buttons visible + enabled after unlock")
 	lobby.call("_on_skill_upgrade_pressed", "power")
 	_check(_gs.skill_upgrade_level("1-D", "power") == 1, "lobby upgrade button buys power Lv1")
-	_check(_gs.gold == 300, "gold 500 -> 300 after lobby power upgrade (got %d)" % _gs.gold)
-	# Blind -> available: finish 1-D (remaining 8 upgrades = 1984 gold;
+	_check(_gs.gold == 200, "gold 500 -> 200 after lobby power upgrade (got %d)" % _gs.gold)
+	# Blind -> available: finish 1-D (remaining 8 upgrades = 4068 gold;
 	# _complete_node would re-unlock, so buy the rest directly) ->
 	# fire-2 turns from blinded ("잠김") to "해금 가능" + unlockable.
-	_gs.gold = 2500
+	_gs.gold = 5000
 	for track in SkillTreeData.TRACKS:
 		while _gs.skill_upgrade_level("1-D", str(track)) < SkillTreeData.UPGRADE_MAX_LEVEL:
 			_check(_gs.upgrade_track("1-D", str(track)), "complete 1-D: buy %s Lv %d" % [str(track), _gs.skill_upgrade_level("1-D", str(track)) + 1])

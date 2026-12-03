@@ -40,8 +40,9 @@ var tier_upgrades: Dictionary = {"attack": [0, 0, 0, 0, 0, 0], "speed": [0, 0, 0
 ## worker's job — see SkillTreeData.GOLD_PER_KILL); evolution
 ## stones come from the one-time stage-clear reward only (+1 per
 ## stage, first clear only — re-clearing pays nothing; total from
-## stages 10) — plus 2 starting stones (2026-12-02: first 2, then
-## 3, reverted to 2). Boss kills grant enhance stones (run-local)
+## stages 10) — plus 3 starting stones (2026-12-02: first 2, then
+## 3, reverted to 2, raised back to 3 on 2026-12-03 Round 48).
+## Boss kills grant enhance stones (run-local)
 ## only, never evolution stones (2026-12-02 rule change).
 ## (2026-12-02, user decision: a new save with 0 stones could
 ## never unlock a tower or reach a boss — deadlock). A save that
@@ -72,6 +73,11 @@ var start_with_carryover: bool = false
 ## picks 업그레이드 on the game-over screen, so the lobby opens
 ## straight into the upgrade window. The lobby clears it on open.
 var open_upgrade_on_lobby: bool = false
+## Transient only (NEVER saved): the landing page sets this when
+## the player opens the upgrade window from the landing page, so
+## closing the skill tree in the lobby returns to the landing page
+## instead of staying in the lobby. The lobby clears it on close.
+var return_to_landing_after_upgrade: bool = false
 ## Settings (2026-11-26, ch. 33): split audio + HP-bar flags. These are
 ## the single source of truth, shared by the lobby and battle settings
 ## panels (scripts/settings_panel.gd) — one panel, two entry points.
@@ -187,7 +193,7 @@ func load_save() -> void:
 			if SkillTreeData.passive_nodes_by_id().has(pid_str):
 				passive_unlocked[pid_str] = true
 	# Deadlock grant (2026-12-02, user decision — starting stones,
-	# 2 since the same-night revert from 3):
+	# 3 since the 2026-12-03 Round 48 raise from 2):
 	# a save with NOTHING unlocked and 0 stones can never reach a
 	# boss, so it could never unlock a tower. Grant the starting
 	# stones on load (in memory; the next save_game persists them).
@@ -220,6 +226,41 @@ func save_game() -> void:
 		return
 	f.store_string(JSON.stringify(d))
 	f.close()
+
+
+## Does a save file exist on disk? The landing page uses this to
+## enable/disable 이어하기 and to decide whether 처음하기 needs
+## the reset-confirm popup. A fresh default save written by
+## reset_save() counts as existing.
+func has_save_file() -> bool:
+	return FileAccess.file_exists(SAVE_PATH)
+
+
+## Full progress reset (2026-12-03, landing page "처음부터"):
+## wipes every progress field — cleared stages, skill-tree
+## unlocks/upgrades/passives, gold, evolution stones (back to the
+## 3 starting stones), one-time stage stones, obtained towers,
+## recipes, tier upgrades, selected stage — and writes a fresh
+## default save at once. Settings (bgm/sfx/HP bars) are user
+## preferences, NOT progress, so they are kept. The transient
+## flags are cleared too.
+func reset_save() -> void:
+	cleared_stages = []
+	checkpoint = {}
+	discovered_recipes = {}
+	obtained_towers = {}
+	selected_stage = "stage-1"
+	start_with_carryover = false
+	tier_upgrades = {"attack": [0, 0, 0, 0, 0, 0], "speed": [0, 0, 0, 0, 0, 0]}
+	skill_unlocked = {}
+	skill_upgrades = {}
+	passive_unlocked = {}
+	evolution_stones = SkillTreeData.STARTING_EVOLUTION_STONES
+	gold = 0
+	evo_stone_stages = []
+	open_upgrade_on_lobby = false
+	return_to_landing_after_upgrade = false
+	save_game()
 
 
 func stage_number(id: String) -> int:
@@ -448,16 +489,18 @@ func unlock_passive(passive_id: String) -> bool:
 
 ## Gold cost of the NEXT level of one track (0 when already maxed
 ## or the node is locked). Level n cost = round(base[tier] *
-## 1.2^(n-1)); base T1..T5 = 200/300/450/650/900 (2026-12-02:
-## minimum 200 gold). Capacity maxes at its tier cap (T1 3,
-## T2+ 1), so a T2+ tower's capacity Lv2 costs 0 (blocked).
+## 1.2^(n-1)); base T1..T5 = 300/450/650/950/1300 (2026-12-03:
+## prices raised). Capacity costs 2x (CAPACITY_COST_MULT) —
+## it raises max buildable units. Capacity maxes at its tier
+## cap (T1 3, T2+ 1), so a T2+ tower's capacity Lv2 costs 0
+## (blocked).
 func upgrade_cost_for(tower_id: String, track: String) -> int:
 	if not is_tower_unlocked(tower_id):
 		return 0
 	var level: int = skill_upgrade_level(tower_id, track)
 	if level >= SkillTreeData.track_max_level(SkillTreeData.tier_for(tower_id), track):
 		return 0
-	return SkillTreeData.upgrade_cost(SkillTreeData.tier_for(tower_id), level + 1)
+	return SkillTreeData.upgrade_cost(SkillTreeData.tier_for(tower_id), level + 1, track)
 
 
 func can_upgrade_track(tower_id: String, track: String) -> bool:
@@ -508,8 +551,8 @@ func is_passive_unlocked(passive_id: String) -> bool:
 ## Pure computation — changes nothing. Every tower unlock refunds
 ## its 1 evolution stone; every upgrade level refunds exactly
 ## what that level cost when bought (round(base[tier] *
-## 1.2^(n-1)) per level, summed over the levels actually bought);
-## every passive refunds its gold cost from SkillTreeData. A
+## 1.2^(n-1)) per level, x2 on the capacity track, summed over
+## the levels actually bought); every passive refunds its gold
 ## passive id is refunded once even if it sits in both dicts.
 ## Returns {"gold": int, "stones": int, "towers": int,
 ## "upgrade_levels": int, "passives": int}.
@@ -542,7 +585,7 @@ func skill_reset_refund() -> Dictionary:
 		for track in SkillTreeData.TRACKS:
 			var lv: int = clampi(int((entry as Dictionary).get(track, 0)), 0, SkillTreeData.track_max_level(tier, track))
 			for n in range(1, lv + 1):
-				gold_refund += SkillTreeData.upgrade_cost(tier, n)
+				gold_refund += SkillTreeData.upgrade_cost(tier, n, str(track))
 			upgrade_levels += lv
 	for pid in passive_unlocked.keys():
 		var pid_str: String = str(pid)
@@ -563,8 +606,8 @@ func skill_reset_refund() -> Dictionary:
 ## tier_upgrades, obtained_towers, discovered_recipes and the
 ## settings are never modified. The starting stones are NOT
 ## re-granted — the refund already returns every stone spent,
-## so a reset field always holds at least the 2 starting stones
-## (a fresh save starts with 2 and every unlock is refunded).
+## so a reset field always holds at least the 3 starting stones
+## (a fresh save starts with 3 and every unlock is refunded).
 ## Returns the refund dict (same shape as skill_reset_refund).
 func reset_skill_tree() -> Dictionary:
 	var refund: Dictionary = skill_reset_refund()
@@ -621,7 +664,7 @@ func add_evolution_stones(amount: int) -> void:
 
 ## One-time stage stone (2026-12-02, user): each stage pays 1
 ## evolution stone on its FIRST clear only — re-clearing pays
-## nothing. Total from stages: 10 + 2 starting = 12.
+## nothing. Total from stages: 10 + 3 starting = 13.
 func has_stage_evolution_stone(stage_id: String) -> bool:
 	return evo_stone_stages.has(stage_id)
 

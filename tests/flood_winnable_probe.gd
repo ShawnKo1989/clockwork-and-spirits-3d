@@ -6,7 +6,7 @@ extends Node
 ## Field: the 6 debug-grant T1 towers (1-A/1-C/1-D/1-E/1-F/1-H),
 ## each fully upgraded (power 3 / middle 3 / capacity 3 = 3 units
 ## each, 18 towers on best-coverage slots). That is FAR stronger
-## than a fresh player's field (2 starting stones = 2 towers), so
+## than a fresh player's field (3 starting stones = 3 towers), so
 ## a loss here means Stage 1 is effectively unwinnable; a win
 ## bounds the problem to progression (how much farming a new
 ## player needs before they can field enough towers).

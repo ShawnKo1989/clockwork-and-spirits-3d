@@ -193,8 +193,8 @@ var _curse_pulse: Dictionary = {} # tower instance_id -> next aura-curse pulse w
 ## ids ("1-A"); the 8 NEW* nodes have no tower data and never
 ## reach the list.
 ## FRESH-SAVE DEADLOCK — FIXED (2026-12-02, user decision): a new
-## save starts with SkillTreeData.STARTING_EVOLUTION_STONES (2)
-## evolution stones, and GameState grants the same 2 on load to an
+## save starts with SkillTreeData.STARTING_EVOLUTION_STONES (3)
+## evolution stones, and GameState grants the same 3 on load to an
 ## existing save with 0 unlocks and 0 stones. A new player can now
 ## unlock a T1 tower and start Stage 1. Battle implements the
 ## contract as-is (empty list + hint when nothing is unlocked);

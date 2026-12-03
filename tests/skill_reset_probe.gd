@@ -8,7 +8,7 @@ extends Node
 ##  * GameState level: seed a spent state (2 towers unlocked,
 ##    4 upgrade levels, 2 passives bought) via the real spend
 ##    APIs; skill_reset_refund() returns exactly what was spent
-##    (gold 2840 = upgrades 1040 + passives 1800, stones 2);
+##    (gold 3660 = upgrades 1860 + passives 1800, stones 2);
 ##    reset_skill_tree() refunds it, clears unlocks/upgrades/
 ##    passives, saves, and leaves cleared_stages /
 ##    evo_stone_stages / tier_upgrades / obtained_towers /
@@ -67,7 +67,7 @@ func _ready() -> void:
 	DirAccess.make_dir_recursive_absolute(OUT_DIR)
 
 	# --- Seed a spent state via the real spend APIs ---
-	# Baseline: 5000 gold, 2 starting stones, stage-1 cleared
+	# Baseline: 5000 gold, 2 stones held, stage-1 cleared
 	# (its one-time stone already claimed), a tier upgrade and a
 	# gallery/obtained entry that the reset must NOT touch.
 	_gs.skill_unlocked = {}
@@ -85,33 +85,33 @@ func _ready() -> void:
 	_gs.save_game()
 	_check(_gs.unlock_tower("1-D"), "seed: unlock 1-D (T1, lane-first)")
 	_check(_gs.unlock_tower("1-A"), "seed: unlock 1-A (T1, lane-first)")
-	_check(_gs.upgrade_track("1-D", "power"), "seed: 1-D power Lv1 (200)")
-	_check(_gs.upgrade_track("1-D", "power"), "seed: 1-D power Lv2 (240)")
-	_check(_gs.upgrade_track("1-D", "middle"), "seed: 1-D middle Lv1 (200)")
-	_check(_gs.upgrade_track("1-D", "capacity"), "seed: 1-D capacity Lv1 (200)")
-	_check(_gs.upgrade_track("1-A", "power"), "seed: 1-A power Lv1 (200)")
+	_check(_gs.upgrade_track("1-D", "power"), "seed: 1-D power Lv1 (300)")
+	_check(_gs.upgrade_track("1-D", "power"), "seed: 1-D power Lv2 (360)")
+	_check(_gs.upgrade_track("1-D", "middle"), "seed: 1-D middle Lv1 (300)")
+	_check(_gs.upgrade_track("1-D", "capacity"), "seed: 1-D capacity Lv1 (600, 2x)")
+	_check(_gs.upgrade_track("1-A", "power"), "seed: 1-A power Lv1 (300)")
 	# Passives have no purchase path yet — set the dict directly,
 	# exactly as the purchase round will (P-HP-25 1000 + winged 800).
 	_gs.passive_unlocked = {"P-HP-25": true, "P-SPAWN-WINGED": true}
 	_gs.save_game()
-	_check(int(_gs.gold) == 3960, "seed: gold 5000 - 1040 upgrades = 3960 (got %d)" % int(_gs.gold))
+	_check(int(_gs.gold) == 3140, "seed: gold 5000 - 1860 upgrades = 3140 (got %d)" % int(_gs.gold))
 	_check(int(_gs.evolution_stones) == 0, "seed: stones 2 - 2 unlocks = 0 (got %d)" % int(_gs.evolution_stones))
 
 	# --- Refund calculation (pure, changes nothing) ---
 	var refund: Dictionary = _gs.skill_reset_refund()
 	print("[refund] %s" % str(refund))
-	_check(int(refund["gold"]) == 2840, "refund gold 2840 = upgrades 1040 + passives 1800 (got %d)" % int(refund["gold"]))
+	_check(int(refund["gold"]) == 3660, "refund gold 3660 = upgrades 1860 + passives 1800 (got %d)" % int(refund["gold"]))
 	_check(int(refund["stones"]) == 2, "refund stones 2 (got %d)" % int(refund["stones"]))
 	_check(int(refund["towers"]) == 2, "refund towers 2 (got %d)" % int(refund["towers"]))
 	_check(int(refund["upgrade_levels"]) == 5, "refund upgrade levels 5 (got %d)" % int(refund["upgrade_levels"]))
 	_check(int(refund["passives"]) == 2, "refund passives 2 (got %d)" % int(refund["passives"]))
-	_check(int(_gs.gold) == 3960 and int(_gs.evolution_stones) == 0, "refund calc is pure (no state change)")
+	_check(int(_gs.gold) == 3140 and int(_gs.evolution_stones) == 0, "refund calc is pure (no state change)")
 
 	# --- Reset: refund + clear + save, nothing else touched ---
 	var done: Dictionary = _gs.reset_skill_tree()
-	_check(int(done["gold"]) == 2840 and int(done["stones"]) == 2, "reset returns the same refund")
-	_check(int(_gs.gold) == 6800, "reset: gold 3960 + 2840 = 6800 (got %d)" % int(_gs.gold))
-	_check(int(_gs.evolution_stones) == 2, "reset: stones 0 + 2 = 2 = starting stones (got %d)" % int(_gs.evolution_stones))
+	_check(int(done["gold"]) == 3660 and int(done["stones"]) == 2, "reset returns the same refund")
+	_check(int(_gs.gold) == 6800, "reset: gold 3140 + 3660 = 6800 (got %d)" % int(_gs.gold))
+	_check(int(_gs.evolution_stones) == 2, "reset: stones 0 + 2 = 2 = seeded stones (got %d)" % int(_gs.evolution_stones))
 	_check(_gs.skill_unlocked.is_empty(), "reset: no towers unlocked")
 	_check(_gs.skill_upgrades.is_empty(), "reset: no upgrades left")
 	_check(_gs.passive_unlocked.is_empty(), "reset: no passives left")
@@ -142,8 +142,8 @@ func _ready() -> void:
 
 	# --- Render: spent state again, then open the lobby window ---
 	_check(_gs.unlock_tower("1-D"), "render seed: unlock 1-D")
-	_check(_gs.upgrade_track("1-D", "power"), "render seed: 1-D power Lv1 (200 gold)")
-	_check(int(_gs.gold) == 6600 and int(_gs.evolution_stones) == 1, "render seed: gold 6600, stones 1")
+	_check(_gs.upgrade_track("1-D", "power"), "render seed: 1-D power Lv1 (300 gold)")
+	_check(int(_gs.gold) == 6500 and int(_gs.evolution_stones) == 1, "render seed: gold 6500, stones 1")
 	var packed: PackedScene = load("res://scenes/lobby.tscn")
 	if packed == null:
 		print("SKILL_RESET_PROBE_FAIL: lobby scene failed to load")
@@ -174,7 +174,7 @@ func _ready() -> void:
 	_check(reset_btn != null and reset_btn.get_global_rect().get_center().y < 150.0,
 		"스킬 초기화 is in the header row (y=%.0f)" % (reset_btn.get_global_rect().get_center().y if reset_btn != null else -1.0))
 	var gold_label: Label = lobby.get("_skill_gold_label")
-	_check(gold_label != null and str(gold_label.text) == "금화: 6600", "header shows 금화: 6600 (got '%s')" % str(gold_label.text if gold_label != null else "?"))
+	_check(gold_label != null and str(gold_label.text) == "금화: 6500", "header shows 금화: 6500 (got '%s')" % str(gold_label.text if gold_label != null else "?"))
 	var ok1: bool = _capture(OUT_DIR + "/skill_reset_button.png")
 
 	# --- Press 스킬 초기화 -> confirm dialog with the refund ---
@@ -185,7 +185,7 @@ func _ready() -> void:
 	_check(dialog != null and dialog.visible, "confirm dialog opens on 스킬 초기화")
 	var dtext: String = str((lobby.get("_skill_reset_dialog_text") as Label).text) if lobby.get("_skill_reset_dialog_text") != null else ""
 	print("[dialog] %s" % dtext.replace("\n", " | "))
-	_check("돌려받는 금화: 200" in dtext, "dialog shows refund gold 200")
+	_check("돌려받는 금화: 300" in dtext, "dialog shows refund gold 300")
 	_check("돌려받는 진화석: 1" in dtext, "dialog shows refund stones 1")
 	_check("해금한 타워 1개" in dtext, "dialog shows tower count 1")
 	_check("업그레이드 1레벨" in dtext, "dialog shows upgrade levels 1")
@@ -200,7 +200,7 @@ func _ready() -> void:
 	lobby.call("_on_skill_reset_cancelled")
 	await get_tree().process_frame
 	_check(not bool(dialog.visible), "취소 hides the dialog")
-	_check(int(_gs.gold) == 6600 and _gs.is_tower_unlocked("1-D"), "취소 changes nothing (gold 6600, 1-D still unlocked)")
+	_check(int(_gs.gold) == 6500 and _gs.is_tower_unlocked("1-D"), "취소 changes nothing (gold 6500, 1-D still unlocked)")
 	lobby.call("_on_skill_reset_pressed")
 	await get_tree().process_frame
 	_check(bool(dialog.visible), "dialog re-opens on second press")
