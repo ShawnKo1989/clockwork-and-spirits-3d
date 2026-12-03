@@ -1,0 +1,312 @@
+class_name SkillTreeData
+## Lucky Defense skill tree — FINAL, 5 tiers only (2026-12-02, user).
+## Source of truth: ~/workspace/lucky-defense/skill-tree.html (SVG 3400x960).
+## Coordinates below are copied from that diagram (node centers, lane
+## labels, upgrade-box midpoints); the in-game view renders the same
+## mind-map: center 유저, LEFT 마법·정령 (5 lanes), RIGHT 현대공학
+## (4 lanes, 태엽 + 화염 기계 merge at 용광로 발리스타 and never
+## branch again). EXCLUDED on purpose (do NOT add as nodes):
+## 아스가르드, 라그나로크, 수르트, 요르문간드, 크로노스, 데우스.
+## Towers NOT in towers.json (용광로 발리스타, 진동 라인, 전도체
+## 코일, 레일건, 궤도포, 블랙홀 포탑) live here as data only —
+## towers.json is untouched. Unlock + upgrade mechanics live in
+## GameState (save + helpers) and the lobby overlay; this file
+## only holds the tree shape and the pure rules (prereqs, costs).
+##
+## UNLOCK / ECONOMY (2026-12-02, Lucky Defense round, worker A):
+## the rules below live in code AND in data/skill_tree.json (the
+## contract file shared with the combat worker) — the two must
+## match; tests/skill_tree_test.gd asserts it. All economy numbers
+## are TEMPORARY (see the JSON's "temporary": true).
+##  * Node id = tower id (e.g. "1-A"), except the 8 towers not in
+##    towers.json yet, which use the diagram generator's CUSTOM keys
+##    ("NEW", "NEW-VIB", ... — tower_id null in the JSON).
+##  * Unlock: 1 evolution stone per tower (mid boss 1, final boss 2
+##    per stage — the drops themselves are the combat worker's job).
+##  * A node opens only when EVERY prereq node is COMPLETED (all 3
+##    upgrade tracks 3/3). Lane-first nodes have no prereq. The
+##    merged 용광로 발리스타 needs BOTH 개틀링 발리스타 (3-A) and
+##    플라즈마 용광로 (3-B) completed.
+##  * Upgrades per node (gold only): power / middle / capacity, each
+##    1/3. Middle track is attack_speed on the 태엽 + 번개 lanes,
+##    attack_range everywhere else. Cost(level n) =
+##    round(base[tier] * 1.2^(n-1)); base T1..T5 = 30/50/80/120/180.
+##  * Effects (temporary): power +10% damage/level; middle +10%
+##    attack speed or range/level; capacity max units 1 -> 2 -> 3
+##    -> 3 (levels 0..3).
+
+## Lane-node id (the layout ids in lanes(), e.g. "fire-1") ->
+## skill-tree node id (tower id, e.g. "1-D"). From
+## ~/workspace/lucky-defense/gen_skill_tree.py (the diagram's
+## tower ids) — the layout keeps lane ids, the state/save layer
+## keys everything by tower id.
+const LANE_NODE_TO_TOWER: Dictionary = {
+	"fire-1": "1-D", "fire-2": "2-F", "fire-3": "4-B", "fire-4": "5-B",
+	"ice-1": "1-E", "ice-2": "3-C", "ice-3": "4-C", "ice-4": "5-C",
+	"lightning-1": "1-F", "lightning-2": "3-D", "lightning-3": "4-H", "lightning-4": "5-E",
+	"shadow-1": "1-H", "shadow-2": "2-K", "shadow-3": "3-F",
+	"mana-1": "1-C", "mana-2": "2-G", "mana-3": "3-E", "mana-4": "5-D",
+	"clockwork-1": "1-A", "clockwork-2": "2-A", "clockwork-3": "3-A",
+	"clockwork-4": "NEW", "clockwork-5": "5-A",
+	"flame-1": "2-B", "flame-2": "3-B",
+	"vibration-1": "NEW-VIB", "vibration-2": "NEW-GRAV",
+	"vibration-3": "NEW-GBOMB", "vibration-4": "NEW-BH",
+	"gear-1": "2-J", "gear-2": "NEW-COIL", "gear-3": "NEW-RAIL", "gear-4": "NEW-ORBIT",
+}
+
+const UNLOCK_COST_EVOLUTION_STONES := 1
+const EVOLUTION_STONES_MID_BOSS := 1
+const EVOLUTION_STONES_FINAL_BOSS := 2
+## Gold per kill (temporary): same numbers as the mana-stone kill
+## reward in enemies.json (basic/fast 2, tank/special 3 — verified
+## 2026-12-02; elite variants pay 4/6 mana, gold for elites is
+## still undecided — combat worker decides).
+const GOLD_PER_KILL: Dictionary = {"basic": 2, "fast": 2, "tank": 3, "special": 3}
+const UPGRADE_BASE_COST: Dictionary = {1: 30, 2: 50, 3: 80, 4: 120, 5: 180}
+const UPGRADE_COST_GROWTH := 1.2
+const UPGRADE_MAX_LEVEL := 3
+## Effect per level (temporary): +10% each.
+const POWER_DAMAGE_PER_LEVEL := 0.10
+const MIDDLE_STAT_PER_LEVEL := 0.10
+## Max buildable units by capacity level (0..3): 1 -> 2 -> 3 -> 3.
+const CAPACITY_MAX_UNITS: Array = [1, 2, 3, 3]
+## Upgrade track keys (state dicts use these): "power", "middle"
+## (attack_speed or attack_range per lane), "capacity".
+const TRACK_POWER := "power"
+const TRACK_MIDDLE := "middle"
+const TRACK_CAPACITY := "capacity"
+const TRACKS: Array = [TRACK_POWER, TRACK_MIDDLE, TRACK_CAPACITY]
+
+
+static func tower_id_for_lane_node(lane_node_id: String) -> String:
+	return str(LANE_NODE_TO_TOWER.get(lane_node_id, ""))
+
+
+## Prereqs for a tower id, derived from the lane order: the previous
+## node in the same lane, except the merged 용광로 발리스타 ("NEW"),
+## which needs both 3-A and 3-B completed. Lane-first nodes: [].
+## Must match data/skill_tree.json (test asserts it).
+static func prereqs_for(tower_id: String) -> Array:
+	if tower_id == "NEW":
+		return ["3-A", "3-B"]
+	for lane in lanes():
+		var nodes: Array = lane["nodes"]
+		for i in range(nodes.size()):
+			var lane_id: String = str((nodes[i] as Dictionary)["id"])
+			if tower_id_for_lane_node(lane_id) == tower_id:
+				if i == 0:
+					return []
+				return [tower_id_for_lane_node(str((nodes[i - 1] as Dictionary)["id"]))]
+	return []
+
+
+## Middle upgrade track of a node: "attack_speed" (태엽 + 번개
+## lanes) or "attack_range" (all other lanes). "" when unknown.
+static func middle_track_for(tower_id: String) -> String:
+	for lane in lanes():
+		for n in lane["nodes"]:
+			if tower_id_for_lane_node(str((n as Dictionary)["id"])) == tower_id:
+				return "attack_speed" if str(lane["track"]) == "공격속도" else "attack_range"
+	return ""
+
+
+## Tier of a node = the tower's real tier, parsed from its id
+## ("N-X" -> N; "NEW-*" -> the tier in data/skill_tree.json).
+## NOTE: the lane position is NOT the tier — the fire lane's 3rd
+## node is 4-B (tier 4), the flame line starts at tier 2, and so
+## on — so this never uses the position index.
+static func tier_for(tower_id: String) -> int:
+	return _tier_from_id(tower_id)
+
+
+static func _tier_from_id(tower_id: String) -> int:
+	if tower_id.begins_with("NEW"):
+		return {"NEW": 4, "NEW-VIB": 2, "NEW-GRAV": 3, "NEW-GBOMB": 4, "NEW-BH": 5, "NEW-COIL": 3, "NEW-RAIL": 4, "NEW-ORBIT": 5}.get(tower_id, 0)
+	if tower_id.length() >= 2 and tower_id[1] == "-":
+		return int(tower_id[0])
+	return 0
+
+
+## Gold cost to raise one track to `to_level` (1..3). 0 when the
+## level is out of range.
+static func upgrade_cost(tier: int, to_level: int) -> int:
+	if to_level < 1 or to_level > UPGRADE_MAX_LEVEL:
+		return 0
+	var base: int = int(UPGRADE_BASE_COST.get(tier, 0))
+	return int(round(float(base) * pow(UPGRADE_COST_GROWTH, float(to_level - 1))))
+
+
+## Gold cost of ALL 9 upgrades of one node (3 tracks x 3 levels).
+static func total_upgrade_cost(tier: int) -> int:
+	var total: int = 0
+	for track in TRACKS:
+		for lv in range(1, UPGRADE_MAX_LEVEL + 1):
+			total += upgrade_cost(tier, lv)
+	return total
+
+
+const CONTENT_SIZE := Vector2(3400, 960)
+const USER_POS := Vector2(1800, 490)
+const MAGIC_HUB_POS := Vector2(1530, 490)
+const ENG_HUB_POS := Vector2(2070, 490)
+
+const RULE_LINE_1 := "타워 오픈에는 진화석 필요 (스테이지 보스 처치 시 획득). 업그레이드는 금화로. 타워를 찍으면 1기 건설 가능, 용량 업그레이드로 최대 3기."
+const RULE_LINE_2 := "타워를 찍으면 건설 가능 → 파워 · 공격속도/범위 · 용량 (각 1/3) 완료 → 다음 타워 해금 · 합류한 트리는 다시 갈라지지 않는다"
+const FOOTER_LINE_1 := "합류한 트리는 다시 갈라지지 않는다 — 용광로 발리스타 이후는 오메가 공성 병기 한 줄기."
+const FOOTER_LINE_2 := "트리는 5티어까지. 6티어 이상(아스가르드·수르트·요르문간드·크로노스·데우스)과 라그나로크는 일단 제외."
+
+## Node flags.
+const FLAG_NEW := "new" # 신규 타워 (gold "신규" tag under the node)
+const FLAG_PROPOSAL := "proposal" # [제안] 타워 (gold "제안" tag under the node)
+
+
+## One lane: name, its upgrade track (the middle of the 3 upgrade
+## boxes), side ("magic" left / "eng" right), header label position,
+## and its towers in order (each: id, display name with \n, position,
+## border color, flag). Tier = index in the lane (1-based); the merged
+## 용광로 발리스타 / 오메가 공성 병기 are tiers 4/5 of the 태엽 lane.
+static func lanes() -> Array:
+	return [
+		{
+			"id": "fire", "name": "화염 마법", "track": "공격범위", "side": "magic",
+			"label_pos": Vector2(1400, 68),
+			"nodes": [
+				{"id": "fire-1", "name": "불씨\n정령", "pos": Vector2(1400, 130), "color": Color(0.878, 0.396, 0.227), "flag": ""},
+				{"id": "fire-2", "name": "마그마\n토템", "pos": Vector2(1180, 130), "color": Color(0.878, 0.396, 0.227), "flag": ""},
+				{"id": "fire-3", "name": "이프리트\n용암 거신", "pos": Vector2(740, 130), "color": Color(0.878, 0.396, 0.227), "flag": ""},
+				{"id": "fire-4", "name": "태양의\n화신 라", "pos": Vector2(520, 130), "color": Color(0.878, 0.396, 0.227), "flag": ""},
+			],
+		},
+		{
+			"id": "ice", "name": "빙결 마법", "track": "공격범위", "side": "magic",
+			"label_pos": Vector2(1400, 248),
+			"nodes": [
+				{"id": "ice-1", "name": "서리\n정령", "pos": Vector2(1400, 310), "color": Color(0.353, 0.663, 0.878), "flag": ""},
+				{"id": "ice-2", "name": "만년설\n기상탑", "pos": Vector2(960, 310), "color": Color(0.353, 0.663, 0.878), "flag": ""},
+				{"id": "ice-3", "name": "절대영도\n수호상", "pos": Vector2(740, 310), "color": Color(0.353, 0.663, 0.878), "flag": ""},
+				{"id": "ice-4", "name": "빙하의\n여왕 스카디", "pos": Vector2(520, 310), "color": Color(0.353, 0.663, 0.878), "flag": ""},
+			],
+		},
+		{
+			"id": "lightning", "name": "번개 마법", "track": "공격속도", "side": "magic",
+			"label_pos": Vector2(1400, 428),
+			"nodes": [
+				{"id": "lightning-1", "name": "스파크\n정령", "pos": Vector2(1400, 490), "color": Color(0.788, 0.678, 0.180), "flag": ""},
+				{"id": "lightning-2", "name": "뇌전\n골렘", "pos": Vector2(960, 490), "color": Color(0.788, 0.678, 0.180), "flag": ""},
+				{"id": "lightning-3", "name": "뇌우의\n거상", "pos": Vector2(740, 490), "color": Color(0.788, 0.678, 0.180), "flag": FLAG_PROPOSAL},
+				{"id": "lightning-4", "name": "기후 거신\n템페스트", "pos": Vector2(520, 490), "color": Color(0.788, 0.678, 0.180), "flag": FLAG_PROPOSAL},
+			],
+		},
+		{
+			"id": "shadow", "name": "그림자", "track": "공격범위", "side": "magic",
+			"label_pos": Vector2(1400, 608),
+			"nodes": [
+				{"id": "shadow-1", "name": "그림자\n정령", "pos": Vector2(1400, 670), "color": Color(0.353, 0.663, 0.878), "flag": ""},
+				{"id": "shadow-2", "name": "심연의\n제단", "pos": Vector2(1180, 670), "color": Color(0.604, 0.478, 0.878), "flag": ""},
+				{"id": "shadow-3", "name": "망령\n소환비", "pos": Vector2(960, 670), "color": Color(0.353, 0.663, 0.878), "flag": ""},
+			],
+		},
+		{
+			"id": "mana", "name": "마력", "track": "공격범위", "side": "magic",
+			"label_pos": Vector2(1400, 788),
+			"nodes": [
+				{"id": "mana-1", "name": "마력\n수정", "pos": Vector2(1400, 850), "color": Color(0.604, 0.478, 0.878), "flag": ""},
+				{"id": "mana-2", "name": "마력\n증폭탑", "pos": Vector2(1180, 850), "color": Color(0.604, 0.478, 0.878), "flag": ""},
+				{"id": "mana-3", "name": "공명하는\n오벨리스크", "pos": Vector2(960, 850), "color": Color(0.604, 0.478, 0.878), "flag": ""},
+				{"id": "mana-4", "name": "아카식\n레코드 코어", "pos": Vector2(520, 850), "color": Color(0.604, 0.478, 0.878), "flag": ""},
+			],
+		},
+		{
+			"id": "clockwork", "name": "태엽 라인", "track": "공격속도", "side": "eng",
+			"label_pos": Vector2(2200, 128),
+			"nodes": [
+				{"id": "clockwork-1", "name": "녹슨\n태엽", "pos": Vector2(2200, 190), "color": Color(0.604, 0.627, 0.651), "flag": ""},
+				{"id": "clockwork-2", "name": "태엽\n연사포", "pos": Vector2(2420, 190), "color": Color(0.604, 0.627, 0.651), "flag": ""},
+				{"id": "clockwork-3", "name": "개틀링\n발리스타", "pos": Vector2(2640, 190), "color": Color(0.604, 0.627, 0.651), "flag": ""},
+				{"id": "clockwork-4", "name": "용광로\n발리스타", "pos": Vector2(2860, 290), "color": Color(0.784, 0.588, 0.157), "flag": FLAG_NEW},
+				{"id": "clockwork-5", "name": "오메가\n공성 병기", "pos": Vector2(3080, 290), "color": Color(0.604, 0.627, 0.651), "flag": ""},
+			],
+		},
+		{
+			"id": "flame-machine", "name": "화염 기계", "track": "공격범위", "side": "eng",
+			"label_pos": Vector2(2420, 328),
+			"nodes": [
+				{"id": "flame-1", "name": "화염\n방사기", "pos": Vector2(2420, 390), "color": Color(0.878, 0.396, 0.227), "flag": ""},
+				{"id": "flame-2", "name": "플라즈마\n용광로", "pos": Vector2(2640, 390), "color": Color(0.878, 0.396, 0.227), "flag": ""},
+			],
+		},
+		{
+			"id": "vibration", "name": "진동 라인", "track": "공격범위", "side": "eng",
+			"label_pos": Vector2(2420, 528),
+			"nodes": [
+				{"id": "vibration-1", "name": "진동\n박격포", "pos": Vector2(2420, 590), "color": Color(0.604, 0.627, 0.651), "flag": FLAG_NEW},
+				{"id": "vibration-2", "name": "중력자\n발사기", "pos": Vector2(2640, 590), "color": Color(0.604, 0.627, 0.651), "flag": FLAG_NEW},
+				{"id": "vibration-3", "name": "중력폭격기", "pos": Vector2(2860, 590), "color": Color(0.604, 0.627, 0.651), "flag": FLAG_NEW},
+				{"id": "vibration-4", "name": "블랙홀\n포탑", "pos": Vector2(3080, 590), "color": Color(0.604, 0.478, 0.878), "flag": FLAG_NEW},
+			],
+		},
+		{
+			"id": "gear", "name": "톱니 라인", "track": "공격범위", "side": "eng",
+			"label_pos": Vector2(2420, 728),
+			"nodes": [
+				{"id": "gear-1", "name": "톱니\n분쇄기", "pos": Vector2(2420, 790), "color": Color(0.604, 0.627, 0.651), "flag": ""},
+				{"id": "gear-2", "name": "전도체\n코일", "pos": Vector2(2640, 790), "color": Color(0.788, 0.678, 0.180), "flag": FLAG_NEW},
+				{"id": "gear-3", "name": "레일건", "pos": Vector2(2860, 790), "color": Color(0.788, 0.678, 0.180), "flag": FLAG_NEW},
+				{"id": "gear-4", "name": "궤도포", "pos": Vector2(3080, 790), "color": Color(0.788, 0.678, 0.180), "flag": FLAG_NEW},
+			],
+		},
+	]
+
+
+## Extra edges beyond consecutive lane nodes: the 화염 기계 merge
+## (플라즈마 용광로 -> 용광로 발리스타). The 태엽 lane's own
+## 개틀링 발리스타 -> 용광로 발리스타 edge is a normal consecutive
+## edge of the 태엽 lane. Each edge carries its upgrade-box midpoint.
+static func merge_edges() -> Array:
+	return [
+		{"from": "flame-2", "to": "clockwork-4", "mid": Vector2(2750, 340)},
+	]
+
+
+## All nodes flat, keyed by id, each enriched with lane name/track/
+## tier/side for the info line. Built once per call (cheap: 34 nodes).
+static func nodes_by_id() -> Dictionary:
+	var out: Dictionary = {}
+	for lane in lanes():
+		var tier: int = 0
+		for n in lane["nodes"]:
+			tier += 1
+			var d: Dictionary = (n as Dictionary).duplicate()
+			d["lane"] = str(lane["name"])
+			d["track"] = str(lane["track"])
+			d["tier"] = tier
+			d["side"] = str(lane["side"])
+			out[str(n["id"])] = d
+	return out
+
+
+## One-line info for a node (hover / click): name, lane, tier, open
+## rule, upgrade tracks. Display only — no spending happens.
+## NOTE: the view emits the raw lane dict (no "lane"/"tier"/
+## "track" keys — those are added by nodes_by_id()), so enrich
+## here before reading them; otherwise the lane shows "?" and
+## the tier falls back to 1.
+static func info_text(node: Dictionary) -> String:
+	var full: Dictionary = node
+	if not node.has("lane"):
+		var found: Variant = nodes_by_id().get(str(node.get("id", "")), null)
+		if found is Dictionary:
+			full = found
+	var flag_note: String = ""
+	if str(full.get("flag", "")) == FLAG_PROPOSAL:
+		flag_note = " [제안 타워]"
+	elif str(full.get("flag", "")) == FLAG_NEW:
+		flag_note = " [신규 타워]"
+	var single_name: String = str(full.get("name", "?")).replace("\n", " ")
+	# nodes_by_id()'s "tier" is the lane POSITION, not the tower's
+	# real tier (fire-3 is 4-B, tier 4) — use tier_for() instead.
+	var tower_id: String = tower_id_for_lane_node(str(full.get("id", "")))
+	var tier: int = tier_for(tower_id) if not tower_id.is_empty() else int(full.get("tier", 1))
+	return "%s%s — %s · %d티어\n타워 오픈: 진화석 1개 (스테이지 보스 처치 시 획득) · 업그레이드: 파워+ / %s+ / 용량+ (각 1/3, 금화) · 찍으면 1기 건설 가능" % [
+		single_name, flag_note, str(full.get("lane", "?")), tier, str(full.get("track", "?")),
+	]

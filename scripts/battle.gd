@@ -15,7 +15,6 @@ const TILE: float = 2.0
 const STREAM_OFFS: Array[float] = [-1.0, -0.55, 0.0, 0.55, 1.0]
 const STREAM_WATER_YS: Array[float] = [-0.30, -0.38, -0.48, -0.38, -0.30]
 const STREAM_BANK_YS: Array[float] = [-0.25, -0.32, -0.50, -0.32, -0.25]
-const PREP_SECONDS: float = 20.0
 # Korean UI font. The project setting gui/theme/default_font alone is NOT
 # enough: at runtime every Label/Button was still resolving to the built-in
 # fallback font (Latin-only, no Hangul -> tofu boxes on iPad Safari).
@@ -28,8 +27,8 @@ const FONT_KR_BOLD: Font = preload("res://fonts/NotoSansKR-Bold.otf")
 # (not the bare class name) so headless runs resolve it reliably.
 const SettingsPanel = preload("res://scripts/settings_panel.gd")
 ## Tower illustration map (tower id -> art stem): the single source of
-## truth lives in lobby.gd (TOWER_ART, gallery + recipe book). The
-## bench reads it through this preload (same pattern as SettingsPanel
+## truth lives in lobby.gd (TOWER_ART, gallery). The
+## build list reads it through this preload (same pattern as SettingsPanel
 ## above — the bare class name does not resolve reliably headless).
 ## 45 of 51 towers have art (2026-11-30: the 6 sheet-patch towers
 ## 1-G/1-H/2-J/2-K/6-E/H-5 got illustrations); only the 6 proposed
@@ -52,7 +51,7 @@ var altar_cells: Dictionary = {} # S3: Vector2i -> true; towers here deal +20% d
 var high_ground_cells: Dictionary = {} # S5: Vector2i -> true; towers here keep full range
 var locked_cells: Dictionary = {} # S6: Vector2i -> true while still sealed (rockfall)
 var locked_cells_order: Array = [] # Array[Vector2i], fixed MultiMesh instance order for locked rocks
-var locked_unlock_cost: int = 30 # S6: mana stones per sealed slot (GDD gives no number; = 1 summon)
+var locked_unlock_cost: int = 30 # S6: mana stones per sealed slot (GDD gives no number; = old summon cost)
 var _locked_rocks_mm: MultiMeshInstance3D = null
 var frosted_cells: Dictionary = {} # S8: Vector2i -> true while the frost debuff is active
 var _frost_markers: Array = [] # Array[MeshInstance3D], ice discs over frosted slots
@@ -67,19 +66,14 @@ var enhance_stones: int = 0 # 강화석: boss kills only (mid boss 1, final boss
 var lives: int = 20
 var wave_index: int = 0
 var phase: String = "prep" # prep | fighting | won | lost
-var prep_time_left: float = PREP_SECONDS
+var prep_time_left: float = -1.0 # Lucky Defense: -1 = build phase (no timer), 0 = ready between waves
 
-var bench: Array = [] # Array[Dictionary] tower defs — ONE entry per STACK, not per tower (2026-11-26 bench stacking)
-var bench_enhance: Array = [] # parallel to bench: carried reinforcement level per bench STACK (0 unless it came from campaign carryover); defensive reads only — direct bench.append callers (tests) may leave it shorter
-var bench_count: Array = [] # parallel to bench: how many identical towers sit in each stack (1 unless stacked). STACK KEY = tower id + enhancement level: same id at different levels are different stacks.
-var _bench_scroll: ScrollContainer = null # horizontal scroll around _bench_box so 30+ stacks stay reachable
 var field: Dictionary = {} # Vector2i -> Tower
 var enemies: Array = [] # Array[Enemy]
 var spawn_events: Array = [] # {time, enemy_id}
 var spawn_timer: float = 0.0
 var wave_time: float = 0.0 # combat time within the current wave (Flutter _waveTime; resets per wave)
 var kills: int = 0
-var discovered_recipes: Dictionary = {}
 var _next_instance_id: int = 1
 
 # --- M2: field-wide actives (6-tier / hidden, per-tower cooldowns) ---
@@ -101,70 +95,37 @@ var _summon_cooldowns: Dictionary = {} # tower instance_id -> wave_time when the
 var _self_accel: Dictionary = {} # tower instance_id -> self-accel stacks (4-D; reset each wave)
 var _kill_resource: Dictionary = {} # tower id -> direct-kill count toward killResourceEvery (H-1)
 var _curse_pulse: Dictionary = {} # tower instance_id -> next aura-curse pulse wave_time (2-K)
-# --- Battle recipe book (2026-11-30, user request) ---
-var _recipe_panel: Control = null # recipe-book popup (조합식 button, now in the top bar)
-var _recipe_dim: ColorRect = null # full-screen dim + outside-click catcher for the recipe book
-var _recipe_vbox: VBoxContainer = null
-var _recipe_built: bool = false
-var _recipe_row_bar_texture: Texture2D = null
-# --- M2: Dark Merchant / Well of Desire ---
-var merchant_threshold: int = 4
-var merchant_available: bool = false
-var merchant_purchases: int = 0
-var boss_scrolls: int = 0
-# --- Upgrade Merchant (2026-11-26): per-tier GLOBAL bonus tracks sold
-# through the Dark Merchant's shop (업그레이드 section — no new NPC,
-# no new appearance rule). Tiers 1-6 x two tracks (attack / speed) =
-# 12 tracks; each level is +5% to ALL towers of that tier. Cost in
-# 마력석: round(base[tier] * 1.2^level). No hard level cap, no
-# purchase-count limit (the 3-per-stage limit covers the merchant's
-# special goods ONLY). All numbers are balance PLACEHOLDERS — see the
-# GDD chapter; the difficulty worker simulates on a no-upgrade
-# baseline and these are tuned at the balancing stage.
-const TIER_UPGRADE_ATK_PER_LEVEL: float = 0.05 # +5% damage per attack-track level
-const TIER_UPGRADE_SPD_PER_LEVEL: float = 0.05 # +5% attack speed per speed-track level
-const TIER_UPGRADE_COST_GROWTH: float = 1.2 # next price x1.2 per level already bought
-const TIER_UPGRADE_BASE_COST: Dictionary = {1: 30, 2: 50, 3: 80, 4: 120, 5: 180, 6: 250} # 마력석, placeholder
-# Live copy of the campaign tier upgrades (GameState.tier_upgrades is
-# the persisted one — synced on purchase and on stage start). Shape:
-# {"attack": [6 ints], "speed": [6 ints]}, index tier-1.
-var tier_upgrades: Dictionary = {"attack": [0, 0, 0, 0, 0, 0], "speed": [0, 0, 0, 0, 0, 0]}
-var _upgrade_rows: Array = [] # Array[Dictionary] {tier, track, label, button} in the merchant panel
-var _upgrade_box: VBoxContainer = null # rows live inside a ScrollContainer in the merchant panel
-# --- 3D presentation (2026-11-25): the well is a permanent object in
-# the map; the merchant is a 3D character that slides in/out. Neither
-# ever opens its panel by itself — only a player click/touch does.
-# M5 (2026-11-25): FIXED, PROMINENT spots for both NPCs — the old
-# random merchant spots and the bare well were too hard to spot.
-#   * Well plaza: west skirt, north end, just north of the entrance
-#     pond: (-hw - 2.5, -(hd + 1.5)) — a stone plaza + lantern +
-#     signpost + pulsing glow ring, so the eye lands on it.
-#   * Merchant stall: east skirt, north end, mirrored across the
-#     field's north edge: (hw + 3.5, -(hd + 0.5)) — a permanent
-#     awning stall + lantern + glow ring; the merchant always slides
-#     to THIS spot (same 1.2s slide, same d6 rule, same slide-out).
-# Both spots are grid-relative (hw/hd from the stage grid), sit on
-# the skirt OUTSIDE the field, and are kept clear of trees, dressing
-# and stage props — see _build_scenery / _random_meadow_spot /
-# StageScenery._skirt_spot. Behavior rules are unchanged; only the
-# destination and the visibility markers are new.
+# --- Lucky Defense (2026-12-02): skill-tree build phase ---
+## Only towers unlocked in the skill tree can be built, only
+## before the start button is pressed, directly from a list
+## (no summon, no bench, no random). Skill upgrades apply at
+## fire time through the GameState helpers. Kill gold
+## (basic/fast 2, tank/special/boss 3) and boss evolution stones
+## (mid 1, final 2) are the new meta economy (GameState.add_gold
+## / add_evolution_stones). Node ids ARE tower ids ("1-A"); the
+## 8 NEW* nodes have no tower data and never reach the list.
+## FRESH-SAVE GAP (worker B, user decision needed): A defaults
+## to NOTHING unlocked and unlocking costs 1 evolution stone,
+## so a brand-new player has no tower to build with and can
+## never reach the first boss. Battle implements the contract
+## as-is (empty list + hint); the fix (free T1 / starting
+## stone) is for the user, not this worker.
+const SKILL_TREE_JSON_PATH := "res://data/skill_tree.json"
+const SKILL_GOLD_BOSS := 3 # boss archetype is not in GOLD_PER_KILL; large class = 3
+var gold: int = 0 # mirror of GameState.gold (single source: GameState)
+var evolution_stones: int = 0 # mirror of GameState.evolution_stones
+var _build_closed: bool = false # true once the start button is pressed; build never reopens
+var _skill_nodes: Dictionary = {} # tower id -> {name, tier, line, side, middle_track}
+var _build_list: Array = [] # Array[Dictionary] {node_id, tower_id, def, capacity}
+var _build_selected_id: String = "" # tower id currently armed for placing
+var _build_placing: bool = false # placing_def came from the build list (not a direct/test set)
+var _carried: Array = [] # campaign-carryover units: {id, enhance}
+# --- NPC skirt spots (kept as coordinates only): the well /
+# merchant 3D objects and panels are REMOVED (Lucky Defense) —
+# stage_scenery.gd still reads these via battle.get() to keep
+# the skirt areas clear of props, so the vars stay.
 var _well_pos: Vector3 = Vector3(-16.5, -0.25, -12.5) # skirt, SW of the entrance pond
-var _well_node: Node3D = null
-var _well_ring: MeshInstance3D = null # pulsing ether glow ring (separate draw)
-var _well_ring_mat: StandardMaterial3D = null
 var _merchant_spot: Vector3 = Vector3(17.5, -0.25, -11.5) # fixed stall spot, east skirt
-var _merchant_stall: Node3D = null # permanent awning stall (visible even while he is away)
-var _merchant_ring: MeshInstance3D = null # pulsing amber glow ring on the stall
-var _merchant_ring_mat: StandardMaterial3D = null
-var _npc_pulse_t: float = 0.0 # drives both glow-ring pulses
-var _merchant_root: Node3D = null # slide-animated root (hidden while away)
-var _merchant_body: Node3D = null # bobbing child (slide moves the root)
-var _merchant_state: int = 0 # 0 hidden, 1 sliding in, 2 present, 3 sliding out
-var _merchant_t: float = 0.0
-var _merchant_from: Vector3 = Vector3.ZERO
-var _merchant_to: Vector3 = Vector3.ZERO
-var _merchant_bob_t: float = 0.0
-const MERCHANT_SLIDE_SECONDS: float = 1.2
 # --- M3: GameState autoload (null in bare headless runs) ---
 var _gs: Node = null
 
@@ -174,7 +135,6 @@ var _range_aura: MeshInstance3D = null # selected / placing range disc (1 draw)
 var _range_aura_mat: StandardMaterial3D = null
 static var _range_aura_tex: Texture2D = null # shared radial-gradient disc texture
 var placing_def: Dictionary = {}
-var _placing_idx: int = -1 # bench index of placing_def (-1 when set directly, e.g. debug_simulate / tests)
 var ghost: Node3D = null
 var ghost_ring: MeshInstance3D = null
 var _pad_mesh: MeshInstance3D = null # merged slot pads (hidden unless placing)
@@ -238,23 +198,24 @@ var _stream_pts: Array = [] # sampled Catmull-Rom stream centerline (Vector3)
 
 # HUD refs
 var _mana_label: Label = null
-var _ether_label: Label = null
 var _enhance_label: Label = null # 강화석 count (boss-kill currency)
+var _gold_label: Label = null # 금화 (skill-tree meta currency)
+var _evo_label: Label = null # 진화석 (skill-tree unlock currency)
 var _wave_label: Label = null
 # Lives moved to the rune HP bar (2026-12-01) — no top-bar label.
 var _prep_label: Label = null
 var _message_label: Label = null
 var _perf_label: Label = null
 var _boss_bar: ProgressBar = null
-# Round buttons (2026-12-01): Summon (gear icon + full rune ring)
-# and Wave Start (play triangle + ring that drains with the prep
-# timer). RoundButton is a custom Control, not a Button.
-var _summon_button: RoundButton = null
+# Round button (2026-12-01): Wave Start (play triangle). Its ring
+# used to drain with the prep timer — there is no timer anymore
+# (Lucky Defense), so the ring stays full in prep. RoundButton
+# is a custom Control, not a Button.
 var _start_button: RoundButton = null
 # Rune HP bar (2026-12-01): the core lives bar above the bottom
-# bar, centered. _rune_bar_height caches the bench bar height the
+# bar, centered. _rune_bar_height caches the build bar height the
 # rune bar was last positioned for, so _position_rune_bar only
-# moves it when the bench expands/collapses.
+# moves it when the height changes.
 var _rune_bar: RuneHpBar = null
 var _rune_bar_height: float = -1.0
 # Speed controls (HUD rework 2026-11-30): three drawn-icon buttons —
@@ -273,57 +234,26 @@ var _speed_ui_state: String = "" # cached "pause"/"play"/"ff" so _sync_speed_but
 # 2026-11-30: the baked text in the 36px emblem was illegible).
 var _settings_button: Button = null
 var _settings_panel: SettingsPanel = null
-# Recipe book button (2026-12-02): moved out of the tower selection
-# panel into the top bar, immediately left of 설정. Same overlay,
-# same reveal rules — only the position changed.
-var _recipe_button: Button = null
-# NPC shortcut buttons (HUD rework 2026-11-30): bottom-right, above
-# the bench bar. Well is always enabled; merchant is disabled until
-# the merchant is on the map. They only OPEN the panels on click —
-# never auto-open (same rule as clicking the 3D objects).
-var _well_button: Button = null
-var _merchant_button: Button = null
-var _well_plaque: TextureRect = null # detached-plaque backing behind the Well button
-var _merchant_plaque: TextureRect = null # detached-plaque backing behind the Merchant button
-var _well_hovering: bool = false
-var _merchant_hovering: bool = false
-var _npc_shortcut_box: VBoxContainer = null # holds the two NPC buttons; moves up when the bench expands
 var _quit_button: Button = null # back to lobby (attempt discarded)
-# Expandable bench (HUD rework 2026-11-30): collapsed = one row with
-# horizontal scroll (as before); expanded = 2 rows with vertical
-# scroll. _bench_box is a GridContainer in both modes (columns 999
-# = one row, 8 = two rows of 7-8) so _refresh_bench is unchanged.
-var _bench_bottom_panel: PanelContainer = null
+# Build list (Lucky Defense, 2026-12-02): the unlocked-tower list
+# in the bottom bar — one row, horizontal scroll. _build_box is a
+# GridContainer (columns 999 = one row) so _refresh_build_list
+# reflows it on its own.
+var _build_bottom_panel: PanelContainer = null
 var _hud_top_panel: PanelContainer = null # top bar
 var _hud_top_frame: TextureRect = null # top-bar frame tab (user-supplied frame)
 var _hud_bottom_frame: TextureRect = null # bottom-bar frame panel
-var _npc_plaques: Array = [] # detached-plaque backings behind the Well/Merchant buttons
-var _bench_expand_button: Button = null
-var _bench_expanded: bool = false
-var _bench_box: GridContainer = null
+var _build_scroll: ScrollContainer = null
+var _build_box: GridContainer = null
+var _build_card_nodes: Array = [] # build-list card PanelContainers, parallel to _build_list
+var _build_hover_id: String = "" # tower id under the mouse (hover brighten)
 var _select_panel: PanelContainer = null
 var _select_name: Label = null
 var _select_stats: Label = null
-var _fusion_box: VBoxContainer = null
 var _active_button: Button = null # 6-tier / hidden active (selection panel)
 var _active_name: String = ""
 var _enhance_button: Button = null # 강화: +10% damage per level, max +5, costs 1 강화석
-# Bench selection (2026-11-26, ch. 33): clicking a bench stack opens
-# the SAME selection panel as a field tower. _selected_bench_idx >= 0
-# means the panel shows a BENCH stack (selected_tower is null then);
-# -1 means field mode / nothing selected. The place button arms
-# placing for the bench stack; the sell button sells ONE from it.
-var _selected_bench_idx: int = -1
-var _bench_hover_idx: int = -1 # mouse-over bench card (hover style)
-var _bench_card_nodes: Array = [] # bench card PanelContainers, parallel to bench
-var _bench_place_button: Button = null # "배치하기", bench mode only
-var _sell_button: Button = null # shared field/bench sell button (label carries the refund)
-var _merchant_panel: CenterContainer = null # Dark Merchant popup
-var _well_panel: CenterContainer = null # Well of Desire popup
-var _well_result: Label = null
-var _scrap_panel: CenterContainer = null # H-1 bench picker popup
-var _scrap_box: VBoxContainer = null
-var _scrap_cancel: Button = null # kept at the bottom of the picker list
+var _sell_button: Button = null # field sell button (label carries the refund)
 var _overlay: CenterContainer = null
 var _overlay_title: Label = null
 var _overlay_text: Label = null
@@ -355,10 +285,11 @@ func _ready() -> void:
 	if stage.is_empty():
 		push_warning("Battle: unknown stage %s, falling back to stage-1" % stage_id)
 		stage = data.stage("stage-1")
-	# M3 campaign carryover: carried towers return to the bench
-	# (placement coordinates reset); currency and recipe unlocks carry.
-	# Reinforcement levels ride along: field towers keep their level
-	# in the parallel fieldTowerEnhance array, bench towers are +0.
+	# M3 campaign carryover (Lucky Defense, 2026-12-02): carried
+	# towers do NOT return to a bench (there is none) — they join
+	# the build list as owned units (with their reinforcement
+	# level) and are placed again during the build phase, within
+	# capacity. Currency carries; recipes are gone.
 	if _gs != null and bool(_gs.get("start_with_carryover")):
 		var cp: Variant = _gs.get("checkpoint")
 		if cp is Dictionary and not (cp as Dictionary).is_empty():
@@ -366,32 +297,25 @@ func _ready() -> void:
 			mana = int(cpd.get("manaStone", mana))
 			ether = int(cpd.get("ether", ether))
 			enhance_stones = int(cpd.get("enhanceStone", 0))
-			# Bench towers restore stacked (repeat ids in the save
-			# expand back into counts); bench enhance levels ride
-			# in benchTowerEnhance (older saves lack it -> +0).
-			var bench_enh: Array = cpd.get("benchTowerEnhance", [])
-			var bench_ids: Array = cpd.get("benchTowerIds", [])
-			for bi in range(bench_ids.size()):
-				_bench_add(data.tower(str(bench_ids[bi])), int(bench_enh[bi]) if bi < bench_enh.size() else 0)
 			var field_enh: Array = cpd.get("fieldTowerEnhance", [])
 			var fi: int = 0
 			for tid in cpd.get("fieldTowerIds", []):
-				_bench_add(data.tower(str(tid)), int(field_enh[fi]) if fi < field_enh.size() else 0)
+				_carried.append({"id": str(tid), "enhance": int(field_enh[fi]) if fi < field_enh.size() else 0})
 				fi += 1
-			for rid in cpd.get("discoveredRecipes", []):
-				discovered_recipes[str(rid)] = true
-			# Tier upgrades (Upgrade Merchant): the checkpoint is the
-			# campaign record — restore its levels here (older
-			# checkpoints lack the key -> all 0).
-			tier_upgrades = _normalize_tier_upgrades(cpd.get("tierUpgrades", {}))
-		_gs.set("tier_upgrades", tier_upgrades.duplicate(true))
+			var bench_enh: Array = cpd.get("benchTowerEnhance", [])
+			var bi: int = 0
+			for tid2 in cpd.get("benchTowerIds", []):
+				_carried.append({"id": str(tid2), "enhance": int(bench_enh[bi]) if bi < bench_enh.size() else 0})
+				bi += 1
 		_gs.set("start_with_carryover", false)
-	elif _gs != null:
-		# Fresh stage, no carryover: a new campaign run starts, so
-		# tier upgrades reset to 0 (like towers / currency — a
-		# discarded attempt keeps nothing).
-		tier_upgrades = _normalize_tier_upgrades({})
-		_gs.set("tier_upgrades", tier_upgrades.duplicate(true))
+		_gs.set("start_with_carryover", false)
+	# Fresh stage, no carryover: nothing to restore (tier upgrades
+	# are gone with the merchant; skill-tree state loads below).
+	# Lucky Defense (2026-12-02): skill-tree nodes + save state,
+	# then the build list (needs data + the carryover units).
+	_load_skill_tree_nodes()
+	_load_skill_state()
+	_rebuild_build_list()
 	cols = int(stage.get("cols", 13))
 	rows = int(stage.get("rows", 10))
 	path_cells = DataLoader._stage_path_cells(stage)
@@ -458,9 +382,6 @@ func _ready() -> void:
 	_build_terrain()
 	_build_scenery()
 	StageScenery.apply(self, stage_id)
-	_build_well()
-	_build_merchant_stall()
-	_build_merchant()
 	_build_locked_rocks()
 	_build_frost_markers()
 	_build_camera()
@@ -475,11 +396,10 @@ func _ready() -> void:
 		_build_prototype_backdrop()
 	_build_hud()
 	_update_hud()
-	# Bench stacks must render at load: without this, a campaign
-	# carryover bench stayed invisible until the first summon/place
-	# (and an empty bench never showed its hint label).
-	_refresh_bench()
-	_show_message("%s — 소환해서 타워를 배치하세요!" % str(stage.get("name", "스테이지 1")))
+	# The build list must render at load: without this, unlocked
+	# towers stayed invisible until the first placement.
+	_refresh_build_list()
+	_show_message("%s — 건설 단계: 해금한 타워를 골라 배치하세요" % str(stage.get("name", "스테이지 1")))
 	_show_gimmick_intro()
 
 
@@ -2324,11 +2244,10 @@ func _build_obstacle(kind: String, pos: Vector3, parent: Node3D) -> void:
 
 # ---------------------------------------------------------------- camera
 
-## ---- 3D NPCs: Well of Desire + Dark Merchant (2026-11-25) ----
-## Both are real objects in the map, built from primitives and merged
-## (MeshMerge: 1 matte + 1 glow draw each, + 1 Label3D each).
-## The well is permanent; the merchant slides in/out and is only
-## clickable while present. Neither opens a panel by itself.
+## ---- 3D primitive part helper ----
+## Builds one primitive part under `parent` (merged later by the
+## caller). (Lucky Defense: the Well of Desire / Dark Merchant 3D
+## objects are gone; the helper now serves the remaining scenery.)
 
 ## One primitive part under `parent` (merged later by the caller).
 func _npc_part(mesh: Mesh, mat: Material, pos: Vector3, parent: Node3D, rot: Vector3 = Vector3.ZERO, scl: Vector3 = Vector3.ONE) -> MeshInstance3D:
@@ -2380,276 +2299,6 @@ func _npc_label(text: String, color: Color, pos: Vector3, parent: Node3D) -> Lab
 	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	parent.add_child(l)
 	return l
-
-
-## Permanent well on the skirt, SW of the entrance pond: stone base,
-## glowing ether water, wooden posts + gabled roof, hanging bucket.
-## M5: the well now sits on a proper stone PLAZA (two-tone disc, so
-## it reads as a place, not a stray prop) with a lantern post, a
-## signpost pointing at the field, and a pulsing ether glow ring —
-## first-time players must notice it without a tutorial. The plaza,
-## lantern, and signpost merge into the well's matte/glow meshes
-## (0 extra draws); the ring stays its own node so it can pulse,
-## and the lantern light is a real (shadowless) OmniLight.
-func _build_well() -> void:
-	var root := Node3D.new()
-	root.position = _well_pos
-	add_child(root)
-	_well_node = root
-	var stone := Tower.make_material(Color(0.45, 0.44, 0.46), 0.1, 0.9)
-	var stone_dark := Tower.make_material(Color(0.34, 0.33, 0.35), 0.1, 0.9)
-	var wood := Tower.make_material(DesignTokens.TRUNK, 0.1, 0.85)
-	var wood_dark := Tower.make_material(Color(0.32, 0.21, 0.11), 0.1, 0.85)
-	var water_mat := Tower.make_material(DesignTokens.ETHER, 0.0, 0.25, 1.6)
-	var lamp_mat := Tower.make_material(Color(1.0, 0.65, 0.2), 0.0, 0.4, 2.2)
-	# Stone plaza: two-tone disc the well sits in (outer dark ring,
-	# inner lighter slab — the well base sinks a finger's width
-	# into it, which reads as seated, not floating).
-	_npc_cyl(2.6, 2.7, 0.06, stone_dark, Vector3(0, 0.04, 0), root)
-	_npc_cyl(2.35, 2.35, 0.06, stone, Vector3(0, 0.07, 0), root)
-	_npc_cyl(1.05, 1.15, 0.55, stone, Vector3(0, 0.28, 0), root)
-	var rim := TorusMesh.new()
-	rim.inner_radius = 0.92
-	rim.outer_radius = 1.15
-	_npc_part(rim, stone_dark, Vector3(0, 0.55, 0), root)
-	_npc_cyl(0.9, 0.9, 0.06, water_mat, Vector3(0, 0.42, 0), root)
-	_npc_cyl(0.09, 0.09, 1.35, wood, Vector3(-0.95, 1.2, 0), root)
-	_npc_cyl(0.09, 0.09, 1.35, wood, Vector3(0.95, 1.2, 0), root)
-	# Gabled roof: two sloped panels, ridge along X.
-	_npc_box(Vector3(2.7, 0.09, 1.05), wood_dark, Vector3(0, 1.9, 0.42), root, Vector3(0.6, 0, 0))
-	_npc_box(Vector3(2.7, 0.09, 1.05), wood_dark, Vector3(0, 1.9, -0.42), root, Vector3(-0.6, 0, 0))
-	_npc_box(Vector3(2.8, 0.1, 0.18), wood, Vector3(0, 2.12, 0), root)
-	# Crossbeam + rope + hanging bucket.
-	_npc_box(Vector3(2.0, 0.09, 0.09), wood, Vector3(0, 1.72, 0), root)
-	_npc_cyl(0.025, 0.025, 0.55, wood_dark, Vector3(0, 1.42, 0), root)
-	_npc_cyl(0.24, 0.19, 0.32, wood, Vector3(0, 1.12, 0), root)
-	# Lantern post on the plaza's field-side edge, warm glass.
-	_npc_cyl(0.06, 0.07, 1.7, wood_dark, Vector3(2.0, 1.0, 1.1), root)
-	_npc_box(Vector3(0.24, 0.32, 0.24), wood_dark, Vector3(2.0, 1.95, 1.1), root)
-	_npc_sphere(0.1, lamp_mat, Vector3(2.0, 1.95, 1.1), root)
-	# Signpost on the opposite edge, board angled toward the field.
-	_npc_cyl(0.06, 0.07, 1.1, wood_dark, Vector3(-2.0, 0.7, 1.2), root)
-	_npc_box(Vector3(0.9, 0.45, 0.06), wood, Vector3(-2.0, 1.25, 1.2), root, Vector3(0, -0.6, 0))
-	_npc_label("욕망의 우물", DesignTokens.ETHER_LIGHT, Vector3(0, 2.6, 0), root)
-	# Merge: matte + glow (water, lantern glass). Label stays its own node.
-	MeshMerge.merge_groups(root, [], [], DesignTokens.ETHER)
-	# Pulsing glow ring (own node — the merge would freeze it) +
-	# warm lantern light (shadowless OmniLight, no draw calls).
-	var ring := MeshInstance3D.new()
-	var torus := TorusMesh.new()
-	torus.inner_radius = 2.05
-	torus.outer_radius = 2.35
-	ring.mesh = torus
-	_well_ring_mat = StandardMaterial3D.new()
-	_well_ring_mat.albedo_color = Color(DesignTokens.ETHER_LIGHT, 0.55)
-	_well_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_well_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	ring.material_override = _well_ring_mat
-	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	ring.position = Vector3(0, 0.12, 0)
-	root.add_child(ring)
-	_well_ring = ring
-	var lamp := OmniLight3D.new()
-	lamp.light_color = Color(1.0, 0.72, 0.38)
-	lamp.light_energy = 0.6
-	lamp.omni_range = 6.0
-	lamp.shadow_enabled = false
-	lamp.position = Vector3(2.0, 2.1, 1.1)
-	root.add_child(lamp)
-
-
-## M5 permanent merchant stall: the ONE fixed spot the merchant
-## always slides to. An empty market stall — stone pad, striped
-## awning on four posts, counter with crates + sacks, a lantern,
-## and a pulsing amber glow ring — so the spot reads as "someone
-## trades here" even while he is away. The merchant himself stands
-## in front of it (his own cart sits behind-left of him, the stall
-## counter behind-right, so nothing overlaps). Built facing -Z
-## (look_at the field center), like the merchant.
-func _build_merchant_stall() -> void:
-	var root := Node3D.new()
-	root.position = _merchant_spot
-	add_child(root)
-	_merchant_stall = root
-	var stone := Tower.make_material(Color(0.45, 0.44, 0.46), 0.1, 0.9)
-	var stone_dark := Tower.make_material(Color(0.34, 0.33, 0.35), 0.1, 0.9)
-	var wood := Tower.make_material(DesignTokens.TRUNK, 0.1, 0.85)
-	var wood_dark := Tower.make_material(Color(0.32, 0.21, 0.11), 0.1, 0.85)
-	var cloth := Tower.make_material(Color(0.45, 0.12, 0.28), 0.0, 0.85) # deep merchant red
-	var cloth_dark := Tower.make_material(Color(0.30, 0.08, 0.20), 0.0, 0.9)
-	var brass := Tower.make_material(DesignTokens.BRASS, 0.8, 0.35)
-	var sack := Tower.make_material(Color(0.55, 0.45, 0.28), 0.0, 0.95)
-	var lamp_mat := Tower.make_material(Color(1.0, 0.65, 0.2), 0.0, 0.4, 2.2)
-	# Stone pad (two-tone, like the well plaza).
-	_npc_cyl(2.6, 2.7, 0.06, stone_dark, Vector3(0, 0.04, 0), root)
-	_npc_cyl(2.35, 2.35, 0.06, stone, Vector3(0, 0.07, 0), root)
-	# Counter behind the merchant's standing point (local +Z is his
-	# back — he faces -Z toward the field) + crates + a sack.
-	_npc_box(Vector3(1.6, 0.5, 0.7), wood, Vector3(0.9, 0.35, 1.3), root)
-	_npc_box(Vector3(1.7, 0.08, 0.8), wood_dark, Vector3(0.9, 0.64, 1.3), root)
-	_npc_box(Vector3(0.45, 0.45, 0.45), wood, Vector3(0.5, 0.9, 1.3), root)
-	_npc_box(Vector3(0.4, 0.4, 0.4), wood_dark, Vector3(1.35, 0.88, 1.3), root)
-	_npc_sphere(0.3, sack, Vector3(-0.9, 0.32, 1.5), root, Vector3(1.0, 0.7, 1.0))
-	# Awning: four posts + two sloped cloth panels, ridge along X.
-	# Posts sit at x ±1.7 so the merchant's own cart (x -1.5..-0.4)
-	# never touches one.
-	for px in [-1.7, 1.7]:
-		for pz in [0.5, 1.9]:
-			_npc_cyl(0.06, 0.06, 1.9, wood_dark, Vector3(px, 1.0, pz), root)
-	_npc_box(Vector3(3.8, 0.08, 1.15), cloth, Vector3(0, 2.1, 0.85), root, Vector3(0.55, 0, 0))
-	_npc_box(Vector3(3.8, 0.08, 1.15), cloth_dark, Vector3(0, 2.1, 1.55), root, Vector3(-0.55, 0, 0))
-	_npc_box(Vector3(3.9, 0.09, 0.16), brass, Vector3(0, 2.32, 1.2), root)
-	# Lantern on the left front post + hanging sign on the right one
-	# (a plain board — the shape marks the stall; the merchant's own
-	# label names him when he arrives).
-	_npc_box(Vector3(0.22, 0.3, 0.22), brass, Vector3(-1.7, 2.0, 0.5), root)
-	_npc_sphere(0.1, lamp_mat, Vector3(-1.7, 2.0, 0.5), root)
-	_npc_cyl(0.04, 0.04, 0.5, wood_dark, Vector3(1.7, 1.75, 0.5), root)
-	_npc_box(Vector3(0.5, 0.35, 0.05), wood, Vector3(1.7, 1.45, 0.5), root)
-	root.look_at(Vector3(0.0, _merchant_spot.y, 0.0), Vector3.UP)
-	MeshMerge.merge_groups(root, [], [], Color(1.0, 0.65, 0.2))
-	# Pulsing amber glow ring + warm lantern light (same pattern as
-	# the well: ring stays its own node so it can pulse).
-	var ring := MeshInstance3D.new()
-	var torus := TorusMesh.new()
-	torus.inner_radius = 2.05
-	torus.outer_radius = 2.35
-	ring.mesh = torus
-	_merchant_ring_mat = StandardMaterial3D.new()
-	_merchant_ring_mat.albedo_color = Color(1.0, 0.72, 0.25, 0.55)
-	_merchant_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_merchant_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	ring.material_override = _merchant_ring_mat
-	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	ring.position = Vector3(0, 0.12, 0)
-	root.add_child(ring)
-	_merchant_ring = ring
-	var lamp := OmniLight3D.new()
-	lamp.light_color = Color(1.0, 0.72, 0.38)
-	lamp.light_energy = 0.6
-	lamp.omni_range = 6.0
-	lamp.shadow_enabled = false
-	lamp.position = Vector3(-1.7, 2.1, 0.5)
-	root.add_child(lamp)
-
-
-## Hooded merchant with a lantern and a goods cart behind him.
-## Built facing -Z (Godot forward), so look_at() faces the field.
-func _build_merchant() -> void:
-	var root := Node3D.new()
-	root.visible = false
-	add_child(root)
-	_merchant_root = root
-	var body := Node3D.new()
-	root.add_child(body)
-	_merchant_body = body
-	var cloak := Tower.make_material(Color(0.10, 0.07, 0.16), 0.0, 0.9)
-	var cloak_dark := Tower.make_material(Color(0.05, 0.04, 0.09), 0.0, 0.95)
-	var face := Tower.make_material(Color(0.02, 0.02, 0.03), 0.0, 1.0)
-	var brass := Tower.make_material(DesignTokens.BRASS, 0.8, 0.35)
-	var brass_dark := Tower.make_material(DesignTokens.BRASS_DARK, 0.6, 0.5)
-	var wood := Tower.make_material(DesignTokens.TRUNK, 0.1, 0.85)
-	var sack := Tower.make_material(Color(0.55, 0.45, 0.28), 0.0, 0.95)
-	var eye_mat := Tower.make_material(Color(1.0, 0.65, 0.2), 0.0, 0.4, 2.5)
-	var lamp_mat := Tower.make_material(Color(1.0, 0.65, 0.2), 0.0, 0.4, 2.2)
-	# Cloak: long cone + flared hem.
-	_npc_cyl(0.16, 0.6, 1.5, cloak, Vector3(0, 0.75, 0), body)
-	_npc_cyl(0.55, 0.68, 0.25, cloak_dark, Vector3(0, 0.12, 0), body)
-	# Hood + shadowed face + glowing eyes (the only visible face).
-	_npc_sphere(0.34, cloak, Vector3(0, 1.62, 0), body, Vector3(1.0, 0.95, 1.0))
-	_npc_sphere(0.24, face, Vector3(0, 1.56, -0.12), body, Vector3(1.0, 0.85, 0.7))
-	_npc_sphere(0.045, eye_mat, Vector3(-0.09, 1.6, -0.3), body)
-	_npc_sphere(0.045, eye_mat, Vector3(0.09, 1.6, -0.3), body)
-	# Brass clasp at the chest.
-	_npc_sphere(0.07, brass, Vector3(0, 1.12, -0.5), body)
-	# Lantern on a short pole at his side.
-	_npc_cyl(0.03, 0.03, 0.9, wood, Vector3(0.62, 0.75, -0.15), body)
-	_npc_box(Vector3(0.22, 0.3, 0.22), brass_dark, Vector3(0.62, 1.28, -0.15), body)
-	_npc_sphere(0.09, lamp_mat, Vector3(0.62, 1.28, -0.15), body)
-	# Goods cart behind him: wooden box, two wheels, two sacks.
-	_npc_box(Vector3(1.1, 0.45, 0.65), wood, Vector3(-0.95, 0.45, 0.55), body)
-	_npc_cyl(0.28, 0.28, 0.08, wood, Vector3(-0.95, 0.28, 0.17), body, Vector3(PI / 2.0, 0, 0))
-	_npc_cyl(0.28, 0.28, 0.08, wood, Vector3(-0.95, 0.28, 0.93), body, Vector3(PI / 2.0, 0, 0))
-	_npc_sphere(0.3, sack, Vector3(-1.15, 0.78, 0.55), body, Vector3(1.0, 0.7, 1.0))
-	_npc_sphere(0.28, sack, Vector3(-0.75, 0.8, 0.5), body, Vector3(1.0, 0.7, 1.0))
-	_npc_label("어둠의 상인", DesignTokens.BRASS_LIGHT, Vector3(0, 2.5, 0), root)
-	MeshMerge.merge_groups(body, [], [], Color(1.0, 0.65, 0.2))
-
-
-## Merchant slide-in: glides to the FIXED stall spot from the map
-## edge (smoothstep, 1.2s). M5: no more random skirt spots — he
-## always comes to the same stall, so the player learns where to
-## look. Laugh SFX plays on arrival ONLY; the shop panel NEVER
-## opens by itself.
-func _merchant_arrive() -> void:
-	if _merchant_state != 0 or _merchant_root == null:
-		return
-	var spot: Vector3 = _merchant_spot
-	var dir: Vector3 = spot - Vector3(0.0, spot.y, 0.0)
-	dir.y = 0.0
-	dir = dir.normalized()
-	_merchant_from = spot + dir * 13.0
-	_merchant_to = spot
-	_merchant_root.position = _merchant_from
-	_merchant_root.look_at(Vector3(0.0, _merchant_from.y, 0.0), Vector3.UP)
-	_merchant_root.visible = true
-	_merchant_state = 1
-	_merchant_t = 0.0
-	sound.play("merchant_laugh")
-
-
-## Merchant slide-out: glides back toward the edge he came from.
-## Also closes the shop panel (he is gone — nothing to buy).
-func _merchant_leave() -> void:
-	if _merchant_state == 0 or _merchant_state == 3 or _merchant_root == null:
-		return
-	_merchant_from = _merchant_root.position
-	var dir: Vector3 = _merchant_to - Vector3(0.0, _merchant_to.y, 0.0)
-	dir.y = 0.0
-	dir = dir.normalized()
-	_merchant_to = _merchant_to + dir * 13.0
-	_merchant_state = 3
-	_merchant_t = 0.0
-	if _merchant_panel != null:
-		_merchant_panel.visible = false
-
-
-func _tick_merchant(delta: float) -> void:
-	if _merchant_state == 1 or _merchant_state == 3:
-		_merchant_t += delta / MERCHANT_SLIDE_SECONDS
-		var k: float = clampf(_merchant_t, 0.0, 1.0)
-		var s: float = k * k * (3.0 - 2.0 * k) # smoothstep ease
-		_merchant_root.position = _merchant_from.lerp(_merchant_to, s)
-		if _merchant_t >= 1.0:
-			if _merchant_state == 1:
-				_merchant_state = 2
-			else:
-				_merchant_state = 0
-				_merchant_root.visible = false
-	if _merchant_state == 2 and _merchant_body != null:
-		_merchant_bob_t += delta
-		_merchant_body.position.y = 0.04 * sin(_merchant_bob_t * 2.0)
-
-
-## M5: slow pulse on both NPC glow rings (scale + alpha), so the
-## well plaza and the merchant stall keep catching the eye without
-## a tutorial. Cheap: two node scales + two material alphas.
-func _tick_npc_markers(delta: float) -> void:
-	_npc_pulse_t += delta
-	var k: float = 0.5 + 0.5 * sin(_npc_pulse_t * 2.0)
-	var s: float = 1.0 + 0.05 * sin(_npc_pulse_t * 2.0)
-	if _well_ring != null and is_instance_valid(_well_ring):
-		_well_ring.scale = Vector3(s, 1.0, s)
-		if _well_ring_mat != null:
-			var c: Color = _well_ring_mat.albedo_color
-			c.a = 0.4 + 0.25 * k
-			_well_ring_mat.albedo_color = c
-	if _merchant_ring != null and is_instance_valid(_merchant_ring):
-		_merchant_ring.scale = Vector3(s, 1.0, s)
-		if _merchant_ring_mat != null:
-			var c2: Color = _merchant_ring_mat.albedo_color
-			c2.a = 0.4 + 0.25 * k
-			_merchant_ring_mat.albedo_color = c2
 
 
 func _build_camera() -> void:
@@ -2715,8 +2364,8 @@ func _clamp_camera() -> void:
 # ---------------------------------------------------------------- HUD
 ## HUD text size (2026-11-30 shrink): the top/bottom bars use 14px
 ## instead of the default 16 — ~12% smaller, still readable and
-## touch-friendly. Panels (selection / merchant / well / picker)
-## keep 16; only the always-visible bars shrink.
+## touch-friendly. Panels (selection) keep 16; only the
+## always-visible bars shrink.
 const HUD_FONT_SIZE: int = 14
 
 
@@ -2811,21 +2460,6 @@ func _make_speed_button(kind: String, tooltip_text: String, on_pressed: Callable
 	return root
 
 
-## Recipe book button (2026-12-02): same shape as the settings button
-## (icon + REAL text label, 94x32, 14px bold) so the top bar reads as
-## one row. The flask icon is the lobby recipe-book icon, reused.
-func _make_recipe_button() -> Button:
-	var b: Button = _make_button("조합식", false, HUD_FONT_SIZE)
-	b.icon = load("res://assets/art/lobby-ui/recipe-flask.png") as Texture2D
-	b.expand_icon = true
-	b.add_theme_font_override("font", FONT_KR_BOLD)
-	b.add_theme_font_size_override("font_size", HUD_FONT_SIZE)
-	b.custom_minimum_size = Vector2(94, 32)
-	b.tooltip_text = "조합식"
-	b.pressed.connect(_open_battle_recipe_book)
-	return b
-
-
 ## Settings button (HUD rework 2026-11-30): the user-supplied gear
 ## medallion as a Button icon + a REAL "설정" text label in the
 ## button itself. The medallion's baked "설정" is illegible at 36px,
@@ -2874,7 +2508,7 @@ func _make_hud_label() -> Label:
 ## files stay on disk (unused by battle now; grep shows no other refs).
 ## The new frame's own gears were cut out of the slices (top tab: clean
 ## cut through dark interior; bottom: only the far-right gears remain,
-## behind the opaque bench cards / empty bench area) so no gear ever
+## behind the opaque build cards / empty build area) so no gear ever
 ## sits under a button or a text label. Both frame textures are
 ## top_level TextureRects (mouse-filter IGNORE, added as the bar's
 ## FIRST child so every button/label draws above them).
@@ -2936,13 +2570,12 @@ func _position_top_frame() -> void:
 	_hud_top_frame.offset_bottom = HUD_TOP_TAB_H
 
 
-## Bottom frame: full width, 148 tall; follows the buttons, which sit
-## 70px higher when the bench is expanded. Called from
-## _set_bench_expanded (and once at build).
+## Bottom frame: full width, 148 tall, fixed — the build bar
+## never expands anymore (Lucky Defense: one row, no bench).
 func _position_bottom_frame() -> void:
 	if _hud_bottom_frame == null or not is_instance_valid(_hud_bottom_frame):
 		return
-	var top: float = -HUD_BOTTOM_TEX_H if not _bench_expanded else -(HUD_BOTTOM_TEX_H + 70.0)
+	var top: float = -HUD_BOTTOM_TEX_H
 	_hud_bottom_frame.anchor_left = 0.0
 	_hud_bottom_frame.anchor_right = 1.0
 	_hud_bottom_frame.anchor_top = 1.0
@@ -2951,156 +2584,6 @@ func _position_bottom_frame() -> void:
 	_hud_bottom_frame.offset_right = 0.0
 	_hud_bottom_frame.offset_top = top
 	_hud_bottom_frame.offset_bottom = top + HUD_BOTTOM_TEX_H
-
-
-## Detached-plaque backing for an NPC shortcut button: a top-level
-## TextureRect in the HUD layer (same bottom-right anchors as the
-## shortcut box), positioned by _position_npc_plaques; mouse-ignore.
-func _make_npc_plaque(layer: CanvasLayer, tex_path: String) -> TextureRect:
-	var t := TextureRect.new()
-	t.texture = load(tex_path) as Texture2D
-	t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	t.stretch_mode = TextureRect.STRETCH_SCALE
-	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	t.top_level = true
-	t.anchor_left = 1.0
-	t.anchor_right = 1.0
-	t.anchor_top = 1.0
-	t.anchor_bottom = 1.0
-	layer.add_child(t)
-	_npc_plaques.append(t)
-	return t
-
-
-## Keep the two plaques on the Well / Merchant button rects. The box
-## is 160 wide (offsets -172..-12), two 34px buttons with 6px between,
-## sitting NPC_BOX_GAP above the bench bar. Called from
-## _set_bench_expanded (and once at build).
-func _position_npc_plaques() -> void:
-	var bar: float = BENCH_BAR_EXPANDED if _bench_expanded else BENCH_BAR_COLLAPSED
-	var box_top: float = -bar - NPC_BOX_GAP - NPC_BOX_HEIGHT
-	var tops: Array = [box_top, box_top + 40.0]
-	for i in range(_npc_plaques.size()):
-		var p: TextureRect = _npc_plaques[i]
-		if p == null or not is_instance_valid(p):
-			continue
-		p.offset_left = -172.0
-		p.offset_right = -12.0
-		p.offset_top = tops[i]
-		p.offset_bottom = tops[i] + 34.0
-
-
-## Strip a button's own background/border so the plaque behind it
-## shows through. Font colors (from style_button_secondary) stay.
-func _make_button_transparent(b: Button) -> void:
-	var empty_sb := StyleBoxEmpty.new()
-	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
-		b.add_theme_stylebox_override(state, empty_sb)
-
-
-## Plaque brightness: factor < 0 means "recompute from the button
-## state" (hover brighten 1.15, disabled grey 0.55, else 1.0).
-## Called from the button signals and from _update_hud.
-func _sync_npc_plaque(plaque: TextureRect, factor: float = -1.0) -> void:
-	if plaque == null or not is_instance_valid(plaque):
-		return
-	var btn: Button = _well_button if plaque == _well_plaque else _merchant_button
-	var hovering: bool = _well_hovering if plaque == _well_plaque else _merchant_hovering
-	if factor < 0.0:
-		if btn != null and btn.disabled:
-			factor = 0.55
-		elif hovering:
-			factor = 1.15
-		else:
-			factor = 1.0
-	plaque.modulate = Color(factor, factor, factor)
-
-
-## Bench mini gallery card frame (2026-11-30): same colors as the
-## gallery card (dark warm interior, 2px BRASS border, 6px radius),
-## tighter content margins (8/4) so the card fits the 106px bar.
-func _bench_card_stylebox() -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.10, 0.09, 0.08)
-	sb.border_color = DesignTokens.BRASS
-	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(6)
-	sb.content_margin_left = 8.0
-	sb.content_margin_right = 8.0
-	sb.content_margin_top = 4.0
-	sb.content_margin_bottom = 4.0
-	return sb
-
-
-## Bench card hover style (2026-12-02): same 2px BRASS border, but a
-## brighter fill — clearly lighter than the base card, clearly weaker
-## than the selected frame.
-func _bench_card_stylebox_hover() -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.20, 0.18, 0.13)
-	sb.border_color = DesignTokens.BRASS
-	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(6)
-	sb.content_margin_left = 8.0
-	sb.content_margin_right = 8.0
-	sb.content_margin_top = 4.0
-	sb.content_margin_bottom = 4.0
-	return sb
-
-
-## Bench card selected style (2026-12-02): 3px BRASS_LIGHT border +
-## the lightest fill, so a picked stack (or the one being placed)
-## reads at a glance. Layout and the ×N badge are untouched — skin
-## only, same corner radius and content margins as the base card.
-func _bench_card_stylebox_selected() -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.26, 0.22, 0.13)
-	sb.border_color = DesignTokens.BRASS_LIGHT
-	sb.set_border_width_all(3)
-	sb.set_corner_radius_all(6)
-	sb.content_margin_left = 8.0
-	sb.content_margin_right = 8.0
-	sb.content_margin_top = 4.0
-	sb.content_margin_bottom = 4.0
-	return sb
-
-
-## Apply the right stylebox to one bench card: selected wins over
-## hover (a picked card keeps its gold frame while the mouse sits on
-## it). Guarded: _refresh_bench rebuilds the nodes, so a stale idx
-## or a freed card is simply skipped.
-func _apply_bench_card_style(idx: int) -> void:
-	if idx < 0 or idx >= _bench_card_nodes.size():
-		return
-	var card: PanelContainer = _bench_card_nodes[idx]
-	if card == null or not is_instance_valid(card):
-		return
-	if idx == _selected_bench_idx or idx == _placing_idx:
-		card.add_theme_stylebox_override("panel", _bench_card_stylebox_selected())
-	elif idx == _bench_hover_idx:
-		card.add_theme_stylebox_override("panel", _bench_card_stylebox_hover())
-	else:
-		card.add_theme_stylebox_override("panel", _bench_card_stylebox())
-
-
-## Re-apply styles to every bench card (called after any selection /
-## placing change; the rebuild in _refresh_bench applies them per card).
-func _refresh_bench_card_styles() -> void:
-	for i in range(_bench_card_nodes.size()):
-		_apply_bench_card_style(i)
-
-
-## Hover tracking for bench cards (connected per card in
-## _refresh_bench). mouse_exited only clears when it is the same
-## card — the mouse can re-enter a rebuilt card under the same idx.
-func _set_bench_hover(idx: int, hovering: bool = true) -> void:
-	if hovering:
-		_bench_hover_idx = idx
-	elif _bench_hover_idx == idx:
-		_bench_hover_idx = -1
-	_apply_bench_card_style(idx)
-
-
 func _build_hud() -> void:
 	var layer: CanvasLayer = CanvasLayer.new()
 	add_child(layer)
@@ -3150,14 +2633,20 @@ func _build_hud() -> void:
 	top_box.add_child(gear_clear)
 	_mana_label = _make_hud_label()
 	_mana_label.add_theme_color_override("font_color", DesignTokens.MANA)
-	_ether_label = _make_hud_label()
-	_ether_label.add_theme_color_override("font_color", DesignTokens.ETHER)
+	# Ether display removed 2026-12-02 (Lucky Defense): the merchant is
+	# gone, so ether has nowhere to be spent; the variable still
+	# accumulates (etherReward) and saves, but no longer shows.
 	_enhance_label = _make_hud_label()
 	_enhance_label.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
+	_gold_label = _make_hud_label()
+	_gold_label.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
+	_evo_label = _make_hud_label()
+	_evo_label.add_theme_color_override("font_color", DesignTokens.ETHER)
 	_wave_label = _make_hud_label()
 	top_box.add_child(_mana_label)
-	top_box.add_child(_ether_label)
 	top_box.add_child(_enhance_label)
+	top_box.add_child(_gold_label)
+	top_box.add_child(_evo_label)
 	top_box.add_child(_wave_label)
 	var spacer: Control = Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3174,12 +2663,6 @@ func _build_hud() -> void:
 	_ff_btn = _make_speed_button("ff", "빨리감기 (x2)", _on_ff_pressed)
 	_ff_icon = _ff_btn.get_meta("icon") as HudIcon
 	top_box.add_child(_ff_btn)
-	# Recipe book (2026-12-02): moved out of the tower selection panel
-	# into the top bar, immediately left of 설정 — new right-side order
-	# is pause / play / ff / 조합식 / 설정 / 나가기. Same overlay and
-	# reveal rules as before; only the button moved.
-	_recipe_button = _make_recipe_button()
-	top_box.add_child(_recipe_button)
 	# Settings (HUD rework 2026-11-30): the gear emblem as the icon
 	# of a REAL button with a REAL "설정" text label — the baked text
 	# in the 36px emblem was illegible, so the label carries it now.
@@ -3232,39 +2715,30 @@ func _build_hud() -> void:
 	_perf_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
 	layer.add_child(_perf_label)
 
-	# Bottom bar: summon / start wave / prep / bench.
+	# Bottom bar: start wave / prep / build list.
 	# Height 148 (2026-12-01, was 106): room for the portrait mini
-	# gallery cards (~136px tall: 84px art + name + tier line).
+	# gallery cards (~136px tall: 84px art + name + count line).
 	var bottom: PanelContainer = PanelContainer.new()
 	bottom.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	bottom.offset_top = -BENCH_BAR_COLLAPSED
+	bottom.offset_top = -BUILD_BAR_HEIGHT
 	# Bottom bar — the SAME shared bar background as the top bar
 	# (one stylebox instance). Frame panel first child, behind content.
 	bottom.add_theme_stylebox_override("panel", bar_sb)
 	layer.add_child(bottom)
 	_hud_bottom_frame = _add_hud_frame(bottom, HUD_FRAME_BOTTOM_TEX)
 	_position_bottom_frame()
-	_bench_bottom_panel = bottom
+	_build_bottom_panel = bottom
 	var bottom_box: HBoxContainer = HBoxContainer.new()
 	bottom_box.add_theme_constant_override("separation", 9)
 	# z 1: above the top-level frame panel (see _add_hud_frame) — the
-	# round buttons, bench cards and labels must draw OVER the frame.
+	# round buttons, build cards and labels must draw OVER the frame.
 	bottom_box.z_index = 1
 	bottom.add_child(bottom_box)
-	# Round buttons (2026-12-01, user-approved designs): Summon is
-	# a brass circle with a gear + "소환" + "30 마력석" and a full
-	# glowing rune ring; Wave Start is the same circle with a play
-	# triangle + "웨이브 시작" and a ring that drains with the prep
-	# timer (ring_fraction is set in _update_hud). They stay
-	# circular — SHRINK_CENTER in both bench modes.
-	_summon_button = RoundButton.new()
-	_summon_button.title = "소환"
-	_summon_button.subtitle = "30 마력석"
-	_summon_button.icon_kind = "gear"
-	_summon_button.ring_fraction = -1.0
-	_summon_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_summon_button.pressed.connect(_on_summon_pressed)
-	bottom_box.add_child(_summon_button)
+	# Round button (2026-12-01, user-approved design): Wave Start is
+	# a brass circle with a play triangle + "웨이브 시작". Its ring
+	# used to drain with the prep timer — there is no timer anymore
+	# (Lucky Defense), so the ring stays full in prep. It stays
+	# circular — SHRINK_CENTER.
 	_start_button = RoundButton.new()
 	_start_button.title = "웨이브 시작"
 	_start_button.subtitle = ""
@@ -3276,105 +2750,50 @@ func _build_hud() -> void:
 	_prep_label = _make_label()
 	_prep_label.add_theme_font_size_override("font_size", HUD_FONT_SIZE)
 	bottom_box.add_child(_prep_label)
-	# Bench expand toggle (HUD rework 2026-11-30): one button that
-	# grows the bench bar to 2 rows with vertical scroll. Collapsed
-	# it is the old one-row horizontal bench.
-	_bench_expand_button = _make_button("펼치기 ▲", false, HUD_FONT_SIZE)
-	_bench_expand_button.tooltip_text = "대기석 펼치기"
-	_bench_expand_button.pressed.connect(_on_bench_expand_pressed)
-	bottom_box.add_child(_bench_expand_button)
-	# Bench stacks live in a ScrollContainer (2026-11-26): stacking
-	# shrinks the bench, but 30+ towers can still mean many stacks —
-	# the scroll keeps every stack reachable and clickable instead of
-	# overflowing off the bottom bar. Wheel / drag / the scrollbar
-	# all scroll it; the bar only shows when it overflows.
-	# HUD rework 2026-11-30: the child is a GridContainer — columns
-	# 999 = one row (collapsed, horizontal scroll), 7 = two rows
-	# (expanded, vertical scroll). _refresh_bench just adds items.
-	_bench_scroll = ScrollContainer.new()
-	_bench_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	_bench_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_bench_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_bench_scroll.size_flags_vertical = Control.SIZE_FILL
-	_bench_scroll.custom_minimum_size = Vector2(120, 136)
-	bottom_box.add_child(_bench_scroll)
-	_bench_box = GridContainer.new()
-	_bench_box.columns = 999
-	_bench_box.add_theme_constant_override("h_separation", 6)
-	_bench_box.add_theme_constant_override("v_separation", 6)
-	_bench_scroll.add_child(_bench_box)
+	# Build list (Lucky Defense): unlocked towers live in a
+	# ScrollContainer — one row, horizontal scroll — so every
+	# unlocked tower stays reachable and clickable instead of
+	# overflowing off the bottom bar. _refresh_build_list rebuilds
+	# the cards; the list hides once the start button closes build.
+	_build_scroll = ScrollContainer.new()
+	_build_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_build_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_build_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_build_scroll.size_flags_vertical = Control.SIZE_FILL
+	_build_scroll.custom_minimum_size = Vector2(120, 136)
+	bottom_box.add_child(_build_scroll)
+	_build_box = GridContainer.new()
+	_build_box.columns = 999
+	_build_box.add_theme_constant_override("h_separation", 6)
+	_build_box.add_theme_constant_override("v_separation", 6)
+	_build_scroll.add_child(_build_box)
 
-	# NPC shortcut buttons (HUD rework 2026-11-30): bottom-right,
-	# just above the bench bar — the empty space in the user's
-	# screenshot. Well is always on; merchant is greyed out until
-	# the merchant is on the map (refreshed in _update_hud). They
-	# move up with the bench bar when it expands (_set_bench_expanded).
-	# Plaque backings (2026-12-02): the two detached plaques from the
-	# frame image sit BEHIND the buttons (same rects, mouse-ignore,
-	# added to the layer before the box so they draw under it). The
-	# buttons themselves are transparent (StyleBoxEmpty) so the plaque
-	# shows through; hover/press feedback is a plaque brighten/dim
-	# (same pattern as _make_icon_button), and the merchant plaque
-	# greys out with the button (synced in _update_hud). Size and
-	# position of the buttons are unchanged — skin only.
-	_well_plaque = _make_npc_plaque(layer, "res://assets/art/hud/hud-plaque-well.png")
-	_merchant_plaque = _make_npc_plaque(layer, "res://assets/art/hud/hud-plaque-merchant.png")
-	_position_npc_plaques()
-	_npc_shortcut_box = VBoxContainer.new()
-	_npc_shortcut_box.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_npc_shortcut_box.offset_left = -172
-	_npc_shortcut_box.offset_right = -12
-	_npc_shortcut_box.offset_top = -BENCH_BAR_COLLAPSED - NPC_BOX_GAP - NPC_BOX_HEIGHT
-	_npc_shortcut_box.offset_bottom = -BENCH_BAR_COLLAPSED - NPC_BOX_GAP
-	_npc_shortcut_box.add_theme_constant_override("separation", 6)
-	layer.add_child(_npc_shortcut_box)
-	_well_button = _make_button("욕망의 우물", false, HUD_FONT_SIZE)
-	_make_button_transparent(_well_button)
-	# The empty stylebox removes the button's own padding, so pin the
-	# size explicitly — 160x34, exactly the baseline rect, so the
-	# text stays centered on its plaque.
-	_well_button.custom_minimum_size = Vector2(160, 34)
-	_well_button.pressed.connect(_on_well_button_pressed)
-	_well_button.mouse_entered.connect(func() -> void: _well_hovering = true)
-	_well_button.mouse_exited.connect(func() -> void: _well_hovering = false)
-	_well_button.button_down.connect(func() -> void: _sync_npc_plaque(_well_plaque, 0.8))
-	_well_button.button_up.connect(func() -> void: _sync_npc_plaque(_well_plaque, -1.0))
-	_npc_shortcut_box.add_child(_well_button)
-	_merchant_button = _make_button("어둠의 상인", false, HUD_FONT_SIZE)
-	_make_button_transparent(_merchant_button)
-	_merchant_button.custom_minimum_size = Vector2(160, 34)
-	_merchant_button.pressed.connect(_on_merchant_button_pressed)
-	_merchant_button.mouse_entered.connect(func() -> void: _merchant_hovering = true)
-	_merchant_button.mouse_exited.connect(func() -> void: _merchant_hovering = false)
-	_merchant_button.button_down.connect(func() -> void: _sync_npc_plaque(_merchant_plaque, 0.8))
-	_merchant_button.button_up.connect(func() -> void: _sync_npc_plaque(_merchant_plaque, -1.0))
-	_npc_shortcut_box.add_child(_merchant_button)
 
 	# Rune HP bar (2026-12-01, user-approved design): the core lives
 	# bar, centered just above the bottom bar and slightly
 	# overlapping its top edge. It takes over the lives display
 	# that used to be a number in the top bar. Mouse-ignore, so it
-	# never blocks bench clicks. Positioned by _position_rune_bar
-	# (follows the bench bar height on expand/collapse).
+	# never blocks build-list clicks. Positioned by _position_rune_bar
+	# (follows the build bar height).
 	_rune_bar = RuneHpBar.new()
 	_rune_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	_rune_bar.offset_left = -430
 	_rune_bar.offset_right = 430
-	_rune_bar.offset_top = -BENCH_BAR_COLLAPSED - 58
-	_rune_bar.offset_bottom = -BENCH_BAR_COLLAPSED + 8
+	_rune_bar.offset_top = -BUILD_BAR_HEIGHT - 58
+	_rune_bar.offset_bottom = -BUILD_BAR_HEIGHT + 8
 	layer.add_child(_rune_bar)
-	_rune_bar_height = BENCH_BAR_COLLAPSED
+	_rune_bar_height = BUILD_BAR_HEIGHT
 
 	# Selection panel (right side, hidden until a tower is selected).
 	# Responsive: width follows the viewport (30%, clamped 320-460)
 	# and the panel is clipped to it, so it can never spill past the
-	# right edge — the old fixed 248px panel let its long fusion
+	# right edge — the old fixed 248px panel let its long
 	# buttons overflow off-screen. Re-laid out on window resize.
 	_select_panel = PanelContainer.new()
 	_select_panel.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
 	_select_panel.clip_contents = true
 	# z 2: above the bar content (z 1) — the panel's bottom edge
-	# reaches y ~598, overlapping the bench cards, so it must win.
+	# reaches y ~598, overlapping the build cards, so it must win.
 	_select_panel.z_index = 2
 	_select_panel.visible = false
 	_select_panel.add_theme_stylebox_override("panel", DesignTokens.stylebox(DesignTokens.SURFACE_RAISED, DesignTokens.OUTLINE_STRONG, 1, 12))
@@ -3394,12 +2813,8 @@ func _build_hud() -> void:
 	_select_stats.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
 	_select_stats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sel_box.add_child(_select_stats)
-	_fusion_box = VBoxContainer.new()
-	_fusion_box.add_theme_constant_override("separation", 6)
-	sel_box.add_child(_fusion_box)
-	# (2026-12-02) The gold 조합식 button lived here (Phase 2) — it
-	# moved to the top bar, immediately left of 설정. The panel now
-	# goes straight from the fusion buttons to 액티브 / 강화 / 판매.
+	# (Lucky Defense, 2026-12-02) No fusion anymore — the panel goes
+	# straight from the stats to 액티브 / 강화 / 판매.
 	# M2: active button — only for towers that have an active (6-tier
 	# and hidden); its label/cooldown are refreshed in _update_hud.
 	_active_button = _make_button("액티브", true)
@@ -3410,13 +2825,6 @@ func _build_hud() -> void:
 	_enhance_button = _make_button("강화", true)
 	_enhance_button.pressed.connect(_on_enhance_pressed)
 	sel_box.add_child(_enhance_button)
-	# Bench mode: "배치하기" arms placing for the selected bench stack
-	# (ch. 33 — clicking a bench stack opens this panel instead of
-	# placing at once). Hidden for field towers.
-	_bench_place_button = _make_button("배치하기", true)
-	_bench_place_button.pressed.connect(_on_bench_place_pressed)
-	_bench_place_button.visible = false
-	sel_box.add_child(_bench_place_button)
 	_sell_button = _make_button("판매 (+%d 마력석)" % _sell_refund())
 	_sell_button.pressed.connect(_on_sell_pressed)
 	sel_box.add_child(_sell_button)
@@ -3470,16 +2878,10 @@ func _build_hud() -> void:
 	lobby_btn.pressed.connect(_on_quit_pressed)
 	over_box.add_child(lobby_btn)
 
-	# M2 popups: Dark Merchant, Well of Desire, H-1 scrap picker.
-	_build_merchant_panel(layer)
-	_build_well_panel(layer)
-	_build_scrap_panel(layer)
 	# Settings panel (2026-11-26, ch. 33): same panel as the lobby —
-	# built last in the HUD layer so it draws above the popups.
+	# built last in the HUD layer so it draws above everything else.
+	# (Lucky Defense: merchant / well / recipe-book popups are gone.)
 	_build_settings_panel(layer)
-	# Battle recipe book (2026-11-30): same popup pattern as the
-	# merchant / well — built last so it draws above everything.
-	_build_recipe_book_panel(layer)
 
 
 ## ---- M2 popups ----
@@ -3508,288 +2910,6 @@ func _popup_panel(layer: CanvasLayer, title_text: String) -> Dictionary:
 	title.text = title_text
 	box.add_child(title)
 	return {"root": root, "box": box}
-
-
-## ---- Battle recipe book (2026-11-30, user request) ----
-## The tower panel no longer shows recipes inline; this popup shows
-## the same 43 recipes as the lobby book, with the same reveal rule
-## (only self-fused results are revealed, the rest silhouette +
-## "???"). Row layout mirrors lobby.gd _build_recipe_rows (same bar
-## texture, art size, name textures, grade colors).
-func _build_recipe_book_panel(layer: CanvasLayer) -> void:
-	var built: Dictionary = _popup_panel(layer, "조합식")
-	_recipe_panel = built["root"]
-	# Outside-click close (2026-12-02): the panel root itself is the
-	# catcher — it is a full-rect CenterContainer, so any click that
-	# lands outside the centered PanelContainer child arrives here
-	# (the panel child consumes clicks inside it first). The catcher
-	# also stops the click reaching the field (no tower selection /
-	# placement behind the book). A separate dim sibling darkens the
-	# field behind the book; it is mouse-ignore so it never blocks
-	# the catcher. Both hide with the book.
-	_recipe_panel.gui_input.connect(func(ev: InputEvent) -> void:
-		if ev is InputEventMouseButton and ev.pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
-			_close_battle_recipe_book())
-	_recipe_dim = ColorRect.new()
-	_recipe_dim.color = Color(0, 0, 0, 0.55)
-	_recipe_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_recipe_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_recipe_dim.visible = false
-	# z 3, same as the recipe panel root (added after the dim, so the
-	# panel draws above it) — the dim must darken the select panel
-	# and the bar content, not just the field.
-	_recipe_dim.z_index = 3
-	layer.add_child(_recipe_dim)
-	# The panel was added last by _popup_panel; move it after the dim
-	# so the dim sits directly behind it — and above the field and the
-	# HUD, so it darkens them while the book is open.
-	layer.move_child(_recipe_panel, layer.get_child_count() - 1)
-	var box: VBoxContainer = built["box"]
-	var info: Label = _make_label()
-	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	info.text = "직접 융합해본 조합만 공개됩니다 — 나머지는 실루엣으로 표시됩니다"
-	box.add_child(info)
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
-	scroll.custom_minimum_size = Vector2(1000, 460)
-	box.add_child(scroll)
-	_recipe_vbox = VBoxContainer.new()
-	_recipe_vbox.add_theme_constant_override("separation", 8)
-	_recipe_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(_recipe_vbox)
-	var close_btn: Button = _make_button("닫기")
-	close_btn.pressed.connect(_close_battle_recipe_book)
-	box.add_child(close_btn)
-
-
-## Close the recipe book (button, outside click, or Esc): the dim
-## hides with it, so the field is fully interactive again.
-func _close_battle_recipe_book() -> void:
-	if _recipe_panel != null:
-		_recipe_panel.visible = false
-	if _recipe_dim != null:
-		_recipe_dim.visible = false
-
-
-func _open_battle_recipe_book() -> void:
-	if _recipe_panel == null:
-		return
-	_recipe_panel.visible = true
-	if _recipe_dim != null:
-		_recipe_dim.visible = true
-	if not _recipe_built:
-		_build_battle_recipe_rows()
-		_recipe_built = true
-
-
-func _build_battle_recipe_rows() -> void:
-	if _recipe_row_bar_texture == null:
-		_recipe_row_bar_texture = load("res://assets/art/recipe/recipe-row-bar.png") as Texture2D
-	for r in data.recipes:
-		var result_id: String = str(r.get("resultId", ""))
-		var result_def: Dictionary = data.tower(result_id)
-		if str(result_def.get("status", "")) == "proposed":
-			continue
-		var row := Control.new()
-		row.custom_minimum_size = Vector2(0, 86)
-		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var bar := TextureRect.new()
-		bar.texture = _recipe_row_bar_texture
-		bar.set_anchors_preset(Control.PRESET_FULL_RECT)
-		bar.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		bar.stretch_mode = TextureRect.STRETCH_SCALE
-		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_child(bar)
-		var hbox := HBoxContainer.new()
-		hbox.set_anchors_preset(Control.PRESET_FULL_RECT)
-		hbox.offset_left = 26.0
-		hbox.offset_right = -26.0
-		hbox.add_theme_constant_override("separation", 8)
-		hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-		row.add_child(hbox)
-		var first_slot: bool = true
-		for ing in r.get("ingredients", []):
-			var ing_def: Dictionary = data.tower(str(ing.get("towerId", "")))
-			if ing_def.is_empty():
-				continue
-			var count: int = int(ing.get("count", 1))
-			for i in range(count):
-				if not first_slot:
-					hbox.add_child(_battle_recipe_symbol("+"))
-				first_slot = false
-				hbox.add_child(_battle_recipe_art(str(ing.get("towerId", "")), false))
-				hbox.add_child(_battle_recipe_name_tex(str(ing.get("towerId", "")), str(ing_def.get("name", "")), DesignTokens.grade_color_for(ing_def), false))
-		hbox.add_child(_battle_recipe_symbol("="))
-		# Reveal rule (hard): the result is shown ONLY if the player
-		# fused it themselves — otherwise silhouette + "???" only.
-		if discovered_recipes.has(result_id):
-			hbox.add_child(_battle_recipe_art(result_id, false))
-			hbox.add_child(_battle_recipe_name_tex(result_id, str(result_def.get("name", result_id)), DesignTokens.grade_color_for(result_def), true))
-		else:
-			hbox.add_child(_battle_recipe_art(result_id, true))
-			hbox.add_child(_battle_recipe_name_tex("", "???", DesignTokens.TEXT_SECONDARY, true))
-		_recipe_vbox.add_child(row)
-
-
-func _battle_recipe_art(tid: String, silhouette: bool) -> TextureRect:
-	var art_stem: String = str(LobbyScript.TOWER_ART.get(tid, ""))
-	var tex_path: String = ""
-	if art_stem != "":
-		if silhouette:
-			tex_path = "res://assets/art/towers/sil_%s.png" % art_stem
-		else:
-			tex_path = "res://assets/art/towers/%s.webp" % art_stem
-	var art := TextureRect.new()
-	if tex_path != "" and ResourceLoader.exists(tex_path):
-		art.texture = load(tex_path) as Texture2D
-	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	art.custom_minimum_size = Vector2(72, 72)
-	art.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	return art
-
-
-## One tower name in a recipe row, as a pre-rendered texture (same
-## assets as the lobby book). White text tinted with modulate — the
-## tower's grade color for ingredients / revealed results, grey for
-## "???". Falls back to a Label if the texture file is missing.
-func _battle_recipe_name_tex(tid: String, text: String, color: Color, bold: bool) -> Control:
-	var stem: String = tid.to_lower() if tid != "" else "unknown"
-	var suffix: String = "-b" if bold else ""
-	var tex_path: String = "res://assets/art/recipe/names/n-%s%s.png" % [stem, suffix]
-	if ResourceLoader.exists(tex_path):
-		var tex: Texture2D = load(tex_path) as Texture2D
-		var tr := TextureRect.new()
-		tr.texture = tex
-		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		tr.custom_minimum_size = tex.get_size() * 0.5
-		tr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		tr.modulate = color
-		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		return tr
-	var l: Label = _make_label()
-	if bold:
-		l.add_theme_font_override("font", FONT_KR_BOLD)
-	l.add_theme_font_size_override("font_size", 18)
-	l.add_theme_color_override("font_color", color)
-	l.text = text
-	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	return l
-
-
-func _battle_recipe_symbol(text: String) -> Label:
-	var l: Label = _make_label()
-	l.add_theme_font_override("font", FONT_KR_BOLD)
-	l.add_theme_font_size_override("font_size", 24)
-	l.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
-	l.text = text
-	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	return l
-
-
-func _build_merchant_panel(layer: CanvasLayer) -> void:
-	# Dark Merchant (GDD ch.5): appears after a wave-clear d6 roll.
-	# Exchange 20 마력석 : 1 에테르 (and back), boss summon scroll for
-	# 25 ether. Purchases per stage limited to 3 (balance).
-	var built: Dictionary = _popup_panel(layer, "어둠의 상인")
-	_merchant_panel = built["root"]
-	var box: VBoxContainer = built["box"]
-	var info: Label = _make_label()
-	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	info.text = "환율: 마력석 20 ↔ 에테르 1\n이번 스테이지 구매 한도: 3회 (남은 횟수는 구매 시 차감)\n보스 소환 스크롤: 다음 보스 웨이브(5웨이브마다)에 보스 1기 추가 — 처치하면 강화석을 얻습니다"
-	box.add_child(info)
-	var b1: Button = _make_button("마력석 20 → 에테르 1")
-	b1.pressed.connect(func() -> void: _on_merchant_exchange_ether(1))
-	box.add_child(b1)
-	var b2: Button = _make_button("에테르 1 → 마력석 20")
-	b2.pressed.connect(func() -> void: _on_merchant_exchange_mana(1))
-	box.add_child(b2)
-	var b3: Button = _make_button("보스 소환 스크롤 (에테르 25) — 처치 시 강화석 획득")
-	b3.pressed.connect(_on_merchant_buy_scroll)
-	box.add_child(b3)
-	# Upgrade Merchant (2026-11-26): a section INSIDE this same shop
-	# window — same d6 appearance rule, no new NPC. 12 tracks (tiers
-	# 1-6 x 공격력/공속), each a GLOBAL +5%/level for all towers of
-	# that tier. The 3-per-stage limit above does NOT apply here.
-	var up_title: Label = _make_label()
-	up_title.add_theme_font_size_override("font_size", 17)
-	up_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	up_title.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
-	up_title.text = "— 업그레이드 —"
-	box.add_child(up_title)
-	var up_info: Label = _make_label()
-	up_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	up_info.text = "티어별 전역 강화: 공격력·공속 +5%/레벨 — 같은 티어 타워 전체 적용 (횟수 제한 없음 · 스테이지/저장 유지)"
-	box.add_child(up_info)
-	var up_scroll: ScrollContainer = ScrollContainer.new()
-	up_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	up_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	# 200px keeps the whole shop (exchange + upgrades + 닫기) inside
-	# a 720px viewport — taller scroll areas push 닫기 off-screen.
-	up_scroll.custom_minimum_size = Vector2(430, 200)
-	box.add_child(up_scroll)
-	_upgrade_box = VBoxContainer.new()
-	_upgrade_box.add_theme_constant_override("separation", 6)
-	up_scroll.add_child(_upgrade_box)
-	_upgrade_rows.clear()
-	for tier in range(1, 7):
-		for track in ["attack", "speed"]:
-			var row: HBoxContainer = HBoxContainer.new()
-			row.add_theme_constant_override("separation", 8)
-			var row_label: Label = _make_label()
-			row_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			row.add_child(row_label)
-			var buy_btn: Button = _make_button("구매")
-			var buy_tier: int = tier
-			var buy_track: String = track
-			buy_btn.pressed.connect(func() -> void: _on_upgrade_buy(buy_tier, buy_track))
-			row.add_child(buy_btn)
-			_upgrade_box.add_child(row)
-			_upgrade_rows.append({"tier": tier, "track": track, "label": row_label, "button": buy_btn})
-	_refresh_upgrade_rows()
-	var close_btn: Button = _make_button("닫기")
-	close_btn.pressed.connect(func() -> void: _merchant_panel.visible = false)
-	box.add_child(close_btn)
-
-
-func _build_well_panel(layer: CanvasLayer) -> void:
-	# Well of Desire (GDD ch.12): fixed bets 10/30/50 only, unlimited
-	# uses, odds jackpot 4% (7x) / big 12% (3x) / small 18% (2x) /
-	# miss 66% (0x) — expected multiplier exactly 1.00.
-	var built: Dictionary = _popup_panel(layer, "욕망의 우물")
-	_well_panel = built["root"]
-	var box: VBoxContainer = built["box"]
-	var info: Label = _make_label()
-	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	info.text = "마력석을 던지세요. 잭팟 4% (7배) · 대박 12% (3배) · 소박 18% (2배) · 꽝 66%\n횟수 제한 없음 — 베팅은 10 / 30 / 50 중 하나만"
-	box.add_child(info)
-	for bet in [10, 30, 50]:
-		var b: Button = _make_button("베팅 %d 마력석" % bet)
-		var bet_value: int = bet
-		b.pressed.connect(func() -> void: _on_well_bet(bet_value))
-		box.add_child(b)
-	_well_result = _make_label()
-	_well_result.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_well_result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	box.add_child(_well_result)
-	var close_btn: Button = _make_button("닫기")
-	close_btn.pressed.connect(func() -> void: _well_panel.visible = false)
-	box.add_child(close_btn)
-
-
-func _build_scrap_panel(layer: CanvasLayer) -> void:
-	# H-1 Scrap Collector: the PLAYER chooses which bench tower to
-	# consume. Cancel costs nothing and no cooldown is spent without
-	# a choice — the buttons are filled in _show_scrap_picker().
-	var built: Dictionary = _popup_panel(layer, "소모할 대기석 타워 선택")
-	_scrap_panel = built["root"]
-	_scrap_box = built["box"]
-	_scrap_cancel = _make_button("취소 (소모 없음)")
-	_scrap_cancel.pressed.connect(func() -> void: _scrap_panel.visible = false)
-	_scrap_box.add_child(_scrap_cancel)
 
 
 ## Settings panel (2026-11-26, ch. 33): the SAME panel the lobby
@@ -3872,112 +2992,20 @@ func _sync_speed_buttons() -> void:
 			ff_btn.tooltip_text = "빨리감기 (x%d)" % speed_level
 
 
-## ---- NPC shortcut buttons (HUD rework 2026-11-30) ----
-## Same behavior as clicking the 3D objects (_on_click): toggle the
-## panel, cancel placement, click sound on open. The well is always
-## usable (prep + combat); the merchant button is disabled unless
-## the merchant is on the map, and _show_merchant_panel guards too.
-func _on_well_button_pressed() -> void:
-	if phase != "prep" and phase != "fighting":
-		return
-	_cancel_placing()
-	if _well_panel != null:
-		_well_panel.visible = not _well_panel.visible
-		if _well_panel.visible:
-			sound.play("click")
+## Build bar (Lucky Defense, 2026-12-02): one fixed height — the
+## build list is a single row, no expand/collapse anymore.
+const BUILD_BAR_HEIGHT: float = 148.0
 
 
-func _on_merchant_button_pressed() -> void:
-	if not merchant_available:
-		return
-	_cancel_placing()
-	if _merchant_panel != null:
-		if _merchant_panel.visible:
-			_merchant_panel.visible = false
-		else:
-			_show_merchant_panel()
-			if _merchant_panel.visible:
-				sound.play("click")
-
-
-## ---- Expandable bench (HUD rework 2026-11-30) ----
-## Collapsed: bar 148px, one row, horizontal scroll (the old layout).
-## Expanded: bar 288px, two rows of 7, vertical scroll. The NPC
-## shortcut buttons move up by the same 140px so the bar never covers
-## them. GridContainer reflows on its own — no bench rebuild needed.
-## (2026-12-01: 106/204 -> 148/288 — the mini gallery cards are now
-## portrait at the gallery-card ratio, ~136px tall each.)
-const BENCH_BAR_COLLAPSED: float = 148.0
-const BENCH_BAR_EXPANDED: float = 288.0
-## NPC shortcut box geometry (HUD shrink 2026-11-30): two 36px
-## buttons + 6px separation = 78px tall, 8px above the bench bar.
-const NPC_BOX_HEIGHT: float = 78.0
-const NPC_BOX_GAP: float = 8.0
-
-
-func _on_bench_expand_pressed() -> void:
-	_set_bench_expanded(not _bench_expanded)
-	sound.play("click")
-
-
-func _set_bench_expanded(expanded: bool) -> void:
-	_bench_expanded = expanded
-	_position_bottom_frame()
-	_position_npc_plaques()
-	_position_rune_bar()
-	if _bench_bottom_panel != null:
-		_bench_bottom_panel.offset_top = -BENCH_BAR_EXPANDED if expanded else -BENCH_BAR_COLLAPSED
-	if _bench_expand_button != null:
-		_bench_expand_button.text = "접기 ▼" if expanded else "펼치기 ▲"
-		_bench_expand_button.tooltip_text = "대기석 접기" if expanded else "대기석 펼치기"
-	if _bench_scroll != null:
-		if expanded:
-			_bench_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-			_bench_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-			_bench_scroll.scroll_horizontal = 0
-		else:
-			_bench_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-			_bench_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-			_bench_scroll.scroll_vertical = 0
-	if _bench_box != null:
-		_bench_box.columns = 7 if expanded else 999
-	if _npc_shortcut_box != null:
-		# Keep the NPC buttons just above the bench bar in both modes.
-		var bar: float = BENCH_BAR_EXPANDED if expanded else BENCH_BAR_COLLAPSED
-		_npc_shortcut_box.offset_top = -bar - NPC_BOX_GAP - NPC_BOX_HEIGHT
-		_npc_shortcut_box.offset_bottom = -bar - NPC_BOX_GAP
-	# Side controls keep their collapsed height when the bar grows:
-	# otherwise the expand button / prep label stretch to the full
-	# 288px and look broken. SHRINK_CENTER + a 148px minimum keeps
-	# them exactly as tall as in the collapsed bar, centered
-	# vertically. (The round summon/start buttons are NOT in this
-	# loop — they are circular and stay SHRINK_CENTER in both modes.)
-	for c in [_bench_expand_button, _prep_label]:
-		if c == null:
-			continue
-		if expanded:
-			c.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-			c.custom_minimum_size = Vector2(c.custom_minimum_size.x, BENCH_BAR_COLLAPSED)
-		else:
-			c.size_flags_vertical = Control.SIZE_FILL
-			c.custom_minimum_size = Vector2(c.custom_minimum_size.x, 0)
-
-
-## Rune HP bar position (2026-12-01): centered above the bottom
-## bar, overlapping its top edge by 8px. Called from
-## _set_bench_expanded and from _update_hud (the cached height
-## makes the per-frame call a no-op unless the bar moved).
 func _position_rune_bar() -> void:
 	if _rune_bar == null:
 		return
-	var bar: float = BENCH_BAR_EXPANDED if _bench_expanded else BENCH_BAR_COLLAPSED
+	var bar: float = BUILD_BAR_HEIGHT
 	if is_equal_approx(bar, _rune_bar_height):
 		return
 	_rune_bar_height = bar
 	_rune_bar.offset_top = -bar - 58
 	_rune_bar.offset_bottom = -bar + 8
-
-
 ## HP-bar toggle, read live from GameState (default ON when there
 ## is no save yet). Applied to new spawns and to live enemies.
 func _hp_bars_on() -> bool:
@@ -3999,8 +3027,8 @@ func _apply_hp_bar_setting() -> void:
 
 ## Field-sell refund rule (balance.json "sellRefund": 10) — FLAT +10
 ## 마력석 per tower, NO tier/level scaling: _on_sell_pressed adds
-## exactly sellRefund whatever the tower is. Bench sales mirror it
-## exactly (ch. 33): same helper, same amount, one tower per sale.
+## exactly sellRefund whatever the tower is. Selling a tower frees
+## its capacity slot (capacity counts field towers).
 ## (balance.json itself is owned by the difficulty worker — this only
 ## reads the value, and the sell-button label follows it.)
 func _sell_refund() -> int:
@@ -4028,9 +3056,12 @@ func _update_hud() -> void:
 	if _mana_label == null:
 		return
 	_mana_label.text = "마력석 %d" % mana
-	_ether_label.text = "에테르 %d" % ether
 	if _enhance_label != null:
 		_enhance_label.text = "강화석 %d" % enhance_stones
+	if _gold_label != null:
+		_gold_label.text = "금화 %d" % gold
+	if _evo_label != null:
+		_evo_label.text = "진화석 %d" % evolution_stones
 	var total_waves: int = int(stage.get("totalWaves", 10))
 	_wave_label.text = "웨이브 %d / %d" % [maxi(wave_index, 1), total_waves] if wave_index > 0 else "웨이브 - / %d" % total_waves
 	# Lives live on the rune HP bar now (2026-12-01): it sits just
@@ -4051,36 +3082,23 @@ func _update_hud() -> void:
 		else:
 			_boss_bar.visible = false
 	if phase == "prep":
-		_prep_label.text = "준비 %.0f초" % prep_time_left
+		_prep_label.text = "건설 단계 — 타워를 골라 배치하세요" if not _build_closed else "다음 웨이브 — 시작 버튼을 누르세요"
 	elif phase == "fighting":
 		_prep_label.text = "전투 중 — 적 %d" % enemies.size()
 	else:
 		_prep_label.text = ""
-	_summon_button.disabled = mana < int(data.balance.get("summonCost", 30)) or phase == "won" or phase == "lost"
 	_start_button.disabled = phase != "prep"
-	# Round Wave Start button (2026-12-01): the rune ring drains
-	# with the prep timer (clockwise from the top); the subtitle
-	# shows the remaining time as a percentage, matching the design.
+	# Round Wave Start button (2026-12-01): no prep timer anymore
+	# (Lucky Defense), so the rune ring stays full in prep.
 	if phase == "prep":
-		var frac: float = clampf(prep_time_left / PREP_SECONDS, 0.0, 1.0)
-		_start_button.ring_fraction = frac
-		_start_button.subtitle = "%d%%" % int(round(100.0 * frac))
+		_start_button.ring_fraction = 1.0
+		_start_button.subtitle = "건설 중" if not _build_closed else ""
 	elif phase == "fighting":
 		_start_button.ring_fraction = 0.0
 		_start_button.subtitle = "전투 중"
 	else:
 		_start_button.ring_fraction = 0.0
 		_start_button.subtitle = ""
-	# NPC shortcut buttons (HUD rework 2026-11-30): the merchant button
-	# is greyed out until the merchant is on the map; the well is
-	# always usable. _update_hud runs every frame in prep/fighting,
-	# so the merchant button lights up the moment he arrives.
-	if _merchant_button != null:
-		_merchant_button.disabled = not merchant_available
-	# NPC plaque brightness follows the buttons (merchant greys out
-	# with its button; hover brightens — see _sync_npc_plaque).
-	_sync_npc_plaque(_well_plaque)
-	_sync_npc_plaque(_merchant_plaque)
 	# Speed buttons: active state follows pause / speed_level.
 	_sync_speed_buttons()
 	# M2: active button cooldown (selection panel, 6-tier / hidden only).
@@ -4099,253 +3117,12 @@ func _update_hud() -> void:
 ## card's 84px inner width), so long names ("게틀링 발리스타",
 ## "강철 톱니 강화 +5") never overflow the gold frame. Measured
 ## with the actual font — no guessing from character counts.
-func _fit_bench_font_size(font: Font, text: String, base_size: int, min_size: int, max_width: float) -> int:
+func _fit_card_font_size(font: Font, text: String, base_size: int, min_size: int, max_width: float) -> int:
 	var size: int = base_size
 	while size > min_size and font.get_string_size(text, HORIZONTAL_ALIGNMENT_CENTER, -1, size).x > max_width:
 		size -= 1
 	return size
 
-
-func _refresh_bench() -> void:
-	if _bench_box == null:
-		return
-	_bench_normalize()
-	_bench_card_nodes.clear()
-	# A rebuild drops the hovered card node, so the hover state resets
-	# with it (the mouse re-enters the new card if it is still over it).
-	_bench_hover_idx = -1
-	for child in _bench_box.get_children():
-		child.queue_free()
-	for i in range(bench.size()):
-		var tdef: Dictionary = bench[i]
-		var idx: int = i
-		# Bench item: a MINI GALLERY CARD (2026-11-30, beads round —
-		# user request): the gallery card format as-is — gold frame +
-		# illustration + name + "등급 · 원소 · 역할" — with only
-		# the ×N stack badge added. The old separate name button is
-		# gone; the card's own name text carries the name (no
-		# duplicates). The whole card is clickable (gui_input on the
-		# panel; every child is mouse-filter IGNORE) so click (info
-		# panel) / placing / selling all work exactly as before.
-		# The illustration is fit/contain (KEEP_ASPECT_CENTERED) —
-		# the full 600x600 artwork shows, nothing cropped.
-		# PORTRAIT ratio (2026-12-01, user: the expanded bench
-		# squeezed the landscape cards): the card keeps the gallery
-		# card's own portrait ratio, only smaller — 84px square art
-		# + name + tier line, ~100px wide / ~135px tall. The bar
-		# grew to 148px (collapsed) / 288px (expanded) so the cards
-		# fit without squishing. Name/sub fonts auto-shrink
-		# (_fit_bench_font_size) so long names never overflow the
-		# gold frame. Plain fonts, no leading trim: the old -7/-6
-		# FontVariation trim shrank the labels below the glyph
-		# extent under the real renderer and the two lines
-		# collided (see the name/sub code below).
-		# Size: 84 art + 2 + ~21 name + 2 + ~18 sub + 8 frame
-		# margins = ~135px, inside the 148px bar (136 inner); two
-		# rows = 276px inside the expanded 288px bar (276 inner).
-		var item := PanelContainer.new()
-		item.add_theme_stylebox_override("panel", _bench_card_stylebox())
-		item.gui_input.connect(func(ev: InputEvent) -> void:
-			if ev is InputEventMouseButton and ev.pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
-				_on_bench_pressed(idx))
-		# Hover / selection (2026-12-02): the card brightens on
-		# mouse-over and keeps a gold selected frame while its stack
-		# is picked or being placed. Styles re-apply from the state
-		# vars, so a rebuild never leaves a stale frame.
-		item.mouse_entered.connect(func() -> void: _set_bench_hover(idx, true))
-		item.mouse_exited.connect(func() -> void: _set_bench_hover(idx, false))
-		_bench_card_nodes.append(item)
-		_apply_bench_card_style(idx)
-		var vbox := VBoxContainer.new()
-		vbox.add_theme_constant_override("separation", 2)
-		vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		item.add_child(vbox)
-		# Art area (near-black, like the gallery image area).
-		# Square 84x84: the tower art is square, so the portrait
-		# card shows it undistorted at full width.
-		var img_box := Control.new()
-		img_box.custom_minimum_size = Vector2(84, 84)
-		img_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		vbox.add_child(img_box)
-		var img_bg := PanelContainer.new()
-		img_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-		img_bg.add_theme_stylebox_override("panel", DesignTokens.stylebox(Color(0.02, 0.02, 0.03), DesignTokens.BRASS_DARK, 1, 4))
-		img_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		img_box.add_child(img_bg)
-		var art_path: String = _tower_art_path(str(tdef.get("id", "")))
-		if not art_path.is_empty():
-			var art := TextureRect.new()
-			art.set_anchors_preset(Control.PRESET_FULL_RECT)
-			art.texture = load(art_path) as Texture2D
-			art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			art.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			img_box.add_child(art)
-		else:
-			var preview := BenchPreview.new()
-			preview.setup(tdef, Vector2i(84, 84))
-			preview.set_anchors_preset(Control.PRESET_CENTER)
-			preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			img_box.add_child(preview)
-		# Placement hotkey hint (2026-12-02): keys 1-0 pick bench stacks
-		# in order (1 = first stack ... 9 = ninth, 0 = tenth). Stacks
-		# past the tenth have no key and show no hint. Top-left, so
-		# it never meets the ×N badge (top-right) or the name lines.
-		if idx < 10:
-			var hint := Label.new()
-			hint.text = str(idx + 1) if idx < 9 else "0"
-			hint.add_theme_font_override("font", FONT_KR_BOLD)
-			hint.add_theme_font_size_override("font_size", 12)
-			hint.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
-			hint.add_theme_constant_override("outline_size", 4)
-			hint.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
-			hint.anchor_left = 0.0
-			hint.anchor_right = 0.0
-			hint.offset_left = 5.0
-			hint.offset_right = 25.0
-			hint.offset_top = 1.0
-			hint.offset_bottom = 18.0
-			hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			img_box.add_child(hint)
-		# ×N stack badge (only when N > 1), top-right over the art.
-		if _bench_count_at(i) > 1:
-			var badge := Label.new()
-			badge.text = "×%d" % _bench_count_at(i)
-			badge.add_theme_font_override("font", FONT_KR_BOLD)
-			badge.add_theme_font_size_override("font_size", 12)
-			badge.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
-			badge.add_theme_constant_override("outline_size", 4)
-			badge.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
-			badge.anchor_left = 1.0
-			badge.anchor_right = 1.0
-			badge.offset_left = -34.0
-			badge.offset_right = -4.0
-			badge.offset_top = 1.0
-			badge.offset_bottom = 17.0
-			badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			img_box.add_child(badge)
-		# Name (gallery: 16px bold grade color; mini card: 12px bold
-		# grade color) + enhancement level, like the old name button did.
-		# Auto-shrink so long names fit the 84px card width.
-		# PLAIN fonts, no leading trim (2026-12-01): the -7/-6
-		# FontVariation trim shrank the labels to 7/6px under the
-		# real renderer — below the ~12/10px glyph extent — so the
-		# name/sub glyphs collided in the render. (The trim looked
-		# right in headless probes only because the dummy renderer
-		# reports NotoSansKR line heights ~3x the real ones.)
-		# Natural lines are ~21/18px on the real renderer, so the
-		# card is ~135px tall and still fits the 148px bar.
-		var name_text: String = str(tdef.get("name", "?"))
-		if _bench_enhance_at(i) > 0:
-			name_text += " 강화 +%d" % _bench_enhance_at(i)
-		var name_l := _make_label()
-		name_l.add_theme_font_override("font", FONT_KR_BOLD)
-		name_l.add_theme_font_size_override("font_size", _fit_bench_font_size(FONT_KR_BOLD, name_text, 12, 10, 84.0))
-		name_l.add_theme_color_override("font_color", DesignTokens.grade_color_for(tdef))
-		name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		name_l.text = name_text
-		vbox.add_child(name_l)
-		# Grade / element / role line, exactly like the gallery card.
-		var dt: String = str(LobbyScript.DAMAGE_TYPE_KR.get(str(tdef.get("damageType", "none")), "보조"))
-		var role: String = str(LobbyScript.ROLE_KR.get(str(tdef.get("role", "dealer")), "공격"))
-		var sub_text: String = "%s · %s · %s" % [DesignTokens.grade_name(tdef), dt, role]
-		var sub_l := _make_label()
-		sub_l.add_theme_font_override("font", FONT_KR)
-		sub_l.add_theme_font_size_override("font_size", _fit_bench_font_size(FONT_KR, sub_text, 10, 8, 84.0))
-		sub_l.add_theme_color_override("font_color", DesignTokens.grade_color_for(tdef))
-		sub_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		sub_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		sub_l.text = sub_text
-		vbox.add_child(sub_l)
-		_bench_box.add_child(item)
-	if bench.is_empty():
-		var hint: Label = _make_label()
-		hint.text = "대기석 비어 있음 — 소환하세요"
-		_bench_box.add_child(hint)
-
-
-## ---- Bench stacking helpers (2026-11-26) ----
-## Every bench mutation goes through these; no raw bench.append /
-## bench.remove_at call sites remain in battle.gd. STACK KEY = tower
-## id + enhancement level. Tests (and old code paths) may still
-## bench.append directly — _bench_normalize() backfills the parallel
-## arrays with level 0 / count 1 so a raw append never desyncs them.
-
-func _bench_normalize() -> void:
-	while bench_enhance.size() < bench.size():
-		bench_enhance.append(0)
-	while bench_count.size() < bench.size():
-		bench_count.append(1)
-	while bench_enhance.size() > bench.size():
-		bench_enhance.remove_at(bench_enhance.size() - 1)
-	while bench_count.size() > bench.size():
-		bench_count.remove_at(bench_count.size() - 1)
-
-
-func _bench_count_at(i: int) -> int:
-	if i >= 0 and i < bench_count.size():
-		return maxi(1, int(bench_count[i]))
-	return 1
-
-
-func _bench_find_stack(tower_id: String, level: int) -> int:
-	_bench_normalize()
-	for i in range(bench.size()):
-		if str(bench[i].get("id", "")) == tower_id and _bench_enhance_at(i) == level:
-			return i
-	return -1
-
-
-## Add one tower to the bench, stacking onto the matching stack.
-func _bench_add(tdef: Dictionary, level: int = 0) -> void:
-	if tdef.is_empty():
-		return
-	var idx: int = _bench_find_stack(str(tdef.get("id", "")), level)
-	if idx >= 0:
-		bench_count[idx] = _bench_count_at(idx) + 1
-	else:
-		bench.append(tdef)
-		bench_enhance.append(level)
-		bench_count.append(1)
-
-
-## Take ONE tower out of the stack at `idx` (count decrements; the
-## stack vanishes at 0). Returns the tower def, or {} if invalid.
-func _bench_take_at(idx: int) -> Dictionary:
-	if idx < 0 or idx >= bench.size():
-		return {}
-	_bench_normalize()
-	var tdef: Dictionary = bench[idx]
-	if _bench_count_at(idx) > 1:
-		bench_count[idx] = _bench_count_at(idx) - 1
-	else:
-		bench.remove_at(idx)
-		bench_enhance.remove_at(idx)
-		bench_count.remove_at(idx)
-	return tdef
-
-
-## Take ONE tower with `tower_id` (any stack; `level` >= 0 pins the
-## level). Returns {"def": ..., "enhance": ...} or {} if none.
-func _bench_take_id(tower_id: String, level: int = -1) -> Dictionary:
-	_bench_normalize()
-	for i in range(bench.size()):
-		if str(bench[i].get("id", "")) == tower_id and (level < 0 or _bench_enhance_at(i) == level):
-			var enh: int = _bench_enhance_at(i)
-			var tdef: Dictionary = _bench_take_at(i)
-			if tdef.is_empty():
-				return {}
-			return {"def": tdef, "enhance": enh}
-	return {}
-
-
-## Total towers on the bench (sum of stack counts), for HUD/debug.
-func _bench_total_count() -> int:
-	var total: int = 0
-	for i in range(bench.size()):
-		total += _bench_count_at(i)
-	return total
 
 
 func _show_message(text: String) -> void:
@@ -4360,10 +3137,8 @@ func _show_message(text: String) -> void:
 func _process(delta: float) -> void:
 	_tick_butterflies(delta)
 	_tick_stream(delta)
-	_tick_merchant(delta)
-	_tick_npc_markers(delta)
 	# Tower hover lives on mouse motion; when the cursor moves over a
-	# HUD control (top/bottom bar, bench, a popup) the motion never
+	# HUD control (top/bottom bar, build list, a popup) the motion never
 	# reaches the field, so clear the ring here instead — otherwise
 	# it would stay lit while the player reads the panel.
 	if _hovered_tower != null and get_viewport().gui_get_hovered_control() != null:
@@ -4381,9 +3156,8 @@ func _process(delta: float) -> void:
 		if _message_timer <= 0.0 and _message_label != null:
 			_message_label.text = ""
 	if phase == "prep":
-		prep_time_left -= delta
-		if prep_time_left <= 0.0:
-			start_wave(0)
+		# Lucky Defense (2026-12-02): NO prep timer, NO auto-start —
+		# the player starts the wave with the start button.
 		_update_hud()
 	elif phase == "fighting":
 		_tick_spawns(delta)
@@ -4520,8 +3294,8 @@ func _tick_floaters(delta: float) -> void:
 			_floaters.remove_at(i)
 
 
-## Tower illustration path (HUD rework 2026-11-30, bench): the
-## gallery/recipe art for a tower id, or "" when it has none. The
+## Tower illustration path (HUD rework 2026-11-30, build list): the
+## gallery art for a tower id, or "" when it has none. The
 ## map lives in lobby.gd (TOWER_ART) — 45 of 51 towers have art;
 ## only the 6 proposed ones do not. Callers keep the 3D preview for
 ## those (no behavior change) — the art gap is an open item, not
@@ -4606,15 +3380,14 @@ func _split_spawn_count(count: int, n_paths: int) -> Array:
 func start_wave(early_bonus: int = -1) -> void:
 	if phase != "prep":
 		return
-	var bonus: int = 0
-	if early_bonus < 0:
-		# Auto-start at timer end: no bonus. Manual start: early bonus.
-		bonus = 0
-	else:
-		bonus = early_bonus
-	if bonus > 0:
-		mana += bonus
-		_show_message("조기 시작 보너스 +%d 마력석" % bonus)
+	# Lucky Defense (2026-12-02): no early-start bonus anymore —
+	# there is no prep timer to be early against. The parameter
+	# stays so existing callers (tests) keep compiling.
+	# Pressing start CLOSES the build phase for the rest of the
+	# stage — no more construction after this, even between waves.
+	_build_closed = true
+	_cancel_placing()
+	_refresh_build_list()
 	wave_index += 1
 	phase = "fighting"
 	spawn_timer = 0.0
@@ -4625,8 +3398,6 @@ func start_wave(early_bonus: int = -1) -> void:
 	_self_accel.clear()
 	_summon_cooldowns.clear()
 	_curse_pulse.clear()
-	merchant_available = false # the merchant leaves when the next wave starts
-	_merchant_leave() # slides out (no-op if he was never here)
 	spawn_events.clear()
 	var wdefs: Array = data.waves_for_stage(str(stage.get("id", "stage-1")))
 	var wdef: Dictionary = {}
@@ -4658,17 +3429,6 @@ func start_wave(early_bonus: int = -1) -> void:
 	# 5th wave (5, 10, 15, ...).
 	if stage.get("modifiers", []).has("frostDebuff") and wave_index % 5 == 0:
 		_roll_frost_debuff()
-	# Boss scroll (merchant): auto-used at the next boss wave — one
-	# extra boss at 12s, always through the main entrance. Bosses now
-	# come every 5 waves (2026-11-25), so the scroll triggers on any
-	# wave % 5 == 0 and summons that wave's boss (mid or final).
-	if boss_scrolls > 0 and wave_index % 5 == 0:
-		var stage_num: int = int(str(stage.get("id", "stage-1")).trim_prefix("stage-"))
-		var boss_id: String = "e-s%d-boss-%d" % [stage_num, wave_index]
-		if not data.enemy(boss_id).is_empty():
-			spawn_events.append({"time": 12.0, "enemyId": boss_id, "pathIdx": 0})
-			boss_scrolls -= 1
-			_show_message("스크롤 발동: 추가 보스 등장!")
 	spawn_events.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["time"]) < float(b["time"]))
 	sound.play("wave_start")
 	_update_hud()
@@ -4698,36 +3458,29 @@ func _wave_cleared() -> void:
 		phase = "won"
 		# Stage-clear fanfare (2026-11-26) REPLACES stage_clear here:
 		# one triumphant sound, not two at once. stage_clear stays
-		# the Well of Desire jackpot sound (line ~3409).
+		# Stage-clear fanfare.
 		sound.play("clear_fanfare")
 		_show_overlay(true, "스테이지 클리어!", "%d웨이브를 모두 막아냈습니다. 보너스 +%d 마력석" % [int(stage.get("totalWaves", 10)), bonus])
-		# M3: save the campaign checkpoint (field + bench towers,
-		# currency, recipe unlocks) — the next stage carries over.
-		# Reinforcement levels ride along in a parallel array so a
-		# +N tower stays +N after carryover (bench keeps the level).
-		# Bench stacks are EXPANDED when saved (the id repeats N
-		# times, once per tower in the stack) alongside a parallel
-		# benchTowerEnhance array, so restore re-stacks them exactly
-		# — including levels, which used to be lost for bench towers
-		# that had carried over from a previous stage.
+		# M3: save the campaign checkpoint (field towers, currency)
+		# — the next stage carries over. Reinforcement levels ride
+		# along in a parallel array so a +N tower stays +N after
+		# carryover. benchTowerIds / benchTowerEnhance are written
+		# empty now (no bench) but restore still reads them, so
+		# older saves keep their carried towers.
 		if _gs != null and _gs.has_method("set_checkpoint"):
 			var field_ids: Array = []
 			var field_enh: Array = []
 			for cell in field.keys():
 				field_ids.append(str(field[cell].def.get("id", "")))
 				field_enh.append(int(field[cell].enhance_level))
-			var bench_ids: Array = []
-			var bench_enh: Array = []
-			for i in range(bench.size()):
-				for _k in range(_bench_count_at(i)):
-					bench_ids.append(str(bench[i].get("id", "")))
-					bench_enh.append(_bench_enhance_at(i))
-			_gs.call("set_checkpoint", str(stage.get("id", "stage-1")), field_ids, bench_ids, mana, ether, discovered_recipes, field_enh, enhance_stones, bench_enh)
+			# Lucky Defense: no bench anymore — bench ids/enhance are
+			# empty; field towers carry over (placed again from the
+			# build list next stage). Recipes are gone too.
+			_gs.call("set_checkpoint", str(stage.get("id", "stage-1")), field_ids, [], mana, ether, {}, field_enh, enhance_stones, [])
 	else:
 		phase = "prep"
-		prep_time_left = PREP_SECONDS
+		prep_time_left = 0.0 # ready between waves (no timer)
 		_show_message("웨이브 %d 클리어! 보너스 +%d 마력석" % [wave_index, bonus])
-		_roll_merchant()
 	_update_hud()
 
 
@@ -4763,13 +3516,30 @@ func _on_enemy_died(enemy: Enemy) -> void:
 	var ether_reward: int = int(enemy.def.get("etherReward", 0))
 	mana += reward
 	ether += ether_reward
+	# Lucky Defense (2026-12-02): kill gold — basic/fast 2, tank/
+	# special/boss 3 (SkillTreeData.GOLD_PER_KILL; elites pay the
+	# base archetype value, no doubling). GameState.add_gold
+	# persists at once (see GameState: "the combat worker wires
+	# the calls").
+	var arch: String = str(enemy.def.get("archetype", "basic"))
+	var gold_gain: int = int(SkillTreeData.GOLD_PER_KILL.get(arch, SKILL_GOLD_BOSS))
+	if _gs != null and _gs.has_method("add_gold"):
+		_gs.call("add_gold", gold_gain)
+		gold = int(_gs.get("gold"))
+	else:
+		gold += gold_gain
 	# 강화석 (2026-11-25): boss kills only — mid boss 1, stage-final
-	# boss 2 (def stoneDrop). This is also what the merchant's boss
-	# scroll buys: an extra boss = extra 강화석.
+	# boss 2 (def stoneDrop). The same kill also grants 진화석
+	# (Lucky Defense, same 1/2 split) for skill-tree unlocks.
 	if bool(enemy.def.get("isBoss", false)):
 		var stones: int = int(enemy.def.get("stoneDrop", 1))
 		enhance_stones += stones
-		_show_message("보스 처치! 강화석 +%d" % stones)
+		if _gs != null and _gs.has_method("add_evolution_stones"):
+			_gs.call("add_evolution_stones", stones)
+			evolution_stones = int(_gs.get("evolution_stones"))
+		else:
+			evolution_stones += stones
+		_show_message("보스 처치! 강화석 +%d · 진화석 +%d" % [stones, stones])
 	sound.play_death(bool(enemy.def.get("isBoss", false)), bool(enemy.def.get("flying", false)), str(enemy.def.get("archetype", "basic")))
 	_spawn_hit_effect(enemy.global_position + Vector3(0, 0.6, 0), DesignTokens.BRASS_LIGHT, 1.0 if not bool(enemy.def.get("isBoss", false)) else 2.2)
 	# Split trait: spawn 2 basic slimes at the same path position.
@@ -4848,7 +3618,9 @@ func _gimmick_damage_mult(cell: Vector2i) -> float:
 ## S5 range: full range on the 12 high-ground cells, -15% on flat
 ## desert everywhere else (GDD 11장: 평지 사거리 -15%).
 func _gimmick_range(tower: Tower, cell: Vector2i) -> float:
-	var r: float = float(tower.def.get("range", 3.0))
+	# Lucky Defense skill tree: +10% range per middle-track level,
+	# but only on attack_range lanes (GameState.tower_range_mult).
+	var r: float = float(tower.def.get("range", 3.0)) * _skill_range_mult(tower)
 	if not high_ground_cells.is_empty() and not high_ground_cells.has(cell):
 		return r * FLAT_RANGE_MULT
 	return r
@@ -4977,11 +3749,10 @@ func _tick_combat(delta: float) -> void:
 				var mult: Vector2 = _support_multipliers(tower)
 				# 6-D Deus Ex Machina: attack speed x2 during the buff window.
 				# S8 frost: x0.6 on frosted slots.
-				# Upgrade Merchant: +5% attack speed per speed-track
-				# level of the tower's CURRENT tier (fusion results
-				# pick up their new tier automatically — the tier is
-				# read from the tower def at fire time, not stored).
-				var spd_mul: float = mult.x * _gimmick_attack_speed_mult(cell) * _tier_upgrade_speed_mult(tower) * _self_accel_mult(tower)
+				# Lucky Defense skill tree: +10% attack speed per middle-
+				# track level, but only on attack_speed lanes
+				# (GameState.tower_attack_speed_mult).
+				var spd_mul: float = mult.x * _gimmick_attack_speed_mult(cell) * _skill_speed_mult(tower) * _self_accel_mult(tower)
 				if wave_time < _atk_buff_until:
 					spd_mul *= 2.0
 				tower.cooldown = 1.0 / (atk_speed * spd_mul)
@@ -5004,10 +3775,10 @@ func _tick_combat(delta: float) -> void:
 			if target == null:
 				_dummy_cooldowns[cell] = 0.0
 				continue
-			# 6-A dummies have "identical stats to real Asgard", so the
-			# tier-6 upgrade tracks apply to them as well.
-			_dummy_cooldowns[cell] = 1.0 / (float(def6a.get("attackSpeed", 1.2)) * _tier_upgrade_speed_mult_for_tier(6))
-			_fire_at(pos + Vector3(0, 1.5, 0), target, def6a, _tier_upgrade_damage_mult_for_tier(6))
+			# 6-A dummies have "identical stats to real Asgard" — but
+			# 6-A is not in the skill tree, so no skill multiplier.
+			_dummy_cooldowns[cell] = 1.0 / float(def6a.get("attackSpeed", 1.2))
+			_fire_at(pos + Vector3(0, 1.5, 0), target, def6a, 1.0)
 	# Phase 2 ticks: zones, chasers, aura pulses.
 	_tick_zones(delta)
 	_tick_chasers(delta)
@@ -5069,9 +3840,10 @@ func _fire_tower(tower: Tower, target: Enemy, damage_mult: float) -> void:
 	tower.flash()
 	sound.play_attack(str(tower.def.get("damageType", "physical")))
 	# Reinforcement: +10% damage per enhance level (max +5 = +50%).
-	# Upgrade Merchant: +5% per attack-track level of the tower's
-	# CURRENT tier, multiplicative with the enhance bonus.
-	_fire_at(tower.muzzle_world_position(), target, tower.def, damage_mult * _enhance_damage_mult(tower) * _tier_upgrade_damage_mult(tower))
+	# Lucky Defense skill tree: +10% per power-track level of the
+	# tower (GameState.tower_damage_mult), multiplicative with
+	# the enhance bonus.
+	_fire_at(tower.muzzle_world_position(), target, tower.def, damage_mult * _enhance_damage_mult(tower) * _skill_damage_mult(tower))
 
 
 ## Reinforcement damage multiplier for one tower instance
@@ -5083,58 +3855,6 @@ func _enhance_damage_mult(tower: Tower) -> float:
 
 
 ## ---- Upgrade Merchant: tier bonus multipliers (2026-11-26) ----
-## The tier is read from the tower def AT USE TIME, so a fusion result
-## automatically picks up its new tier's bonus (no stored tier).
-## Stacking (multiplicative with enhancement):
-##   damage = base * (1 + 0.10 * enhanceLevel) * (1 + 0.05 * tierAtkLevel)
-##   attack speed the same way with the speed track.
-## Support towers (damageType "none") deal no damage, so the attack
-## track does nothing for them; their buffs are passive auras with no
-## tick rate (attackSpeed 0.0 — the combat loop skips them), so the
-## speed track does nothing for them either.
-func _tier_upgrade_level(tier: int, track: String) -> int:
-	var arr: Array = tier_upgrades.get(track, [])
-	if tier >= 1 and tier <= 6 and tier - 1 < arr.size():
-		return maxi(0, int(arr[tier - 1]))
-	return 0
-
-
-func _tier_upgrade_cost(tier: int, track: String) -> int:
-	var base: int = int(TIER_UPGRADE_BASE_COST.get(clampi(tier, 1, 6), 30))
-	return int(round(float(base) * pow(TIER_UPGRADE_COST_GROWTH, float(_tier_upgrade_level(tier, track)))))
-
-
-func _tier_upgrade_damage_mult_for_tier(tier: int) -> float:
-	return 1.0 + TIER_UPGRADE_ATK_PER_LEVEL * float(_tier_upgrade_level(tier, "attack"))
-
-
-func _tier_upgrade_speed_mult_for_tier(tier: int) -> float:
-	return 1.0 + TIER_UPGRADE_SPD_PER_LEVEL * float(_tier_upgrade_level(tier, "speed"))
-
-
-func _tier_upgrade_damage_mult(tower: Tower) -> float:
-	if str(tower.def.get("damageType", "")) == "none":
-		return 1.0
-	return _tier_upgrade_damage_mult_for_tier(int(tower.def.get("tier", 1)))
-
-
-func _tier_upgrade_speed_mult(tower: Tower) -> float:
-	return _tier_upgrade_speed_mult_for_tier(int(tower.def.get("tier", 1)))
-
-
-func _normalize_tier_upgrades(v: Variant) -> Dictionary:
-	var out: Dictionary = {"attack": [0, 0, 0, 0, 0, 0], "speed": [0, 0, 0, 0, 0, 0]}
-	if v is Dictionary:
-		for track in ["attack", "speed"]:
-			var arr: Variant = (v as Dictionary).get(track, [])
-			if arr is Array:
-				var norm: Array = []
-				for i in range(6):
-					norm.append(maxi(0, int(arr[i])) if i < arr.size() else 0)
-				out[track] = norm
-	return out
-
-
 ## Shared fire path for real towers and 6-A dummies. Chain lightning
 ## hits chainTargets enemies TOTAL (primary + nearest others) — the
 ## old code added chainTargets extras on top of the primary.
@@ -5470,194 +4190,8 @@ func _tick_auras(_delta: float) -> void:
 
 ## ---- Dark Merchant (GDD ch.5) ----
 
-## Roll after a wave clears (Flutter MerchantService): d6, appears on
-## the threshold or higher; if absent the next threshold drops by 1
-## (min 2); on appearance it resets to 4.
-func _roll_merchant() -> void:
-	var m: Dictionary = data.balance.get("merchant", {})
-	var rolled: int = _rng.randi_range(1, int(m.get("dieSides", 6)))
-	if rolled >= merchant_threshold:
-		merchant_available = true
-		merchant_threshold = int(m.get("appearThreshold", 4))
-		_show_message("어둠의 상인이 나타났다! 상인을 눌러보세요 (주사위 %d)" % rolled)
-		# 3D arrival: he slides in from the map edge (with the laugh).
-		# The shop panel NEVER opens by itself — only a click does that.
-		_merchant_arrive()
-	else:
-		merchant_available = false
-		merchant_threshold = maxi(2, merchant_threshold - int(m.get("thresholdStepDown", 1)))
-		_show_message("상인은 오지 않았다... (주사위 %d, 다음 목표 %d)" % [rolled, merchant_threshold])
-
-
-func _merchant_limit() -> int:
-	var m: Dictionary = data.balance.get("merchant", {})
-	return int(m.get("purchaseLimitPerStage", int(data.balance.get("merchantPurchaseLimitPerStage", 3))))
-
-
-func _show_merchant_panel() -> void:
-	if _merchant_panel != null and merchant_available:
-		_refresh_upgrade_rows()
-		_merchant_panel.visible = true
-
-
 ## ---- Upgrade Merchant (2026-11-26) ----
-## Buy one level of a tier track. The merchant's 3-per-stage purchase
-## limit covers the special goods (exchange / boss scroll) ONLY and
-## deliberately does NOT apply here; cost escalation (+20%/level) is
-## the limiter instead. The level, price and displayed bonus refresh
-## immediately, and the purchase is persisted at once (GameState +
-## save) so a mid-stage quit keeps it; the stage-clear checkpoint
-## carries it to the next stage.
-func _on_upgrade_buy(tier: int, track: String) -> void:
-	if not merchant_available:
-		return
-	if tier < 1 or tier > 6 or (track != "attack" and track != "speed"):
-		return
-	var cost: int = _tier_upgrade_cost(tier, track)
-	if mana < cost:
-		_show_message("마력석이 부족합니다")
-		return
-	mana -= cost
-	var arr: Array = tier_upgrades.get(track, [])
-	while arr.size() < 6:
-		arr.append(0)
-	arr[tier - 1] = int(arr[tier - 1]) + 1
-	tier_upgrades[track] = arr
-	if _gs != null:
-		_gs.set("tier_upgrades", tier_upgrades.duplicate(true))
-		_gs.save_game()
-	var track_name: String = "공격력" if track == "attack" else "공속"
-	var pct: int = int(round(100.0 * (0.05 * float(arr[tier - 1]))))
-	sound.play("click")
-	_show_message("T%d %s 업그레이드 Lv %d (+%d%%)" % [tier, track_name, int(arr[tier - 1]), pct])
-	_refresh_upgrade_rows()
-	_update_hud()
-
-
-func _refresh_upgrade_rows() -> void:
-	for row in _upgrade_rows:
-		var tier: int = int(row.get("tier", 1))
-		var track: String = str(row.get("track", "attack"))
-		var lv: int = _tier_upgrade_level(tier, track)
-		var pct: int = int(round(100.0 * (0.05 * float(lv))))
-		var track_name: String = "공격력" if track == "attack" else "공속"
-		var label: Label = row.get("label") as Label
-		var button: Button = row.get("button") as Button
-		if label != null:
-			label.text = "T%d %s · Lv %d (+%d%%)" % [tier, track_name, lv, pct]
-		if button != null:
-			var cost: int = _tier_upgrade_cost(tier, track)
-			button.text = "구매 · 마력석 %d" % cost
-			button.disabled = mana < cost
-
-
-func _on_merchant_exchange_ether(amount: int) -> void:
-	if not merchant_available:
-		return
-	if merchant_purchases >= _merchant_limit():
-		_show_message("이번 스테이지 구매 한도에 도달했습니다")
-		return
-	var rate: int = int(data.balance.get("exchangeRateManaToEther", 20))
-	var cost: int = amount * rate
-	if mana < cost:
-		_show_message("마력석이 부족합니다")
-		return
-	mana -= cost
-	ether += amount
-	merchant_purchases += 1
-	sound.play("click")
-	_show_message("환전 완료: 마력석 %d → 에테르 %d" % [cost, amount])
-	_update_hud()
-
-
-func _on_merchant_exchange_mana(amount: int) -> void:
-	if not merchant_available:
-		return
-	if merchant_purchases >= _merchant_limit():
-		_show_message("이번 스테이지 구매 한도에 도달했습니다")
-		return
-	if ether < amount:
-		_show_message("에테르가 부족합니다")
-		return
-	var rate: int = int(data.balance.get("exchangeRateManaToEther", 20))
-	ether -= amount
-	mana += amount * rate
-	merchant_purchases += 1
-	sound.play("click")
-	_show_message("환전 완료: 에테르 %d → 마력석 %d" % [amount, amount * rate])
-	_update_hud()
-
-
-func _on_merchant_buy_scroll() -> void:
-	if not merchant_available:
-		return
-	if merchant_purchases >= _merchant_limit():
-		_show_message("이번 스테이지 구매 한도에 도달했습니다")
-		return
-	var cost: int = int(data.balance.get("bossScrollEtherCost", 25))
-	if ether < cost:
-		_show_message("에테르가 부족합니다")
-		return
-	ether -= cost
-	boss_scrolls += 1
-	merchant_purchases += 1
-	sound.play("merchant")
-	_show_message("보스 소환 스크롤 구매! 다음 보스 웨이브에 추가 보스 등장")
-	_update_hud()
-
-
 ## ---- Well of Desire (GDD ch.12) ----
-
-func _show_well_panel() -> void:
-	# The well is ALWAYS usable — prep AND combat, unlimited uses
-	# (user clarification 2026-11-25). Opening it never pauses battle.
-	if _well_panel != null and (phase == "prep" or phase == "fighting"):
-		_well_panel.visible = true
-
-
-func _on_well_bet(bet: int) -> void:
-	if phase != "prep" and phase != "fighting":
-		return
-	var well: Dictionary = data.balance.get("well", {})
-	# Godot's JSON parser returns every number as a float, so the
-	# bets array is [10.0, 30.0, 50.0] — normalize to ints before
-	# the membership check (bets.has(10) is false against 10.0).
-	var bets: Array = []
-	for b in well.get("bets", [10, 30, 50]):
-		bets.append(int(b))
-	if not bets.has(bet):
-		return
-	if mana < bet:
-		_show_message("마력석이 부족합니다")
-		return
-	# Fixed odds (EV exactly 1.00): jackpot 4% (7x), big 12% (3x),
-	# small 18% (2x), miss 66% (0x).
-	var draw: float = _rng.randf()
-	var outcome: String = "miss"
-	var mult: int = 0
-	var acc: float = float(well.get("jackpot", 0.04))
-	if draw < acc:
-		outcome = "jackpot"
-		mult = 7
-	else:
-		acc += float(well.get("big", 0.12))
-		if draw < acc:
-			outcome = "big"
-			mult = 3
-		else:
-			acc += float(well.get("small", 0.18))
-			if draw < acc:
-				outcome = "small"
-				mult = 2
-	var payout: int = bet * mult
-	mana += payout - bet
-	var label: String = {"jackpot": "잭팟 7배!", "big": "대박 3배!", "small": "소박 2배", "miss": "꽝... 우물이 마력석을 삼켰다"}[outcome]
-	_show_message("욕망의 우물: %s (+%d 마력석)" % [label, payout])
-	if _well_result != null:
-		_well_result.text = "욕망의 우물: %s (+%d 마력석)" % [label, payout]
-	sound.play("stage_clear" if outcome == "jackpot" else ("wave_clear" if mult > 0 else "click"))
-	_update_hud()
-
 
 ## ---- M3: quit to lobby ----
 
@@ -5689,46 +4223,14 @@ func _on_active_pressed() -> void:
 	if _active_remaining(selected_tower.instance_id) > 0.0:
 		_show_message("%s 재사용 대기 중입니다" % str(active.get("name", "")))
 		return
-	# H-1: with several bench towers the PLAYER chooses which one to
-	# consume — open the picker; no cooldown is spent without a choice.
-	if str(active.get("kind", "")) == "scrapStorm" and bench.size() > 1:
-		_show_scrap_picker()
+	# H-1 scrapStorm used to consume a BENCH tower via a picker —
+	# the bench is gone (Lucky Defense) and hidden towers are not
+	# in the skill tree, so this path is unreachable in normal play;
+	# fail safe with a message and no cooldown spent.
+	if str(active.get("kind", "")) == "scrapStorm":
+		_show_message("소모할 대기석 타워가 없습니다")
 		return
-	_activate_selected_active(-1)
-
-
-func _show_scrap_picker() -> void:
-	if _scrap_panel == null or _scrap_box == null:
-		return
-	# Rebuild the list: keep the panel title (first child) and the
-	# cancel button; drop any tower buttons from a previous opening.
-	# Free IMMEDIATELY, not queue_free: a same-frame re-open (e.g.
-	# the rebuild after a bench sale while the picker is open, ch.
-	# 33) must not leave the old buttons listed alongside the new
-	# ones — queued-for-deletion children still count as children
-	# until the frame ends. These are sibling buttons, never the one
-	# emitting the current signal, so immediate free is safe.
-	for child in _scrap_box.get_children():
-		if child != _scrap_cancel and child != _scrap_box.get_child(0):
-			child.free()
-	for i in range(bench.size()):
-		var tdef: Dictionary = bench[i]
-		var idx: int = i
-		# Picker lists STACKS, not duplicate entries: a stack of N
-		# shows "×N" and consuming it decrements the stack by one.
-		var picker_text: String = "%s (%s)" % [str(tdef.get("name", "?")), DesignTokens.grade_name(tdef)]
-		if _bench_enhance_at(i) > 0:
-			picker_text += " 강화 +%d" % _bench_enhance_at(i)
-		if _bench_count_at(i) > 1:
-			picker_text += " ×%d" % _bench_count_at(i)
-		var b: Button = _make_button(picker_text)
-		b.add_theme_color_override("font_color", DesignTokens.grade_color_for(tdef))
-		b.pressed.connect(func() -> void:
-			_scrap_panel.visible = false
-			_activate_selected_active(idx))
-		_scrap_box.add_child(b)
-		_scrap_box.move_child(_scrap_cancel, -1)
-	_scrap_panel.visible = true
+	_activate_selected_active()
 
 
 ## Whole-field damage that cannot be dodged (GDD: whole-field actives,
@@ -5752,7 +4254,7 @@ func _damage_all_enemies(amount: float, damage_type: String, burn_dps: float = 0
 		_spawn_hit_effect(e.global_position + Vector3(0, 0.8, 0), color, 1.2, damage_type, 6)
 
 
-func _activate_selected_active(bench_idx: int) -> void:
+func _activate_selected_active() -> void:
 	if selected_tower == null or not is_instance_valid(selected_tower):
 		return
 	if phase != "fighting":
@@ -5796,28 +4298,12 @@ func _activate_selected_active(bench_idx: int) -> void:
 				_dummy_cooldowns[cell] = 0.0
 			_atk_buff_until = wave_time + float(active.get("durationSeconds", 10))
 		"scrapStorm":
-			# H-1: consume the bench tower the player chose (bench_idx).
-			# No choice + several bench towers is refused by the picker
-			# before this is reached; a single bench tower is consumed
-			# directly. Cancel costs nothing and spends no cooldown.
-			if bench.is_empty():
-				_show_message("대기석에 소모할 타워가 없습니다")
-				return
-			var consumed: Dictionary = {}
-			if bench_idx >= 0 and bench_idx < bench.size():
-				# Stack-aware: takes ONE tower out of the stack.
-				consumed = _bench_take_at(bench_idx)
-			elif bench.size() == 1:
-				# One stack left (any count): no choice to make, take one.
-				consumed = _bench_take_at(0)
-			else:
-				_show_message("소모할 대기석 타워를 선택하세요")
-				return
-			var consumed_tier: int = int(data.tower(str(consumed.get("id", ""))).get("tier", 1))
-			var dmg: float = float(consumed_tier) * float(active.get("damagePerTier", 400))
-			_damage_all_enemies(dmg, "physical")
-			_refresh_bench()
-			message += " (%s 소모)" % str(consumed.get("name", "?"))
+			# H-1 scrapStorm: the bench it consumed is gone (Lucky
+			# Defense) — unreachable; _on_active_pressed refuses
+			# it before this is reached. Fail safe, no effect.
+			_show_message("소모할 대기석 타워가 없습니다")
+			return
+
 		"charm":
 			# H-2 Dollmaker: charm the furthest-progress enemy for 5s.
 			var target: Enemy = null
@@ -6029,58 +4515,8 @@ func _spawn_bolt(from_pos: Vector3, to_pos: Vector3, tier: int = 1) -> void:
 	_effects.append({"node": mesh, "time_left": 0.12, "max_time": 0.12, "mat": mat, "kind": "bolt"})
 
 
-# ---------------------------------------------------------------- summon / bench / placement
+# ---------------------------------------------------------------- placement
 
-func _on_summon_pressed() -> void:
-	var cost: int = int(data.balance.get("summonCost", 30))
-	if mana < cost:
-		_show_message("마력석이 부족합니다")
-		return
-	mana -= cost
-	var ids: Array = data.tier1_ids()
-	var picked: String = ids[_rng.randi_range(0, ids.size() - 1)]
-	_bench_add(data.tower(picked), 0) # fresh summons are never reinforced; identical summons stack
-	# Gallery unlock: a summoned tower counts as obtained.
-	if _gs != null and _gs.has_method("mark_tower_obtained"):
-		_gs.call("mark_tower_obtained", picked)
-	sound.play("summon")
-	_show_message("소환! %s (대기석으로)" % str(data.tower(picked).get("name", "?")))
-	_refresh_bench()
-	_update_hud()
-
-
-func _on_bench_pressed(idx: int) -> void:
-	if idx < 0 or idx >= bench.size():
-		return
-	# Toggle off only when re-clicking the SAME stack while placing
-	# it: two stacks can share one def (same id, different
-	# enhancement level), so the stack index — not def equality —
-	# disambiguates them.
-	if not placing_def.is_empty() and placing_def == bench[idx] and _placing_idx == idx:
-		_cancel_placing()
-		return
-	# Otherwise the click opens the bench tower's info panel (ch. 33)
-	# — the SAME selection panel as a field tower, with 배치하기 +
-	# 판매. Placing starts from the panel's 배치하기 button.
-	_select_bench(idx)
-
-
-## Open the selection panel for a BENCH stack (ch. 33). Any placing
-## in progress is cancelled first — one active intent at a time —
-## so the ghost never lingers behind the panel.
-func _select_bench(idx: int) -> void:
-	_cancel_placing()
-	_deselect()
-	_selected_bench_idx = idx
-	_refresh_bench_selection()
-	_select_panel.visible = true
-	_refresh_bench_card_styles()
-
-
-## Fill the selection panel for the selected bench stack: same name
-## + stats lines as a field tower (plus the ×N count), but no fusion
-## (fusion anchors on a FIELD tower), no active, no enhance — those
-## need a placed tower. 배치하기 + 판매 stay.
 ## ---- Tower info-panel stat block (2026-11-30, user request) ----
 ## Base stats + crit + one effect line per mechanic the tower has.
 ## Every number comes straight from towers.json (Phase 2 fields
@@ -6158,6 +4594,9 @@ func _tower_stats_text(tdef: Dictionary, enh_lv: int) -> String:
 		lines.append("웨이브당 마력석 +%d" % int(tdef.get("resourcePerWave", 0)))
 	if float(tdef.get("slowAuraPct", 0.0)) > 0.0:
 		lines.append("상시 적 이속 -%d%% 오라 (반경 %s칸)" % [int(round(float(tdef.get("slowAuraPct", 0.0)))), aura_r])
+	var skill_note2: String = _skill_bonus_text(tdef)
+	if skill_note2 != "":
+		lines.append(skill_note2)
 	var active: Dictionary = tdef.get("active", {})
 	if not active.is_empty():
 		var aline: String = "액티브: %s (재사용 %d초" % [str(active.get("name", "")), int(active.get("cooldownSeconds", 45))]
@@ -6176,59 +4615,14 @@ func _tower_stats_text(tdef: Dictionary, enh_lv: int) -> String:
 	return "\n".join(lines)
 
 
-func _refresh_bench_selection() -> void:
-	if _selected_bench_idx < 0 or _selected_bench_idx >= bench.size() or _select_name == null:
-		return
-	var tdef: Dictionary = bench[_selected_bench_idx]
-	var enh_lv: int = _bench_enhance_at(_selected_bench_idx)
-	var count: int = _bench_count_at(_selected_bench_idx)
-	_select_name.text = "%s (%s)%s%s" % [str(tdef.get("name", "?")), DesignTokens.grade_name(tdef), (" 강화 +%d" % enh_lv) if enh_lv > 0 else "", (" ×%d" % count) if count > 1 else ""]
-	_select_name.add_theme_color_override("font_color", DesignTokens.grade_color_for(tdef))
-	_select_stats.text = _tower_stats_text(tdef, enh_lv)
-	if _enhance_button != null:
-		_enhance_button.visible = false
-	if _active_button != null:
-		_active_button.visible = false
-	if _bench_place_button != null:
-		_bench_place_button.visible = true
-	if _sell_button != null:
-		_sell_button.text = "판매 (+%d 마력석)" % _sell_refund()
-	for child in _fusion_box.get_children():
-		child.queue_free()
-	var note: Label = _make_label()
-	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	note.text = "융합·강화는 필드에 배치한 뒤 가능합니다"
-	_fusion_box.add_child(note)
-
-
-## Panel's 배치하기: arm placing for the selected bench stack (the
-## old _on_bench_pressed body, now behind one explicit tap) and close
-## the panel — the ghost + pads show where the tower will go. The
-## bench card stays highlighted while placing (the selection index is
-## kept — _deselect() clears it, so it is set again right after).
-func _on_bench_place_pressed() -> void:
-	if _selected_bench_idx < 0 or _selected_bench_idx >= bench.size():
-		return
-	var idx: int = _selected_bench_idx
-	placing_def = bench[idx]
-	_placing_idx = idx
-	_deselect()
-	_selected_bench_idx = idx
-	_show_message("%s 배치 중 — 빈 패드를 클릭하세요" % str(placing_def.get("name", "?")))
-	_show_ghost()
-	_update_pad_visibility()
-	_update_range_aura()
-	_refresh_bench_card_styles()
-
-
 func _cancel_placing() -> void:
 	placing_def = {}
-	_placing_idx = -1
+	_build_placing = false
+	_build_selected_id = ""
 	_hide_ghost()
 	_update_pad_visibility()
 	_update_range_aura()
-
-
+	_refresh_build_list()
 func _show_ghost() -> void:
 	_hide_ghost()
 	ghost = Node3D.new()
@@ -6260,8 +4654,18 @@ func _hide_ghost() -> void:
 	ghost = null
 
 
+## Place the armed tower on a slot. Build-list placements enforce
+## capacity (max units per tower); direct/test placements
+## (placing_def set without _build_placing) skip the cap.
+## A placed tower keeps a carried reinforcement level when the
+## unit came from the campaign checkpoint. The tower stays armed
+## while it still has capacity left, so the next unit lands at
+## once; it disarms at the cap.
 func _place_tower_at(cell: Vector2i) -> bool:
 	if placing_def.is_empty():
+		return false
+	if _build_closed and _build_placing:
+		_show_message("건설이 종료되었습니다 — 시작 버튼을 누른 뒤에는 지을 수 없습니다")
 		return false
 	if locked_cells.has(cell):
 		_show_message("봉인된 칸입니다 — 먼저 클릭해서 마력석 %d개로 해금하세요" % locked_unlock_cost)
@@ -6269,33 +4673,407 @@ func _place_tower_at(cell: Vector2i) -> bool:
 	if not is_slot_cell(cell) or field.has(cell):
 		_show_message("여기에는 지을 수 없습니다")
 		return false
+	var tid: String = str(placing_def.get("id", ""))
+	if _build_placing and _build_remaining(tid) <= 0:
+		_show_message("이 타워는 최대 수량에 도달했습니다")
+		return false
 	var tower: Tower = Tower.new()
 	tower.setup(placing_def, cell)
-	# The placed tower inherits the bench entry's carried reinforcement
-	# level (campaign carryover). Removal is stack-aware: _bench_take_at
-	# takes ONE tower out of the stack at place_idx.
-	var place_idx: int = _placing_idx if (_placing_idx >= 0 and _placing_idx < bench.size() and bench[_placing_idx] == placing_def) else bench.find(placing_def)
-	tower.enhance_level = _bench_enhance_at(place_idx)
+	# Campaign carryover: a carried unit keeps its reinforcement level.
+	tower.enhance_level = _take_carried_enhance(tid)
 	add_child(tower)
 	tower.position = cell_to_world(cell)
 	field[cell] = tower
-	if place_idx >= 0:
-		# Stack-aware: takes ONE tower out of the stack (the stack
-		# stays, count -1, until the last one is placed).
-		_bench_take_at(place_idx)
-	else:
-		bench.erase(placing_def)
-	_cancel_placing()
-	# The placed stack may have vanished (count 0) and the indices
-	# shift — nothing stays picked after a placement.
-	_selected_bench_idx = -1
+	# Gallery unlock: a built tower counts as obtained.
+	if _gs != null and _gs.has_method("mark_tower_obtained"):
+		_gs.call("mark_tower_obtained", tid)
 	sound.play("click")
-	_refresh_bench()
+	_refresh_build_list()
 	_update_hud()
+	if _build_placing and _build_remaining(tid) <= 0:
+		_cancel_placing()
 	return true
+# ---------------------------------------------------------------- Lucky Defense helpers (2026-12-02)
+## Skill-tree node table, build list, capacity and upgrade effects.
+## GameState is the single source of truth for unlocks / upgrades /
+## gold / evolution stones; battle only mirrors gold/stones locally
+## for the HUD. Node ids ARE tower ids ("1-A"); the 8 NEW* nodes have
+## no tower data and never reach the build list.
+
+## Load the skill-tree node table: data/skill_tree.json first (the
+## shared contract), SkillTreeData as fallback (same 34 nodes).
+func _load_skill_tree_nodes() -> void:
+	_skill_nodes.clear()
+	if FileAccess.file_exists(SKILL_TREE_JSON_PATH):
+		var text: String = FileAccess.get_file_as_string(SKILL_TREE_JSON_PATH)
+		var parsed: Variant = JSON.parse_string(text)
+		if parsed is Dictionary:
+			var nodes: Variant = (parsed as Dictionary).get("nodes", [])
+			if nodes is Array:
+				for raw in nodes:
+					if not (raw is Dictionary):
+						continue
+					var tid: Variant = (raw as Dictionary).get("tower_id", null)
+					if tid == null or str(tid).is_empty():
+						continue # NEW* nodes: no tower data yet
+					_skill_nodes[str(tid)] = {
+						"name": str(raw.get("name", tid)),
+						"tier": int(raw.get("tier", 0)),
+						"line": str(raw.get("line", "?")),
+						"side": str(raw.get("side", "?")),
+						"middle_track": str(raw.get("middle_track", "attack_range")),
+					}
+	if not _skill_nodes.is_empty():
+		return
+	# Fallback: the in-code tree (lane ids -> tower ids).
+	for lane in SkillTreeData.lanes():
+		for n in lane["nodes"]:
+			var tid2: String = SkillTreeData.tower_id_for_lane_node(str((n as Dictionary).get("id", "")))
+			if tid2.is_empty() or tid2.begins_with("NEW"):
+				continue
+			_skill_nodes[tid2] = {
+				"name": str((n as Dictionary).get("name", tid2)).replace("
+", " "),
+				"tier": SkillTreeData.tier_for(tid2),
+				"line": str(lane.get("name", "?")),
+				"side": str(lane.get("side", "?")),
+				"middle_track": SkillTreeData.middle_track_for(tid2),
+			}
 
 
-# ---------------------------------------------------------------- selection / fusion / sell
+## Mirror the GameState skill economy into battle locals (HUD/debug
+## read these; the save is the single source of truth).
+func _load_skill_state() -> void:
+	gold = int(_gs.get("gold")) if _gs != null and _gs_has("gold") else 0
+	evolution_stones = int(_gs.get("evolution_stones")) if _gs != null and _gs_has("evolution_stones") else 0
+
+
+## Defensive property check for the Node-typed _gs (a bare _gs.get()
+## on a missing property is an error in some builds).
+func _gs_has(prop: String) -> bool:
+	if _gs == null:
+		return false
+	for p in _gs.get_property_list():
+		if str(p.get("name", "")) == prop:
+			return true
+	return false
+
+
+## Max buildable units of a tower (GameState.tower_max_units; 0 when
+## locked). Local fallback mirrors it from SkillTreeData.
+func _skill_max_units(tower_id: String) -> int:
+	if _gs != null and _gs.has_method("tower_max_units"):
+		return int(_gs.call("tower_max_units", tower_id))
+	if _gs == null or not _gs_has("skill_unlocked"):
+		return 0
+	if not bool((_gs.get("skill_unlocked") as Dictionary).has(tower_id)):
+		return 0
+	var cap: int = _skill_upgrade_level_local(tower_id, SkillTreeData.TRACK_CAPACITY)
+	return int(SkillTreeData.CAPACITY_MAX_UNITS[clampi(cap, 0, SkillTreeData.UPGRADE_MAX_LEVEL)])
+
+
+func _skill_upgrade_level_local(tower_id: String, track: String) -> int:
+	if _gs != null and _gs.has_method("skill_upgrade_level"):
+		return int(_gs.call("skill_upgrade_level", tower_id, track))
+	if _gs == null or not _gs_has("skill_upgrades"):
+		return 0
+	var entry: Variant = (_gs.get("skill_upgrades") as Dictionary).get(tower_id, {})
+	if entry is Dictionary:
+		return clampi(int((entry as Dictionary).get(track, 0)), 0, SkillTreeData.UPGRADE_MAX_LEVEL)
+	return 0
+
+
+## Skill damage multiplier for one tower (+10%/power level).
+func _skill_damage_mult(tower: Tower) -> float:
+	var tid: String = str(tower.def.get("id", ""))
+	if _gs != null and _gs.has_method("tower_damage_mult"):
+		return float(_gs.call("tower_damage_mult", tid))
+	return 1.0 + SkillTreeData.POWER_DAMAGE_PER_LEVEL * float(_skill_upgrade_level_local(tid, SkillTreeData.TRACK_POWER))
+
+
+## Skill attack-speed multiplier (+10%/middle level, attack_speed lanes only).
+func _skill_speed_mult(tower: Tower) -> float:
+	var tid: String = str(tower.def.get("id", ""))
+	if _gs != null and _gs.has_method("tower_attack_speed_mult"):
+		return float(_gs.call("tower_attack_speed_mult", tid))
+	if SkillTreeData.middle_track_for(tid) != "attack_speed":
+		return 1.0
+	return 1.0 + SkillTreeData.MIDDLE_STAT_PER_LEVEL * float(_skill_upgrade_level_local(tid, SkillTreeData.TRACK_MIDDLE))
+
+
+## Skill range multiplier (+10%/middle level, attack_range lanes only).
+func _skill_range_mult(tower: Tower) -> float:
+	var tid: String = str(tower.def.get("id", ""))
+	if _gs != null and _gs.has_method("tower_range_mult"):
+		return float(_gs.call("tower_range_mult", tid))
+	if SkillTreeData.middle_track_for(tid) != "attack_range":
+		return 1.0
+	return 1.0 + SkillTreeData.MIDDLE_STAT_PER_LEVEL * float(_skill_upgrade_level_local(tid, SkillTreeData.TRACK_MIDDLE))
+
+
+func _skill_range_mult_for_def(tdef: Dictionary) -> float:
+	var tid: String = str(tdef.get("id", ""))
+	if _gs != null and _gs.has_method("tower_range_mult"):
+		return float(_gs.call("tower_range_mult", tid))
+	if SkillTreeData.middle_track_for(tid) != "attack_range":
+		return 1.0
+	return 1.0 + SkillTreeData.MIDDLE_STAT_PER_LEVEL * float(_skill_upgrade_level_local(tid, SkillTreeData.TRACK_MIDDLE))
+
+
+## One-line skill bonus for the selection panel / stat text.
+func _skill_bonus_text(tdef: Dictionary) -> String:
+	var tid: String = str(tdef.get("id", ""))
+	var power: int = _skill_upgrade_level_local(tid, SkillTreeData.TRACK_POWER)
+	var middle: int = _skill_upgrade_level_local(tid, SkillTreeData.TRACK_MIDDLE)
+	var parts: Array = []
+	if power > 0:
+		parts.append("파워 +%d%%" % (power * 10))
+	if middle > 0:
+		var track_name: String = "공속" if SkillTreeData.middle_track_for(tid) == "attack_speed" else "사거리"
+		parts.append("%s +%d%%" % [track_name, middle * 10])
+	if parts.is_empty():
+		return ""
+	return "스킬 보너스: " + " · ".join(parts)
+
+
+## Field count / capacity bookkeeping (capacity counts field towers).
+func _field_count_of(tower_id: String) -> int:
+	var n: int = 0
+	for cell in field.keys():
+		var t: Tower = field[cell]
+		if is_instance_valid(t) and str(t.def.get("id", "")) == tower_id:
+			n += 1
+	return n
+
+
+func _build_capacity_of(tower_id: String) -> int:
+	for e in _build_list:
+		if str(e.get("tower_id", "")) == tower_id:
+			return int(e.get("capacity", 1))
+	return _skill_max_units(tower_id)
+
+
+func _build_remaining(tower_id: String) -> int:
+	return maxi(0, _build_capacity_of(tower_id) - _field_count_of(tower_id))
+
+
+## Rebuild the build-list data from the save's unlocked set.
+func _rebuild_build_list() -> void:
+	_build_list.clear()
+	if data == null:
+		return
+	var unlocked: Dictionary = {}
+	if _gs != null and _gs_has("skill_unlocked"):
+		unlocked = _gs.get("skill_unlocked")
+	for tid in unlocked.keys():
+		var tid_s: String = str(tid)
+		var tdef: Dictionary = data.tower(tid_s)
+		if tdef.is_empty():
+			continue # NEW* nodes and unknown ids have no tower data
+		_build_list.append({
+			"node_id": tid_s, "tower_id": tid_s, "def": tdef,
+			"capacity": _skill_max_units(tid_s),
+		})
+	# Campaign carryover: a carried tower whose node is NOT unlocked
+	# (older save) is still owned — list it with its carried count
+	# as capacity so it can be placed again.
+	var seen: Dictionary = {}
+	for e in _build_list:
+		seen[str(e.get("tower_id", ""))] = true
+	for c in _carried:
+		var tid2: String = str(c.get("id", ""))
+		if tid2.is_empty() or seen.has(tid2):
+			continue
+		var tdef2: Dictionary = data.tower(tid2)
+		if tdef2.is_empty():
+			continue
+		seen[tid2] = true
+		var carried_n: int = 0
+		for c2 in _carried:
+			if str(c2.get("id", "")) == tid2:
+				carried_n += 1
+		_build_list.append({
+			"node_id": tid2, "tower_id": tid2, "def": tdef2,
+			"capacity": maxi(_skill_max_units(tid2), carried_n),
+		})
+
+
+## Build-list card frame: selected (gold) / exhausted (dim) / normal.
+func _build_card_stylebox(selected: bool, exhausted: bool) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	if selected:
+		sb.bg_color = Color(0.26, 0.22, 0.13)
+		sb.border_color = DesignTokens.BRASS_LIGHT
+		sb.set_border_width_all(3)
+	elif exhausted:
+		sb.bg_color = Color(0.07, 0.07, 0.08)
+		sb.border_color = DesignTokens.OUTLINE
+		sb.set_border_width_all(2)
+	else:
+		sb.bg_color = Color(0.10, 0.09, 0.08)
+		sb.border_color = DesignTokens.BRASS
+		sb.set_border_width_all(2)
+	sb.set_corner_radius_all(6)
+	sb.content_margin_left = 8.0
+	sb.content_margin_right = 8.0
+	sb.content_margin_top = 4.0
+	sb.content_margin_bottom = 4.0
+	return sb
+
+
+## Render the build list into the bottom bar (same mini gallery card
+## format as the old bench: gold frame + illustration + name + a
+## "남은 N기" / "최대 도달" line). Hidden once build closes.
+func _refresh_build_list() -> void:
+	if _build_box == null:
+		return
+	_build_card_nodes.clear()
+	_build_hover_id = ""
+	for child in _build_box.get_children():
+		child.queue_free()
+	for i in range(_build_list.size()):
+		var entry: Dictionary = _build_list[i]
+		var tdef: Dictionary = entry.get("def", {})
+		var tid: String = str(entry.get("tower_id", ""))
+		var remaining: int = _build_remaining(tid)
+		var item := PanelContainer.new()
+		item.add_theme_stylebox_override("panel", _build_card_stylebox(tid == _build_selected_id, remaining <= 0))
+		var tid_copy: String = tid
+		item.gui_input.connect(func(ev: InputEvent) -> void:
+			if ev is InputEventMouseButton and ev.pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+				_on_build_card_pressed(tid_copy))
+		item.mouse_entered.connect(func() -> void:
+			_build_hover_id = tid_copy
+			item.modulate = Color(1.15, 1.15, 1.15))
+		item.mouse_exited.connect(func() -> void:
+			if _build_hover_id == tid_copy:
+				_build_hover_id = ""
+			item.modulate = Color.WHITE)
+		_build_card_nodes.append(item)
+		var vbox := VBoxContainer.new()
+		vbox.add_theme_constant_override("separation", 2)
+		vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		item.add_child(vbox)
+		var img_box := Control.new()
+		img_box.custom_minimum_size = Vector2(84, 84)
+		img_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		vbox.add_child(img_box)
+		var img_bg := PanelContainer.new()
+		img_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+		img_bg.add_theme_stylebox_override("panel", DesignTokens.stylebox(Color(0.02, 0.02, 0.03), DesignTokens.BRASS_DARK, 1, 4))
+		img_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		img_box.add_child(img_bg)
+		var art_path: String = _tower_art_path(tid)
+		if not art_path.is_empty():
+			var art := TextureRect.new()
+			art.set_anchors_preset(Control.PRESET_FULL_RECT)
+			art.texture = load(art_path) as Texture2D
+			art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			img_box.add_child(art)
+		else:
+			var preview := BenchPreview.new()
+			preview.setup(tdef, Vector2i(84, 84))
+			preview.set_anchors_preset(Control.PRESET_CENTER)
+			preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			img_box.add_child(preview)
+		# Hotkey hint (1-0, same as the old bench hotkeys).
+		if i < 10:
+			var hint := Label.new()
+			hint.text = str(i + 1) if i < 9 else "0"
+			hint.add_theme_font_override("font", FONT_KR_BOLD)
+			hint.add_theme_font_size_override("font_size", 12)
+			hint.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
+			hint.add_theme_constant_override("outline_size", 4)
+			hint.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+			hint.anchor_left = 0.0
+			hint.anchor_right = 0.0
+			hint.offset_left = 5.0
+			hint.offset_right = 25.0
+			hint.offset_top = 1.0
+			hint.offset_bottom = 18.0
+			hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			img_box.add_child(hint)
+		var name_l := _make_label()
+		name_l.add_theme_font_override("font", FONT_KR_BOLD)
+		name_l.add_theme_font_size_override("font_size", _fit_card_font_size(FONT_KR_BOLD, str(tdef.get("name", "?")), 12, 10, 84.0))
+		name_l.add_theme_color_override("font_color", DesignTokens.grade_color_for(tdef))
+		name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		name_l.text = str(tdef.get("name", "?"))
+		vbox.add_child(name_l)
+		var count_l := _make_label()
+		count_l.add_theme_font_override("font", FONT_KR)
+		count_l.add_theme_font_size_override("font_size", 10)
+		count_l.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT if remaining > 0 else DesignTokens.TEXT_SECONDARY)
+		count_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		count_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		count_l.text = "남은 %d기" % remaining if remaining > 0 else "최대 도달"
+		vbox.add_child(count_l)
+		_build_box.add_child(item)
+	if _build_list.is_empty():
+		var hint2: Label = _make_label()
+		hint2.text = "해금한 타워가 없습니다 — 로비 스킬창에서 타워를 해금하세요"
+		_build_box.add_child(hint2)
+	if _build_scroll != null:
+		_build_scroll.visible = not _build_closed
+
+
+## Click a build-list card: arm placing for that tower (toggle off
+## when re-clicking the armed one). Build phase only; at capacity
+## the card refuses with a message.
+func _on_build_card_pressed(tower_id: String) -> void:
+	if _build_closed or phase != "prep":
+		_show_message("건설이 종료되었습니다")
+		return
+	if _build_remaining(tower_id) <= 0:
+		_show_message("이 타워는 최대 수량에 도달했습니다")
+		return
+	if not placing_def.is_empty() and _build_selected_id == tower_id:
+		_cancel_placing()
+		return
+	var entry: Dictionary = {}
+	for e in _build_list:
+		if str(e.get("tower_id", "")) == tower_id:
+			entry = e
+			break
+	if entry.is_empty():
+		return
+	_deselect()
+	placing_def = entry.get("def", {})
+	_build_placing = true
+	_build_selected_id = tower_id
+	_show_message("%s 배치 중 — 빈 패드를 클릭하세요" % str(placing_def.get("name", "?")))
+	_show_ghost()
+	_update_pad_visibility()
+	_update_range_aura()
+	_refresh_build_list()
+
+
+## Take one carried unit's reinforcement level for a placement.
+func _take_carried_enhance(tower_id: String) -> int:
+	for i in range(_carried.size()):
+		if str(_carried[i].get("id", "")) == tower_id:
+			var lv: int = int(_carried[i].get("enhance", 0))
+			_carried.remove_at(i)
+			return lv
+	return 0
+
+
+## TEST ONLY: grant the six T1 tree towers in memory (never saved)
+## so debug_simulate / shot probes can exercise combat on a fresh
+## save, where the contract default is "nothing unlocked".
+func _debug_grant_tier1() -> void:
+	if _gs != null and _gs_has("skill_unlocked"):
+		var unlocked: Dictionary = _gs.get("skill_unlocked")
+		for tid in ["1-A", "1-C", "1-D", "1-E", "1-F", "1-H"]:
+			unlocked[tid] = true
+	_rebuild_build_list()
+	_refresh_build_list()
+
+
+# ---------------------------------------------------------------- selection / sell
 
 func _select_tower(tower: Tower) -> void:
 	_deselect()
@@ -6310,20 +5088,14 @@ func _deselect() -> void:
 	if selected_tower != null and is_instance_valid(selected_tower):
 		selected_tower.set_selected(false)
 	selected_tower = null
-	_selected_bench_idx = -1
 	if _select_panel != null:
 		_select_panel.visible = false
 	_update_range_aura()
-	_refresh_bench_card_styles()
-
-
 func _refresh_selection() -> void:
 	if selected_tower == null or _select_name == null:
 		return
 	# Field mode: no 배치하기 button, and the sell label carries the
 	# live refund (follows balance.json if it ever changes).
-	if _bench_place_button != null:
-		_bench_place_button.visible = false
 	if _sell_button != null:
 		_sell_button.text = "판매 (+%d 마력석)" % _sell_refund()
 	var tdef: Dictionary = selected_tower.def
@@ -6368,151 +5140,11 @@ func _refresh_selection() -> void:
 		if not active.is_empty():
 			_active_name = str(active.get("name", ""))
 			_active_button.text = "액티브: %s" % _active_name
-	for child in _fusion_box.get_children():
-		child.queue_free()
-	var anchor_id: String = str(tdef.get("id", ""))
-	var any_recipe: bool = false
-	for recipe in data.recipes_with_ingredient(anchor_id):
-		any_recipe = true
-		var result_def: Dictionary = data.tower(str(recipe.get("resultId", "")))
-		var needs: Array = []
-		for ing in recipe.get("ingredients", []):
-			var need_id: String = str(ing.get("towerId", ""))
-			var need_count: int = int(ing.get("count", 1))
-			if need_id == anchor_id:
-				need_count -= 1
-			if need_count > 0:
-				needs.append({"id": need_id, "count": need_count})
-		var available: bool = _can_fuse(needs)
-		# One-line label: measured in the Compatibility renderer,
-		# every extra text line on a Button costs ~3 draw calls
-		# (10 two-line buttons pushed the open panel to ~210 draws;
-		# one line reads ~180). 2026-11-30 (user): NO recipe is
-		# shown here — only the result name, with " · 부족" when
-		# the ingredients are missing. What the recipe needs lives
-		# in the recipe book (the 조합식 button under this box).
-		# Availability is also shown by the ether border / dim state.
-		var label_text: String = "융합 → %s" % str(result_def.get("name", "?"))
-		if not available:
-			label_text += " · 부족"
-		var b: Button = _make_button(label_text)
-		b.clip_text = true
-		b.disabled = not available
-		if available:
-			# Fusion-ready recipes read ether (guide ch. 10.3).
-			DesignTokens.style_button(b, DesignTokens.SURFACE_RAISED, DesignTokens.ETHER,
-				DesignTokens.TEXT_PRIMARY, DesignTokens.SURFACE_RAISED, DesignTokens.BG_FIELD)
-		var rec: Dictionary = recipe
-		b.pressed.connect(func() -> void: _fuse_selected(rec))
-		_fusion_box.add_child(b)
-	if not any_recipe:
-		var none_label: Label = _make_label()
-		none_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		none_label.text = "이 타워로는 융합할 수 없습니다"
-		_fusion_box.add_child(none_label)
-
-
-## Defensive read of the parallel bench_enhance array: direct
-## bench.append callers (tests) may leave it shorter than bench.
-func _bench_enhance_at(i: int) -> int:
-	if i >= 0 and i < bench_enhance.size():
-		return int(bench_enhance[i])
-	return 0
-
-
-func _count_available(tower_id: String) -> int:
-	var count: int = 0
-	for i in range(bench.size()):
-		if str(bench[i].get("id", "")) == tower_id:
-			count += _bench_count_at(i) # stacks count N, not 1
-	for cell in field.keys():
-		var t: Tower = field[cell]
-		if t != selected_tower and is_instance_valid(t) and str(t.def.get("id", "")) == tower_id:
-			count += 1
-	return count
-
-
-func _can_fuse(needs: Array) -> bool:
-	for n in needs:
-		if _count_available(str(n["id"])) < int(n["count"]):
-			return false
-	return true
-
-
-func _fuse_selected(recipe: Dictionary) -> void:
-	if selected_tower == null:
-		return
-	var anchor_id: String = str(selected_tower.def.get("id", ""))
-	var needs: Array = []
-	for ing in recipe.get("ingredients", []):
-		var need_id: String = str(ing.get("towerId", ""))
-		var need_count: int = int(ing.get("count", 1))
-		if need_id == anchor_id:
-			need_count -= 1
-		if need_count > 0:
-			needs.append({"id": need_id, "count": need_count})
-	if not _can_fuse(needs):
-		_show_message("재료가 부족합니다")
-		return
-	# Consume partners: bench first, then field. The result keeps the
-	# HIGHER reinforcement level of the anchor and every consumed
-	# partner (bench partners carry their carried-over level too).
-	var kept_enh: int = int(selected_tower.enhance_level)
-	for n in needs:
-		var remaining: int = int(n["count"])
-		# Bench first (stack-aware: each take removes ONE tower
-		# from a matching stack, keeping the highest level seen).
-		while remaining > 0:
-			var taken: Dictionary = _bench_take_id(str(n["id"]))
-			if taken.is_empty():
-				break
-			kept_enh = maxi(kept_enh, int(taken.get("enhance", 0)))
-			remaining -= 1
-		if remaining > 0:
-			for cell in field.keys():
-				if remaining <= 0:
-					break
-				var t: Tower = field[cell]
-				if t != selected_tower and is_instance_valid(t) and str(t.def.get("id", "")) == str(n["id"]):
-					kept_enh = maxi(kept_enh, int(t.enhance_level))
-					field.erase(cell)
-					t.queue_free()
-					remaining -= 1
-	# Upgrade the anchor in place.
-	var result_def: Dictionary = data.tower(str(recipe.get("resultId", "")))
-	# Proposed ([제안]) towers are never fusable (defense in depth —
-	# recipes_with_ingredient already filters them from the panel).
-	if str(result_def.get("status", "")) == "proposed":
-		_show_message("아직 확정되지 않은 조합입니다")
-		return
-	var cell: Vector2i = selected_tower.slot
-	var pos: Vector3 = selected_tower.global_position
-	var old_instance_id: int = selected_tower.instance_id
-	selected_tower.queue_free()
-	field.erase(cell)
-	var upgraded: Tower = Tower.new()
-	upgraded.setup(result_def, cell)
-	# The upgraded tower keeps the anchor's instance id, so an
-	# in-flight active cooldown follows the tower, not the slot.
-	upgraded.instance_id = old_instance_id
-	# ...and the higher reinforcement level of anchor / partners.
-	upgraded.enhance_level = kept_enh
-	add_child(upgraded)
-	upgraded.position = pos
-	field[cell] = upgraded
-	discovered_recipes[str(recipe.get("resultId", ""))] = true
-	# M3: persist the recipe unlock (GameState, if present).
-	if _gs != null and _gs.has_method("unlock_recipe"):
-		_gs.call("unlock_recipe", str(recipe.get("resultId", "")))
-	# Gallery unlock: a fused tower counts as obtained.
-	if _gs != null and _gs.has_method("mark_tower_obtained"):
-		_gs.call("mark_tower_obtained", str(recipe.get("resultId", "")))
-	sound.play("fusion")
-	_spawn_hit_effect(pos + Vector3(0, 1.0, 0), DesignTokens.ETHER_LIGHT, 1.4) # fusion reads ether (ch. 10.3)
-	_show_message("융합 성공! %s" % str(result_def.get("name", "?")))
-	_select_tower(upgraded)
-	_refresh_bench()
-	_update_hud()
+	# Lucky Defense: no fusion anymore. Show the skill-tree upgrade
+	# bonus for this tower instead (power / middle, +10%/level).
+	var skill_note: String = _skill_bonus_text(tdef)
+	if skill_note != "":
+		_select_stats.text += "\n" + skill_note
 
 
 ## Reinforcement (2026-11-25): 1 강화석 raises the selected tower
@@ -6546,11 +5178,6 @@ func _on_enhance_pressed() -> void:
 
 
 func _on_sell_pressed() -> void:
-	# Bench mode (ch. 33): the panel shows a bench stack, so the
-	# sale comes out of the bench, not the field.
-	if _selected_bench_idx >= 0:
-		_sell_bench_selected()
-		return
 	if selected_tower == null:
 		return
 	# NOTE: 6-A Asgard dummies live in the MultiMesh, never in the
@@ -6565,38 +5192,6 @@ func _on_sell_pressed() -> void:
 	sound.play("click")
 	_show_message("판매 완료 (+%d 마력석)" % _sell_refund())
 	_update_hud()
-
-
-## Sell ONE tower out of the selected bench stack (ch. 33): the
-## refund mirrors the field sale EXACTLY — flat sellRefund, no
-## tier/level scaling (see _sell_refund). Count decrements; the
-## stack vanishes at 0 and the panel closes instead of showing a
-## ghost entry. If the stack survives, the panel refreshes with the
-## new ×N count. The H-1 scrap picker (which lists bench stacks)
-## is rebuilt if it is open, so it never shows a stale count.
-func _sell_bench_selected() -> void:
-	var idx: int = _selected_bench_idx
-	if idx < 0 or idx >= bench.size():
-		_deselect()
-		return
-	var tid: String = str(bench[idx].get("id", ""))
-	var level: int = _bench_enhance_at(idx)
-	var refund: int = _sell_refund()
-	_bench_take_at(idx) # one tower out of the stack; stack vanishes at 0
-	mana += refund
-	sound.play("click")
-	_show_message("판매 완료 (+%d 마력석)" % refund)
-	_refresh_bench()
-	_update_hud()
-	if _scrap_panel != null and _scrap_panel.visible:
-		_show_scrap_picker()
-	var rest_idx: int = _bench_find_stack(tid, level)
-	if rest_idx >= 0:
-		_selected_bench_idx = rest_idx
-		_refresh_bench_selection()
-		_refresh_bench_card_styles()
-	else:
-		_deselect()
 
 
 # ---------------------------------------------------------------- input
@@ -6653,12 +5248,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		_update_tower_hover(mm.position)
 
 
-## Placement hotkeys (2026-12-02): number keys 1-0 pick bench stacks
-## in order (1 = first stack ... 9 = ninth, 0 = tenth); Esc cancels
-## placing, then deselects. No pre-existing key bindings were found
-## in battle.gd / lobby.gd / game_state.gd or project.godot, so
-## nothing collides. Echo (key repeat) is ignored; the keys do
-## nothing while the stage is won/lost.
+## Placement hotkeys (2026-12-02): number keys 1-0 pick build-list
+## towers in order (1 = first entry ... 9 = ninth, 0 = tenth); Esc
+## cancels placing, then deselects. No pre-existing key bindings
+## were found in battle.gd / lobby.gd / game_state.gd or
+## project.godot, so nothing collides. Echo (key repeat) is
+## ignored; the keys do nothing while the stage is won/lost.
 func _unhandled_key_input(event: InputEvent) -> void:
 	if phase == "won" or phase == "lost":
 		return
@@ -6674,64 +5269,30 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			_on_escape_pressed()
 
 
-## Any battle popup open? Hotkeys refuse while one is (the recipe
-## book, merchant, well and scrap picker all cover the screen and
-## swallow clicks — a hotkey arming a placement behind them would
-## be invisible). The recipe book's outside-click catcher is NOT
-## in this list: it closes on the click itself, it is not a panel.
-func _any_battle_popup_open() -> bool:
-	if _recipe_panel != null and _recipe_panel.visible:
-		return true
-	if _merchant_panel != null and _merchant_panel.visible:
-		return true
-	if _well_panel != null and _well_panel.visible:
-		return true
-	if _scrap_panel != null and _scrap_panel.visible:
-		return true
-	return false
-
-
-## Arm placing for bench stack `idx` (or toggle it off if that stack
-## is already being placed). Same end state as clicking the card and
-## then 배치하기: the ghost + pads show, the panel closes, the card
-## stays highlighted until the tower lands or placing is cancelled.
+## Placement hotkeys (2026-12-02): number keys 1-0 pick build-list
+## towers in order (1 = first entry ... 9 = ninth, 0 = tenth); Esc
+## cancels placing, then deselects. Build phase only — after the
+## start button the keys do nothing. No pre-existing key bindings
+## were found in battle.gd / lobby.gd / game_state.gd or
+## project.godot, so nothing collides. Echo (key repeat) is
+## ignored; the keys do nothing while the stage is won/lost.
 func _hotkey_place(idx: int) -> void:
-	if _any_battle_popup_open():
+	if _build_closed or phase != "prep":
 		return
-	if idx < 0 or idx >= bench.size():
+	if idx < 0 or idx >= _build_list.size():
 		return
-	if not placing_def.is_empty() and _placing_idx == idx:
+	var tid: String = str(_build_list[idx].get("tower_id", ""))
+	if not placing_def.is_empty() and _build_selected_id == tid:
 		_cancel_placing()
-		_deselect()
-		_refresh_bench_card_styles()
 		return
-	_deselect()
-	placing_def = bench[idx]
-	_placing_idx = idx
-	_selected_bench_idx = idx
-	_show_message("%s 배치 중 — 빈 패드를 클릭하세요" % str(placing_def.get("name", "?")))
-	_show_ghost()
-	_update_pad_visibility()
-	_update_range_aura()
-	_refresh_bench_card_styles()
-
-
-## Esc priority: close the recipe book first (it covers the screen),
-## then cancel a placement in progress, then deselect whatever is
-## picked. NPC panels keep their own close paths (their X buttons);
-## Esc does not touch them.
+	_on_build_card_pressed(tid)
+## Esc priority: cancel a placement in progress, then deselect
+## whatever is picked. (Lucky Defense: no recipe book anymore.)
 func _on_escape_pressed() -> void:
-	if _recipe_panel != null and _recipe_panel.visible:
-		_close_battle_recipe_book()
-		return
 	if not placing_def.is_empty():
 		_cancel_placing()
-		_deselect()
-		_refresh_bench_card_styles()
 		return
 	_deselect()
-
-
 func _ray_to_ground(screen_pos: Vector2) -> Vector3:
 	var origin: Vector3 = camera.project_ray_origin(screen_pos)
 	var dir: Vector3 = camera.project_ray_normal(screen_pos)
@@ -6760,8 +5321,7 @@ func _update_ghost_hover(screen_pos: Vector2) -> void:
 
 
 ## ---- Tower hover / selection / range aura (2026-12-02) ----
-## Field towers only; bench cards have their own hover/selection
-## (see _refresh_bench_card_styles). The click picking below reuses
+## Field towers only. The click picking below reuses
 ## the same 1.1-world-unit radius _on_click uses, so hover and click
 ## always agree about which tower the cursor means.
 
@@ -6804,7 +5364,7 @@ func _clear_tower_hover() -> void:
 
 ## Range aura: ONE reusable flat disc (1 draw call when visible) that
 ## shows the selected tower's attack range on the ground — or the
-## placing ghost's range while a bench tower is being placed.
+## placing ghost's range while a build-list tower is being placed.
 ## Shape follows the floor-ring convention: a 2:1 ellipse lying on the
 ## ground (PlaneMesh scaled x=radius, z=radius*0.5). Radius is the
 ## tower's EFFECTIVE range in world units: range cells x TILE (2.0),
@@ -6816,7 +5376,8 @@ func _range_aura_radius(tower: Tower) -> float:
 
 
 func _range_cells_for_def(tdef: Dictionary, cell: Vector2i) -> float:
-	var r: float = float(tdef.get("range", 3.0))
+	# Ghost range aura while placing: same skill range mult as combat.
+	var r: float = float(tdef.get("range", 3.0)) * _skill_range_mult_for_def(tdef)
 	if not high_ground_cells.is_empty() and not high_ground_cells.has(cell):
 		return r * FLAT_RANGE_MULT
 	return r
@@ -6890,32 +5451,8 @@ func _on_click(screen_pos: Vector2) -> void:
 	var ground: Vector3 = _ray_to_ground(screen_pos)
 	if ground == Vector3.INF:
 		return
-	# 3D NPCs first (works for mouse AND touch — taps arrive here via
-	# emulate_mouse_from_touch): the well is always clickable, the
-	# merchant only while he is present. A click toggles the panel and
-	# cancels placement; the panel never opens by itself.
-	# M5: click radii match the new plazas (well plaza r 2.6,
-	# merchant stall r 2.6) instead of the bare objects.
-	if _well_node != null and _well_node.visible and ground.distance_to(_well_pos) < 2.6:
-		_cancel_placing()
-		if _well_panel != null:
-			_well_panel.visible = not _well_panel.visible
-			if _well_panel.visible:
-				sound.play("click")
-		return
-	if _merchant_state == 2 and _merchant_root != null and ground.distance_to(_merchant_root.position) < 2.2:
-		_cancel_placing()
-		if _merchant_panel != null:
-			_merchant_panel.visible = not _merchant_panel.visible
-			if _merchant_panel.visible:
-				sound.play("click")
-		return
-	# M5: tapping the empty stall (he is away) says when he comes
-	# back — the stall is a landmark now, so a tap on it should
-	# answer instead of silently doing nothing.
-	if _merchant_state != 2 and _merchant_stall != null and ground.distance_to(_merchant_spot) < 2.6:
-		_show_message("어둠의 상인은 웨이브가 끝나면 찾아옵니다")
-		return
+	# (Lucky Defense: the well / merchant 3D objects are gone —
+	# clicks here only ever touch slots and towers now.)
 	var cell: Vector2i = world_to_cell(ground)
 	# S6 sealed slot: clicking it (while not placing a tower) spends
 	# mana to break the rockfall open. Placing on it stays blocked.
@@ -6933,22 +5470,13 @@ func _on_click(screen_pos: Vector2) -> void:
 	if not placing_def.is_empty():
 		_place_tower_at(cell)
 		return
-	# Clicked empty ground: deselect (and close any NPC panel).
+	# Clicked empty ground: deselect.
 	_deselect()
-	if _merchant_panel != null:
-		_merchant_panel.visible = false
-	if _well_panel != null:
-		_well_panel.visible = false
-
-
 func _on_start_wave_pressed() -> void:
 	if phase != "prep":
 		return
 	sound.play("click")
-	var bonus: int = mini(8, 2 * int(prep_time_left / 5.0))
-	start_wave(bonus)
-
-
+	start_wave()
 # ---------------------------------------------------------------- headless smoke-test helpers
 
 ## Fast-forwards the battle for testing: places starter towers and
@@ -7025,24 +5553,39 @@ func _est_visible(n: Node3D, in_tree: bool) -> bool:
 	return n.visible
 
 
+## Fast-forwards the battle for testing: places unlocked
+## build-list towers and auto-starts waves. Returns a stats
+## dictionary. When nothing is unlocked (fresh save — the
+## contract default), the six T1 tree towers are granted
+## IN-MEMORY ONLY for the test run (never saved): without them
+## no wave could ever be played, and the smoke test could not
+## exercise combat at all. Real play still starts locked —
+## see the FRESH-SAVE GAP note in the Lucky Defense block.
 func debug_simulate() -> Dictionary:
-	# Place 3 summoned towers on the first free slots.
-	for i in range(3):
-		if mana < int(data.balance.get("summonCost", 30)):
+	if _build_list.is_empty():
+		_debug_grant_tier1()
+	# Place one of each unlocked tower (capacity 1 each at Lv 0),
+	# up to 3 towers, on the first free slots.
+	var placed_n: int = 0
+	for entry in _build_list.duplicate():
+		if placed_n >= 3:
 			break
-		_on_summon_pressed()
-		if bench.is_empty():
-			break
-		placing_def = bench[0]
+		var tid: String = str(entry.get("tower_id", ""))
+		if _build_remaining(tid) <= 0:
+			continue
+		placing_def = entry.get("def", {})
+		_build_placing = true
+		_build_selected_id = tid
 		for y in range(rows):
-			var placed: bool = false
+			var done: bool = false
 			for x in range(cols):
 				var cell: Vector2i = Vector2i(x, y)
 				if is_slot_cell(cell) and not field.has(cell):
-					_place_tower_at(cell)
-					placed = true
-					break
-			if placed:
+					if _place_tower_at(cell):
+						placed_n += 1
+						done = true
+						break
+			if done:
 				break
-		_cancel_placing()
-	return {"mana": mana, "bench": _bench_total_count(), "field": field.size(), "wave": wave_index, "phase": phase}
+	_cancel_placing()
+	return {"mana": mana, "bench": 0, "field": field.size(), "wave": wave_index, "phase": phase, "gold": gold, "evolution_stones": evolution_stones}

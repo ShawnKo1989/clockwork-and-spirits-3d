@@ -1,12 +1,16 @@
 extends Node
-## PHASE2_PROBE (2026-12-01): Phase 2 mechanics + UI.
+## PHASE2_PROBE (2026-12-01, revised 2026-12-02 for Lucky Defense):
+## Phase 2 mechanics + UI.
 ## Covers: splash falloff + flying exclusion, zone damage + flying
 ## exclusion + whole-field zone, summon spawn/cap/cooldown, curse,
 ## defenseDown, maxHpPct/bossMaxHpPct, execute, self-accel (via data),
 ## timeStop (not reduced by controlResist), controlResist duration
 ## reduction, burn stacks (결-36), floater sizes 40/56, info-panel
-## stats text, fusion hiding (no recipe in the panel), battle recipe
-## book (rows + reveal rule), grade field + grade colors.
+## stats text, grade field + grade colors.
+## REMOVED 2026-12-02 (Lucky Defense: fusion, bench, recipe book gone):
+## the fusion-hiding block, the battle recipe book block, and the
+## bench assignment in _place(). The summon section stays: _try_summon
+## is a tower passive (3-F), not the removed summon button.
 ## Exits 0 on PHASE2_PROBE_OK, 1 on any failure.
 
 var _battle: Battle = null
@@ -60,7 +64,6 @@ func _new_enemy(pos: Vector3, flying: bool = false) -> Enemy:
 
 func _place(tid: String) -> Tower:
 	var tdef: Dictionary = _battle.data.tower(tid)
-	_battle.bench = [tdef]
 	_battle.placing_def = tdef
 	for y in range(_battle.rows):
 		for x in range(_battle.cols):
@@ -79,19 +82,6 @@ func _count_labels(node: Node, text: String) -> int:
 		n += 1
 	for ch in node.get_children():
 		n += _count_labels(ch, text)
-	return n
-
-
-## Unrevealed recipe results show the pre-rendered "???" name texture
-## (n-unknown-b.png), not a Label — count those TextureRects.
-func _count_unknown_textures(node: Node) -> int:
-	var n: int = 0
-	if node is TextureRect:
-		var tex: Texture2D = (node as TextureRect).texture
-		if tex != null and "n-unknown" in tex.resource_path:
-			n += 1
-	for ch in node.get_children():
-		n += _count_unknown_textures(ch)
 	return n
 
 
@@ -240,44 +230,16 @@ func _run_all() -> void:
 	_check((fl2["node"] as Label3D).font_size == 56, "floater crit font_size 56 (was 88)")
 	fe.queue_free()
 
-	# ---- Field tower: grade-colored name + fusion hiding. ----
+	# ---- Field tower: grade-colored name + info-panel stats. ----
+	# (Fusion was removed 2026-12-02 Lucky Defense: no _fusion_box.)
 	var tower1a: Tower = _place("1-A")
 	_check(tower1a != null, "placed 1-A on the field")
 	if tower1a != null:
 		var gc: Color = DesignTokens.grade_color_for(data.tower("1-A"))
 		var lm: Color = tower1a._label.modulate
 		_check(is_equal_approx(lm.r, gc.r) and is_equal_approx(lm.g, gc.g) and is_equal_approx(lm.b, gc.b) and is_equal_approx(lm.a, 0.9), "field tower name label uses grade color (커먼 #C0C0C0, alpha 0.9)")
-		_battle.bench = [data.tower("1-G")]
 		_battle._select_tower(tower1a)
 		_check("공격력 7.7" in _battle._select_stats.text, "info panel shows 1-A stats via helper")
-		var fusion_btns: Array = []
-		for ch in _battle._fusion_box.get_children():
-			if ch is Button:
-				fusion_btns.append(ch)
-		_check(fusion_btns.size() >= 2, "fusion buttons for 1-A: 2-A + 2-J (got %d)" % fusion_btns.size())
-		var hidden_ok: bool = true
-		var found_2j: bool = false
-		for b in fusion_btns:
-			var t: String = (b as Button).text
-			if "(" in t or "강철 톱니" in t or "녹슨 태엽" in t:
-				hidden_ok = false
-			if t == "융합 → 톱니 분쇄기":
-				found_2j = true
-		_check(hidden_ok, "fusion buttons show NO recipe/ingredients (no parentheses, no ingredient names)")
-		_check(found_2j, "2-J fusion button reads exactly '융합 → 톱니 분쇄기' (1-G in bench, available)")
-
-	# ---- Battle recipe book. ----
-	_battle.discovered_recipes["2-J"] = true
-	_check(not _battle._recipe_panel.visible, "recipe book hidden before opening")
-	_battle._open_battle_recipe_book()
-	_check(_battle._recipe_panel.visible, "recipe book opens from 조합식 button")
-	var expected_rows: int = 0
-	for r in data.recipes:
-		if str(data.tower(str(r.get("resultId", ""))).get("status", "")) != "proposed":
-			expected_rows += 1
-	_check(_battle._recipe_vbox.get_child_count() == expected_rows, "recipe book rows = %d non-proposed recipes (got %d)" % [expected_rows, _battle._recipe_vbox.get_child_count()])
-	_check(_count_unknown_textures(_battle._recipe_vbox) == expected_rows - 1, "reveal rule: only discovered 2-J shown, rest '???' texture (%d of %d)" % [_count_unknown_textures(_battle._recipe_vbox), expected_rows])
-	_battle._recipe_panel.visible = false
 
 	# ---- Splash: linear falloff 100%->50%, flying excluded, primary excluded. ----
 	var splash_def: Dictionary = {"splashRadius": 1.8, "damageType": "physical", "critChance": 0.0, "statusEffects": []}

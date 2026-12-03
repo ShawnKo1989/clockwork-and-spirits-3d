@@ -250,7 +250,8 @@ func _run_checks() -> void:
 	var buttons: Array = _collect_buttons(lobby)
 	var btn_text: String = " | ".join(buttons)
 	_check(not btn_text.contains("광고"), "no ad button (got: %s)" % btn_text)
-	_check(btn_text.contains("조합식"), "recipe button present (조합식)")
+	_check(not btn_text.contains("조합식"), "no recipe button (조합식 absent — old system dropped 2026-12-02)")
+	_check(btn_text.contains("스킬창"), "skill button present (스킬창)")
 	_check(btn_text.contains("타워 도감"), "gallery button present (타워 도감)")
 	_check(btn_text.contains("출전"), "launch button present (출전)")
 
@@ -1057,50 +1058,56 @@ func _run_scrollbar_checks(lobby: Control) -> void:
 		await get_tree().process_frame
 	_check(g_overlay != null and not g_overlay.visible, "scrollbar: gallery 닫기 path still closes the overlay")
 
-	# --- Recipe book (unchanged 닫기, same scrollbar fix).
-	if lobby.has_method("_open_recipe_book"):
-		lobby.call("_open_recipe_book")
+	# --- Skill tree (2026-12-02, Lucky Defense): replaces the
+	# removed recipe book in this slot — the recipe button is gone
+	# (old system dropped), 스킬창 opens the skill tree instead.
+	# Same dark-plaque 닫기, and the 3400x960 tree scrolls both
+	# ways (scrollbars AUTO).
+	if lobby.has_method("_open_skill_tree"):
+		lobby.call("_open_skill_tree")
 		await get_tree().process_frame
 		await get_tree().process_frame
 	else:
-		_failures.append("scrollbar: lobby has no _open_recipe_book method")
-		print("[FAIL] scrollbar: lobby has no _open_recipe_book method")
+		_failures.append("scrollbar: lobby has no _open_skill_tree method")
+		print("[FAIL] scrollbar: lobby has no _open_skill_tree method")
 		return
-	var r_overlay: Control = lobby.get("_recipe_overlay")
-	_check(r_overlay != null and r_overlay.visible, "scrollbar: recipe overlay open")
-	var r_scroll: ScrollContainer = (lobby.get("_recipe_vbox") as VBoxContainer).get_parent() as ScrollContainer
-	_check(r_scroll != null, "scrollbar: recipe ScrollContainer found (vbox parent)")
-	if r_scroll == null:
+	var s_overlay: Control = lobby.get("_skill_overlay")
+	_check(s_overlay != null and s_overlay.visible, "scrollbar: skill overlay open")
+	var s_view: Control = lobby.get("_skill_view")
+	_check(s_view != null, "scrollbar: skill view exists")
+	var s_scroll: ScrollContainer = s_view.get_parent() as ScrollContainer if s_view != null else null
+	_check(s_scroll != null, "scrollbar: skill ScrollContainer found (view parent)")
+	if s_scroll == null:
 		return
-	_check(r_scroll.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_SHOW_NEVER, "scrollbar: recipe vertical_scroll_mode is SHOW_NEVER (got %d)" % r_scroll.vertical_scroll_mode)
-	_check(r_scroll.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED, "scrollbar: recipe horizontal_scroll_mode stays DISABLED")
-	_check(not r_scroll.get_v_scroll_bar().visible, "scrollbar: recipe VScrollBar node is hidden (bar never renders)")
-	_check(not r_scroll.get_h_scroll_bar().visible, "scrollbar: recipe HScrollBar node is hidden")
-	var r_bar: VScrollBar = r_scroll.get_v_scroll_bar()
-	_check(r_bar.max_value > r_bar.page, "scrollbar: recipe content overflows (max %.0f > page %.0f) — scroll test is real" % [r_bar.max_value, r_bar.page])
-	var r_before: float = r_scroll.scroll_vertical
-	_check(r_before == 0.0, "scrollbar: recipe starts at scroll_vertical 0 (got %.1f)" % r_before)
-	await _wheel(r_scroll, true, 5)
-	var r_down: float = r_scroll.scroll_vertical
-	print("[scrollbar] recipe wheel-down: %.1f -> %.1f" % [r_before, r_down])
-	_check(r_down > r_before, "scrollbar: recipe wheel-down moves content (%.1f -> %.1f)" % [r_before, r_down])
-	await _wheel(r_scroll, false, 5)
-	var r_up: float = r_scroll.scroll_vertical
-	print("[scrollbar] recipe wheel-up: %.1f -> %.1f" % [r_down, r_up])
-	_check(r_up < r_down, "scrollbar: recipe wheel-up moves content back (%.1f -> %.1f)" % [r_down, r_up])
-	_check(r_up <= 0.5, "scrollbar: recipe wheel-up returns to the top (got %.1f)" % r_up)
-	# Mouse-drag: same engine rule as the gallery (see the note
-	# above) — not asserted; wheel is the desktop scroll gesture.
-	# Recipe 닫기 unchanged: still the dark plaque, same size as
-	# the gallery's (same builder, same text, same font).
-	var r_close: Button = _find_button(r_overlay, "닫기")
-	_check_dark_plaque(r_close, "recipe")
-	if r_close != null and g_close != null:
-		_check(r_close.size == g_close.size, "scrollbar: recipe 닫기 and gallery 닫기 are the same size (%s vs %s)" % [str(r_close.size), str(g_close.size)])
-	if lobby.has_method("_close_recipe_book"):
-		lobby.call("_close_recipe_book")
+	_check(s_scroll.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_AUTO, "scrollbar: skill horizontal_scroll_mode is AUTO (got %d)" % s_scroll.horizontal_scroll_mode)
+	_check(s_scroll.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_AUTO, "scrollbar: skill vertical_scroll_mode is AUTO (got %d)" % s_scroll.vertical_scroll_mode)
+	var s_hbar: HScrollBar = s_scroll.get_h_scroll_bar()
+	_check(s_hbar.max_value > s_hbar.page, "scrollbar: skill content overflows horizontally (max %.0f > page %.0f) — scroll test is real" % [s_hbar.max_value, s_hbar.page])
+	var s_vbar: VScrollBar = s_scroll.get_v_scroll_bar()
+	_check(s_vbar.max_value > s_vbar.page, "scrollbar: skill content overflows vertically (max %.0f > page %.0f)" % [s_vbar.max_value, s_vbar.page])
+	var s_before: float = s_scroll.scroll_vertical
+	_check(s_before == 0.0, "scrollbar: skill starts at scroll_vertical 0 (got %.1f)" % s_before)
+	await _wheel(s_scroll, true, 5)
+	var s_down: float = s_scroll.scroll_vertical
+	print("[scrollbar] skill wheel-down: %.1f -> %.1f" % [s_before, s_down])
+	_check(s_down > s_before, "scrollbar: skill wheel-down moves content (%.1f -> %.1f)" % [s_before, s_down])
+	await _wheel(s_scroll, false, 5)
+	var s_up: float = s_scroll.scroll_vertical
+	print("[scrollbar] skill wheel-up: %.1f -> %.1f" % [s_down, s_up])
+	_check(s_up < s_down, "scrollbar: skill wheel-up moves content back (%.1f -> %.1f)" % [s_down, s_up])
+	# Wheel steps are ~24px and down/up are not exactly symmetric
+	# (119 -> 6.0 after 5+5), so "back to the top" allows less
+	# than one step of residue instead of the gallery's 0.5.
+	_check(s_up <= 10.0, "scrollbar: skill wheel-up returns to (near) the top (got %.1f)" % s_up)
+	# Skill 닫기: the same dark plaque as the gallery's.
+	var s_close: Button = _find_button(s_overlay, "닫기")
+	_check_dark_plaque(s_close, "skill")
+	if s_close != null and g_close != null:
+		_check(s_close.size == g_close.size, "scrollbar: skill 닫기 and gallery 닫기 are the same size (%s vs %s)" % [str(s_close.size), str(g_close.size)])
+	if lobby.has_method("_close_skill_tree"):
+		lobby.call("_close_skill_tree")
 		await get_tree().process_frame
-	_check(r_overlay != null and not r_overlay.visible, "scrollbar: recipe overlay left closed after checks")
+	_check(s_overlay != null and not s_overlay.visible, "scrollbar: skill overlay left closed after checks")
 
 
 ## Dark-plaque style assertions for a 닫기 button: dark warm bg,

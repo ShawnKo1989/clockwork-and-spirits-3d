@@ -3,7 +3,7 @@ extends Control
 ## Core lives bar (HUD 2026-12-01): sits just above the bottom bar,
 ## centered, slightly overlapping its top edge. Dark navy + brass.
 ## Lives are shown as HP: 1 life = 50 HP, 20 lives = 1000 max.
-## Left plaque: prep countdown ("준비 N초") / "전투 중".
+## Left plaque: build phase ("건설 중") / ready ("준비 완료") / "전투 중".
 ## Center: "체력 P% · HP / 1000" + a red-to-gold gradient gauge.
 ## Right plaque: "업그레이드" (visual plaque, no action yet).
 ## Top: a glowing teal pseudo-rune strip + a center gear emblem
@@ -78,7 +78,13 @@ func set_state(p_lives: int, p_max: int, p_prep: float, p_phase: String) -> void
 func _update_texts() -> void:
 	if _prep_label != null:
 		if phase == "prep":
-			_prep_label.text = "준비 %d초" % maxi(0, int(ceil(prep_left)))
+			# Lucky Defense: no prep timer — -1 = build phase, 0 = ready.
+			if prep_left < 0.0:
+				_prep_label.text = "건설 중"
+			elif prep_left <= 0.0:
+				_prep_label.text = "준비 완료"
+			else:
+				_prep_label.text = "준비 %d초" % maxi(0, int(ceil(prep_left)))
 		elif phase == "fighting":
 			_prep_label.text = "전투 중"
 		else:

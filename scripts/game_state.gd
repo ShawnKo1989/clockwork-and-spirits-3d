@@ -23,6 +23,19 @@ var obtained_towers: Dictionary = {} # towerId -> true (summoned or fused at lea
 ## new game (non-carryover stage launch) resets them to 0. Battle
 ## keeps the live copy and syncs it here on every purchase.
 var tier_upgrades: Dictionary = {"attack": [0, 0, 0, 0, 0, 0], "speed": [0, 0, 0, 0, 0, 0]}
+## Lucky Defense skill tree (2026-12-02, worker A). Saved under the
+## "skill_tree" key: {"unlocked": [tower ids], "upgrades": {tower id:
+## {"power": 0..3, "middle": 0..3, "capacity": 0..3}},
+## "evolution_stones": int, "gold": int}. Old saves lack the key ->
+## defaults (nothing unlocked, 0 gold, 0 stones). Rules live in
+## SkillTreeData (data/skill_tree.json is the shared contract).
+## Gold is the lobby meta currency (per-kill income is the combat
+## worker's job — see SkillTreeData.GOLD_PER_KILL); evolution
+## stones come from boss kills (mid boss 1, final boss 2).
+var skill_unlocked: Dictionary = {} # towerId -> true
+var skill_upgrades: Dictionary = {} # towerId -> {"power": int, "middle": int, "capacity": int}
+var evolution_stones: int = 0
+var gold: int = 0
 var selected_stage: String = "stage-1"
 var start_with_carryover: bool = false
 ## Settings (2026-11-26, ch. 33): split audio + HP-bar flags. These are
@@ -69,6 +82,11 @@ func load_save() -> void:
 	sfx_on = true
 	show_enemy_hp_bars = true
 	tier_upgrades = {"attack": [0, 0, 0, 0, 0, 0], "speed": [0, 0, 0, 0, 0, 0]}
+	# Skill tree (2026-12-02): old saves lack the key -> defaults.
+	skill_unlocked = {}
+	skill_upgrades = {}
+	evolution_stones = 0
+	gold = 0
 	if not FileAccess.file_exists(SAVE_PATH):
 		return
 	var text: String = FileAccess.get_file_as_string(SAVE_PATH)
@@ -110,6 +128,17 @@ func load_save() -> void:
 	show_enemy_hp_bars = bool(d.get("show_enemy_hp_bars", true))
 	# Tier upgrades (2026-11-26): old saves lack the key -> all 0.
 	tier_upgrades = _normalize_tier_upgrades(d.get("tierUpgrades", {}))
+	# Skill tree (2026-12-02): old saves lack the key -> defaults
+	# (nothing unlocked, 0 gold, 0 stones); corrupt values are
+	# clamped by _normalize_skill_tree, never crash.
+	var st: Variant = d.get("skill_tree", {})
+	if st is Dictionary:
+		skill_unlocked = {}
+		for tid in (st as Dictionary).get("unlocked", []):
+			skill_unlocked[str(tid)] = true
+		skill_upgrades = _normalize_skill_upgrades((st as Dictionary).get("upgrades", {}))
+		evolution_stones = maxi(0, int((st as Dictionary).get("evolution_stones", 0)))
+		gold = maxi(0, int((st as Dictionary).get("gold", 0)))
 
 
 func save_game() -> void:
@@ -126,6 +155,7 @@ func save_game() -> void:
 		# Legacy mirror for old builds: true iff both audio flags off.
 		"muted": muted,
 		"tierUpgrades": tier_upgrades,
+		"skill_tree": skill_tree_dict(),
 	}
 	var f: FileAccess = FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f == null:
@@ -228,3 +258,182 @@ func _normalize_tier_upgrades(v: Variant) -> Dictionary:
 					norm.append(maxi(0, int(arr[i])) if i < arr.size() else 0)
 				out[track] = norm
 	return out
+
+
+# ---------------------------------------------------------------- skill tree
+# Lucky Defense (2026-12-02, worker A). The lobby overlay and the
+# combat worker (battle.gd) both read these helpers — never the raw
+# dicts. Node ids are tower ids (SkillTreeData: "1-A", plus the
+# "NEW*" keys for the 8 towers not in towers.json yet).
+
+## Serializable skill-tree state (the "skill_tree" save key).
+func skill_tree_dict() -> Dictionary:
+	var unlocked: Array = skill_unlocked.keys()
+	unlocked.sort()
+	return {
+		"unlocked": unlocked,
+		"upgrades": skill_upgrades.duplicate(true),
+		"evolution_stones": evolution_stones,
+		"gold": gold,
+	}
+
+
+## Normalize saved upgrades: {tower id -> {power/middle/capacity:
+## 0..3}} — unknown towers/tracks are dropped, levels clamped.
+func _normalize_skill_upgrades(v: Variant) -> Dictionary:
+	var out: Dictionary = {}
+	if not (v is Dictionary):
+		return out
+	for tid in (v as Dictionary).keys():
+		var entry: Variant = (v as Dictionary)[tid]
+		if not (entry is Dictionary):
+			continue
+		var norm: Dictionary = {}
+		for track in SkillTreeData.TRACKS:
+			norm[track] = clampi(int((entry as Dictionary).get(track, 0)), 0, SkillTreeData.UPGRADE_MAX_LEVEL)
+		out[str(tid)] = norm
+	return out
+
+
+func is_tower_unlocked(tower_id: String) -> bool:
+	return skill_unlocked.has(tower_id)
+
+
+## Upgrade level (0..3) of one track of one node; 0 when locked or
+## never upgraded. Track keys: "power" / "middle" / "capacity".
+func skill_upgrade_level(tower_id: String, track: String) -> int:
+	var entry: Variant = skill_upgrades.get(tower_id, {})
+	if entry is Dictionary:
+		return clampi(int((entry as Dictionary).get(track, 0)), 0, SkillTreeData.UPGRADE_MAX_LEVEL)
+	return 0
+
+
+## A node is COMPLETED when unlocked AND all 3 tracks are 3/3.
+## Only a completed node unlocks the next node in its lane.
+func is_node_completed(tower_id: String) -> bool:
+	if not is_tower_unlocked(tower_id):
+		return false
+	for track in SkillTreeData.TRACKS:
+		if skill_upgrade_level(tower_id, track) < SkillTreeData.UPGRADE_MAX_LEVEL:
+			return false
+	return true
+
+
+## Node state for the UI: "locked" (a prereq is not completed),
+## "available" (all prereqs completed, not unlocked yet),
+## "unlocked" (unlocked, tracks unfinished), "completed".
+func node_status(tower_id: String) -> String:
+	if is_node_completed(tower_id):
+		return "completed"
+	if is_tower_unlocked(tower_id):
+		return "unlocked"
+	for pre in SkillTreeData.prereqs_for(tower_id):
+		if not is_node_completed(str(pre)):
+			return "locked"
+	return "available"
+
+
+func can_unlock_tower(tower_id: String) -> bool:
+	if tower_id.is_empty() or is_tower_unlocked(tower_id):
+		return false
+	if node_status(tower_id) != "available":
+		return false
+	return evolution_stones >= SkillTreeData.UNLOCK_COST_EVOLUTION_STONES
+
+
+## Unlock a node: spends 1 evolution stone. Returns false when the
+## prereqs are not completed or there are not enough stones.
+func unlock_tower(tower_id: String) -> bool:
+	if not can_unlock_tower(tower_id):
+		return false
+	evolution_stones -= SkillTreeData.UNLOCK_COST_EVOLUTION_STONES
+	skill_unlocked[tower_id] = true
+	save_game()
+	return true
+
+
+## Gold cost of the NEXT level of one track (0 when already maxed
+## or the node is locked). Level n cost = round(base[tier] *
+## 1.2^(n-1)); base T1..T5 = 30/50/80/120/180.
+func upgrade_cost_for(tower_id: String, track: String) -> int:
+	if not is_tower_unlocked(tower_id):
+		return 0
+	var level: int = skill_upgrade_level(tower_id, track)
+	if level >= SkillTreeData.UPGRADE_MAX_LEVEL:
+		return 0
+	return SkillTreeData.upgrade_cost(SkillTreeData.tier_for(tower_id), level + 1)
+
+
+func can_upgrade_track(tower_id: String, track: String) -> bool:
+	if not is_tower_unlocked(tower_id):
+		return false
+	if skill_upgrade_level(tower_id, track) >= SkillTreeData.UPGRADE_MAX_LEVEL:
+		return false
+	return gold >= upgrade_cost_for(tower_id, track)
+
+
+## Buy one upgrade level (gold only — upgrades never need evolution
+## stones). Returns false when locked, maxed, or not enough gold.
+func upgrade_track(tower_id: String, track: String) -> bool:
+	if not can_upgrade_track(tower_id, track):
+		return false
+	gold -= upgrade_cost_for(tower_id, track)
+	var entry: Dictionary = (skill_upgrades.get(tower_id, {}) as Dictionary).duplicate()
+	for t in SkillTreeData.TRACKS:
+		entry[t] = skill_upgrade_level(tower_id, str(t))
+	entry[track] = skill_upgrade_level(tower_id, track) + 1
+	skill_upgrades[tower_id] = entry
+	save_game()
+	return true
+
+
+## Max buildable units of a tower: 0 when locked, else the capacity
+## track (Lv 0 -> 1, Lv 1 -> 2, Lv 2/3 -> 3). Battle reads this at
+## build time (construction is only open before the start button).
+func tower_max_units(tower_id: String) -> int:
+	if not is_tower_unlocked(tower_id):
+		return 0
+	var cap: int = skill_upgrade_level(tower_id, SkillTreeData.TRACK_CAPACITY)
+	return int(SkillTreeData.CAPACITY_MAX_UNITS[clampi(cap, 0, SkillTreeData.UPGRADE_MAX_LEVEL)])
+
+
+## Stat multipliers from upgrades (temporary +10%/level each).
+## Damage uses the power track; attack speed / range use the middle
+## track, but only the one that matches the node's middle_track
+## (attack_speed lanes: 태엽 + 번개; attack_range: the rest).
+func tower_damage_mult(tower_id: String) -> float:
+	if not is_tower_unlocked(tower_id):
+		return 1.0
+	return 1.0 + SkillTreeData.POWER_DAMAGE_PER_LEVEL * float(skill_upgrade_level(tower_id, SkillTreeData.TRACK_POWER))
+
+
+func tower_attack_speed_mult(tower_id: String) -> float:
+	if not is_tower_unlocked(tower_id):
+		return 1.0
+	if SkillTreeData.middle_track_for(tower_id) != "attack_speed":
+		return 1.0
+	return 1.0 + SkillTreeData.MIDDLE_STAT_PER_LEVEL * float(skill_upgrade_level(tower_id, SkillTreeData.TRACK_MIDDLE))
+
+
+func tower_range_mult(tower_id: String) -> float:
+	if not is_tower_unlocked(tower_id):
+		return 1.0
+	if SkillTreeData.middle_track_for(tower_id) != "attack_range":
+		return 1.0
+	return 1.0 + SkillTreeData.MIDDLE_STAT_PER_LEVEL * float(skill_upgrade_level(tower_id, SkillTreeData.TRACK_MIDDLE))
+
+
+## Currency income (called from battle on kill / boss kill — the
+## combat worker wires the calls; these only add and save).
+func add_gold(amount: int) -> void:
+	if amount <= 0:
+		return
+	gold += amount
+	save_game()
+
+
+func add_evolution_stones(amount: int) -> void:
+	if amount <= 0:
+		return
+	evolution_stones += amount
+	save_game()

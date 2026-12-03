@@ -1,9 +1,10 @@
 extends Node
-## Headless smoke test for M0/M1.
+## Headless smoke test for M0/M1 (Lucky Defense, 2026-12-02).
 ## Run: godot --headless --path <project> res://tests/smoke_test.tscn
 ## Checks: data loads + validates, Stage 1 path is continuous,
-## the battle scene instantiates, towers can be summoned/placed,
-## wave 1 spawns and clears in fast-forward, no crash.
+## the battle scene instantiates, the build list shows unlocked
+## towers, capacity is enforced, the start button closes build,
+## wave 1-2 spawn and clear in fast-forward, no crash.
 ## Prints SMOKE_TEST_OK on success, SMOKE_TEST_FAIL otherwise.
 
 var _failures: Array = []
@@ -53,7 +54,7 @@ func _ready() -> void:
 	var t1: Array = data.tier1_ids()
 	_check(t1.size() == 8, "8 tier-1 towers (got %d)" % t1.size())
 	var recipes: Array = data.recipes_with_ingredient("1-A")
-	_check(recipes.size() >= 3, "1-A has fusion recipes (got %d)" % recipes.size())
+	_check(recipes.size() >= 3, "1-A has fusion recipes in data (legacy data, unused in battle) (got %d)" % recipes.size())
 	var s1waves: Array = data.waves_for_stage("stage-1")
 	_check(s1waves.size() == 10, "stage 1 has 10 waves (got %d)" % s1waves.size())
 
@@ -76,11 +77,45 @@ func _process(_delta: float) -> void:
 			_check(_battle.field.is_empty(), "field starts empty")
 			_check(_battle.mana == 105, "start mana 105 (got %d)" % _battle.mana)
 			_check(_battle.lives == 20, "start lives 20 (got %d)" % _battle.lives)
+			# Build phase (Lucky Defense): the list shows unlocked
+			# towers only. On a fresh save nothing is unlocked, so the
+			# test-only T1 grant fills the list (never saved).
+			if _battle._build_list.is_empty():
+				_battle._debug_grant_tier1()
+			_check(not _battle._build_list.is_empty(), "build list non-empty (got %d entries)" % _battle._build_list.size())
+			var list_defs_ok: bool = true
+			for e in _battle._build_list:
+				if (e.get("def", {}) as Dictionary).is_empty():
+					list_defs_ok = false
+			_check(list_defs_ok, "every build-list entry has a tower def")
+			_check(not _battle._build_closed, "build open before start")
+			# Capacity: the first entry at Lv 0 allows exactly 1 unit.
+			var cap_tid: String = str(_battle._build_list[0].get("tower_id", ""))
+			var cap_max: int = _battle._build_capacity_of(cap_tid)
+			_check(cap_max >= 1, "first entry capacity >= 1 (got %d for %s)" % [cap_max, cap_tid])
+			while _battle._build_remaining(cap_tid) > 0:
+				_battle._on_build_card_pressed(cap_tid)
+				var placed_cap: bool = false
+				for y in range(_battle.rows):
+					for x in range(_battle.cols):
+						var cell: Vector2i = Vector2i(x, y)
+						if _battle.is_slot_cell(cell) and not _battle.field.has(cell):
+							if _battle._place_tower_at(cell):
+								placed_cap = true
+								break
+					if placed_cap:
+						break
+				if not placed_cap:
+					break
+			_check(_battle._field_count_of(cap_tid) == cap_max, "capacity reached: %d x %s on field" % [cap_max, cap_tid])
+			_check(_battle._build_remaining(cap_tid) == 0, "no remaining capacity for %s" % cap_tid)
+			_battle._on_build_card_pressed(cap_tid)
+			_check(_battle.placing_def.is_empty(), "card press at capacity refuses (nothing armed)")
 			var sim: Dictionary = _battle.debug_simulate()
 			_check(int(sim["field"]) >= 1, "towers placed (got %d)" % int(sim["field"]))
-			_check(int(sim["mana"]) < 105, "mana spent on summons (now %d)" % int(sim["mana"]))
 			_check(_battle.phase == "prep", "phase is prep before wave start")
 			_battle.start_wave(0)
+			_check(_battle._build_closed, "start button closes build")
 			_check(_battle.phase == "fighting", "wave 1 started")
 			_check(_battle.wave_index == 1, "wave index 1")
 			Engine.time_scale = 8.0
@@ -95,6 +130,7 @@ func _process(_delta: float) -> void:
 				Engine.time_scale = 1.0
 				_check(_battle.phase == "prep", "wave 1 cleared, back to prep (phase=%s, wave=%d, lives=%d, kills=%d)" % [_battle.phase, _battle.wave_index, _battle.lives, _battle.kills])
 				_check(_battle.kills > 0, "enemies killed in wave 1 (got %d)" % _battle.kills)
+				_check(_battle.gold > 0, "kill gold earned in wave 1 (gold=%d)" % _battle.gold)
 				_check(_battle.lives == 20, "no lives lost in wave 1 (lives=%d)" % _battle.lives)
 				_step = 3
 			elif _frames > 60 * 180:
@@ -102,39 +138,51 @@ func _process(_delta: float) -> void:
 				_check(false, "wave 1 did not finish in 180s of frames (phase=%s, enemies=%d, lives=%d)" % [_battle.phase, _battle.enemies.size(), _battle.lives])
 				_finish()
 		3:
-			# Fusion: force two 1-A towers into the bench, place them,
-			# fuse the first into 2-A in place.
+			# Lucky Defense: build stays closed after wave 1; the
+			# card refuses, a build placement is refused, and the
+			# removed systems have no methods left.
 			var b: Battle = _battle
-			b.bench.append(b.data.tower("1-A"))
-			b.bench.append(b.data.tower("1-A"))
-			var placed: Array = []
-			for i in range(2):
-				b.placing_def = b.bench[b.bench.size() - 1]
-				var done: bool = false
+			_check(b._build_closed, "build still closed after wave 1")
+			b._on_build_card_pressed(str(b._build_list[0].get("tower_id", "")))
+			_check(b.placing_def.is_empty(), "card press after start refuses")
+			b.placing_def = b.data.tower("1-A")
+			b._build_placing = true
+			b._build_selected_id = "1-A"
+			var free_cell: Vector2i = Vector2i(-1, -1)
+			for y in range(b.rows):
+				for x in range(b.cols):
+					var cell: Vector2i = Vector2i(x, y)
+					if b.is_slot_cell(cell) and not b.field.has(cell):
+						free_cell = cell
+						break
+				if free_cell != Vector2i(-1, -1):
+					break
+			_check(free_cell != Vector2i(-1, -1), "a free slot exists for the refused-placement check")
+			_check(not b._place_tower_at(free_cell), "placement refused after start")
+			b._cancel_placing()
+			_check(not b.has_method("_on_summon_pressed"), "no summon button handler")
+			_check(not b.has_method("_fuse_selected"), "no fusion handler")
+			_check(not b.has_method("_roll_merchant"), "no merchant roll")
+			_check(not b.has_method("_on_well_bet"), "no well bet handler")
+			_check(not b.has_method("_open_battle_recipe_book"), "no battle recipe book")
+			_check(not b.has_method("_build_well"), "no well builder")
+			_check(not b.has_method("_build_merchant"), "no merchant builder")
+			_check(b.gold > 0, "gold survived wave 1 (gold=%d)" % b.gold)
+			# Wave 2 (fast enemies with dodge) must also clear: top
+			# the field up to ~6 towers via direct test placement.
+			for extra in ["2-A", "2-A"]:
+				b.placing_def = b.data.tower(extra)
+				var done2: bool = false
 				for y in range(b.rows):
 					for x in range(b.cols):
-						var cell: Vector2i = Vector2i(x, y)
-						if b.is_slot_cell(cell) and not b.field.has(cell):
-							if b._place_tower_at(cell):
-								placed.append(cell)
-								done = true
+						var cell2: Vector2i = Vector2i(x, y)
+						if b.is_slot_cell(cell2) and not b.field.has(cell2):
+							if b._place_tower_at(cell2):
+								done2 = true
 								break
-					if done:
+					if done2:
 						break
 				b._cancel_placing()
-			_check(placed.size() == 2, "two 1-A towers placed for fusion (got %d)" % placed.size())
-			var anchor: Tower = b.field[placed[0]]
-			b._select_tower(anchor)
-			var recipe_2a: Dictionary = {}
-			for r in b.data.recipes_with_ingredient("1-A"):
-				if str(r.get("resultId", "")) == "2-A":
-					recipe_2a = r
-					break
-			_check(not recipe_2a.is_empty(), "2-A recipe found")
-			b._fuse_selected(recipe_2a)
-			_check(str(b.field[placed[0]].def.get("id", "")) == "2-A", "anchor upgraded in place to 2-A (got %s)" % str(b.field[placed[0]].def.get("id", "")))
-			_check(b.field.size() >= 4, "fusion consumed the partner (field=%d)" % b.field.size())
-			# Wave 2 (fast enemies with dodge) must also clear.
 			b.start_wave(0)
 			_check(b.phase == "fighting", "wave 2 started")
 			Engine.time_scale = 8.0
@@ -170,7 +218,7 @@ func _process(_delta: float) -> void:
 			for r in b.data.recipes_with_ingredient("1-A"):
 				if str(b.data.tower(str(r.get("resultId", ""))).get("status", "")) == "proposed":
 					has_proposed_recipe = true
-			_check(not has_proposed_recipe, "no proposed result in fusion panel")
+			_check(not has_proposed_recipe, "no proposed result in recipe data")
 			# Enemy traits: fast mobs dodge 15-25%, bosses don't.
 			var dodge: float = float(b.data.enemy("e-s1-fast").get("dodgeChance", 0.0))
 			_check(dodge >= 0.15 and dodge <= 0.25, "fast mob dodge %.2f in 15-25%%" % dodge)
@@ -182,56 +230,88 @@ func _process(_delta: float) -> void:
 				if str(g.get("enemyId", "")).contains("fast"):
 					has_fast = true
 			_check(has_fast, "wave 3 includes fast enemies (variety)")
-			# Well odds sum to exactly 1.00; bets fixed 10/30/50.
-			# (JSON numbers arrive as floats — normalize before comparing.)
-			var well: Dictionary = b.data.balance.get("well", {})
-			var odds: float = float(well.get("jackpot", 0)) + float(well.get("big", 0)) + float(well.get("small", 0)) + float(well.get("miss", 0))
-			_check(absf(odds - 1.0) < 0.001, "well odds sum 1.00 (got %.2f)" % odds)
-			var bets_int: Array = []
-			for bet_v in well.get("bets", []):
-				bets_int.append(int(bet_v))
-			_check(bets_int == [10, 30, 50], "well bets fixed 10/30/50 (got %s)" % str(bets_int))
-			# Merchant exchange: 20 mana -> 1 ether and back, limit 3.
-			b.merchant_available = true
-			b.merchant_purchases = 0
-			b.mana = 100
-			b.ether = 0
-			b._on_merchant_exchange_ether(1)
-			_check(b.ether == 1 and b.mana == 80, "merchant 20 mana -> 1 ether (mana=%d ether=%d)" % [b.mana, b.ether])
-			b._on_merchant_exchange_mana(1)
-			_check(b.ether == 0 and b.mana == 100, "merchant 1 ether -> 20 mana (mana=%d ether=%d)" % [b.mana, b.ether])
-			b.merchant_purchases = 3
-			b._on_merchant_exchange_ether(1)
-			_check(b.mana == 100 and b.ether == 0, "merchant purchase limit 3 enforced")
-			# Well bet: payout must be one of the four legal outcomes.
-			b.mana = 100
-			b._on_well_bet(10)
-			_check(b.mana == 90 or b.mana == 110 or b.mana == 120 or b.mana == 160, "well bet 10 -> legal payout (mana=%d)" % b.mana)
+			# --- Lucky Defense economy (2026-12-02): kill gold +
+			# boss evolution stones, saved via GameState helpers.
+			# Snapshot the skill state first; restore it at the end
+			# of step 5 so the smoke run leaves the save as found.
+			var gs: Node = b._gs
+			_check(gs != null, "GameState reachable from battle")
+			var saved_unlocked: Dictionary = (gs.get("skill_unlocked") as Dictionary).duplicate(true) if gs != null else {}
+			var saved_upgrades: Dictionary = (gs.get("skill_upgrades") as Dictionary).duplicate(true) if gs != null else {}
+			var saved_gold: int = int(gs.get("gold")) if gs != null else 0
+			var saved_evo: int = int(gs.get("evolution_stones")) if gs != null else 0
+			# Kill gold: basic 2, tank 3 (contract values).
+			var gold0: int = b.gold
+			b._spawn_enemy("e-s1-basic")
+			var e_basic: Enemy = null
+			for e in b.enemies:
+				if str(e.def.get("id", "")) == "e-s1-basic":
+					e_basic = e
+					break
+			_check(e_basic != null, "basic spawns for gold test")
+			e_basic.take_direct_damage(999999.0)
+			_check(b.gold == gold0 + 2, "basic kill gold +2 (gold=%d, was %d)" % [b.gold, gold0])
+			b._spawn_enemy("e-s1-tank")
+			var e_tank: Enemy = null
+			for e in b.enemies:
+				if str(e.def.get("id", "")) == "e-s1-tank":
+					e_tank = e
+					break
+			_check(e_tank != null, "tank spawns for gold test")
+			e_tank.take_direct_damage(999999.0)
+			_check(b.gold == gold0 + 5, "tank kill gold +3 (gold=%d)" % b.gold)
+			# Boss evolution stones: mid 1, final 2.
+			var evo0: int = b.evolution_stones
+			b._spawn_enemy("e-s1-boss-5")
+			var e_mid: Enemy = null
+			for e in b.enemies:
+				if str(e.def.get("id", "")) == "e-s1-boss-5":
+					e_mid = e
+					break
+			_check(e_mid != null, "mid boss spawns for evo test")
+			e_mid.take_direct_damage(999999.0)
+			_check(b.evolution_stones == evo0 + 1, "mid boss evo stone +1 (evo=%d)" % b.evolution_stones)
+			b._spawn_enemy("e-s1-boss-10")
+			var e_fin: Enemy = null
+			for e in b.enemies:
+				if str(e.def.get("id", "")) == "e-s1-boss-10":
+					e_fin = e
+					break
+			_check(e_fin != null, "final boss spawns for evo test")
+			e_fin.take_direct_damage(999999.0)
+			_check(b.evolution_stones == evo0 + 3, "final boss evo stone +2 (evo=%d)" % b.evolution_stones)
+			# Skill multipliers: power +10%/level, middle +10%/level.
+			# 1-A is an attack_speed middle lane; 1-C is attack_range.
+			if gs != null:
+				gs.set("skill_upgrades", {"1-A": {"power": 2, "middle": 1, "capacity": 2}, "1-C": {"power": 0, "middle": 1, "capacity": 0}})
+			var t1a: Tower = Tower.new()
+			t1a.setup(b.data.tower("1-A"), Vector2i(0, 0))
+			_check(absf(b._skill_damage_mult(t1a) - 1.2) < 0.001, "battle power Lv2 = x1.2 damage (got %.2f)" % b._skill_damage_mult(t1a))
+			_check(absf(b._skill_speed_mult(t1a) - 1.1) < 0.001, "battle speed Lv1 = x1.1 (got %.2f)" % b._skill_speed_mult(t1a))
+			_check(absf(b._skill_range_mult(t1a) - 1.0) < 0.001, "battle range 1.0 for speed lane (got %.2f)" % b._skill_range_mult(t1a))
+			var t1c: Tower = Tower.new()
+			t1c.setup(b.data.tower("1-C"), Vector2i(0, 0))
+			_check(absf(b._skill_range_mult(t1c) - 1.1) < 0.001, "battle range Lv1 = x1.1 (got %.2f)" % b._skill_range_mult(t1c))
+			_check(b._skill_max_units("1-A") == 3, "battle capacity Lv2 = 3 units (got %d)" % b._skill_max_units("1-A"))
 			# 6-A active: dummies spawn in empty slots, cooldown recorded.
-			b.bench.append(b.data.tower("6-A"))
-			var cell6a: Vector2i = _place_bench_tower(b, "6-A")
+			var cell6a: Vector2i = _place_direct(b, "6-A")
 			_check(cell6a != Vector2i(-1, -1), "6-A placed for active test")
 			var tower6a: Tower = b.field[cell6a]
 			b._select_tower(tower6a)
 			b.phase = "fighting"
 			b.wave_time = 0.0
-			b._activate_selected_active(-1)
+			b._activate_selected_active()
 			_check(b._dummy_cells.size() > 0, "6-A dummies spawned (%d)" % b._dummy_cells.size())
 			_check(b._active_remaining(tower6a.instance_id) > 0.0, "6-A cooldown recorded")
 			b._clear_dummies()
 			_check(b._dummy_cells.is_empty(), "dummies cleared")
-			# H-1 picker: with >1 bench tower the picker opens and no
-			# cooldown is spent without a choice.
-			b.bench.append(b.data.tower("H-1"))
-			var cell_h1: Vector2i = _place_bench_tower(b, "H-1")
+			# H-1 scrapStorm: no bench to consume (Lucky Defense) —
+			# the active refuses and spends no cooldown.
+			var cell_h1: Vector2i = _place_direct(b, "H-1")
 			var tower_h1: Tower = b.field[cell_h1]
-			b.bench.append(b.data.tower("1-A"))
-			b.bench.append(b.data.tower("1-B"))
 			b._select_tower(tower_h1)
 			b._on_active_pressed()
-			_check(b._scrap_panel.visible, "H-1 opens bench picker with >1 bench tower")
-			_check(b._active_remaining(tower_h1.instance_id) == 0.0, "H-1 no cooldown spent without a choice")
-			b._scrap_panel.visible = false
+			_check(b._active_remaining(tower_h1.instance_id) == 0.0, "H-1 no cooldown spent without a bench tower")
 			# Regression: every field tower needs a unique non-zero
 			# instance_id, or all actives share one cooldown slot.
 			var seen_ids: Dictionary = {}
@@ -242,39 +322,6 @@ func _process(_delta: float) -> void:
 					ids_unique = false
 				seen_ids[iid] = true
 			_check(ids_unique, "field towers have unique non-zero instance_ids (%d towers)" % b.field.size())
-			# --- 3D NPCs: well (permanent, always usable) + merchant (slides) ---
-			_check(b._well_node != null and b._well_node.visible, "well 3D object exists in the map")
-			_check(b._well_panel != null and not b._well_panel.visible, "well panel starts closed (never auto-opens)")
-			# Click the well (project its world pos to screen, feed _on_click).
-			var well_screen: Vector2 = b.camera.unproject_position(b._well_pos)
-			b._on_click(well_screen)
-			_check(b._well_panel.visible, "clicking the well opens the betting panel")
-			b._on_click(well_screen)
-			_check(not b._well_panel.visible, "clicking the well again closes the panel")
-			# Well usable during combat too (not prep-gated, never pauses).
-			b.phase = "fighting"
-			b.mana = 100
-			b._on_well_bet(10)
-			_check(b.mana == 90 or b.mana == 110 or b.mana == 120 or b.mana == 160, "well bet works during combat (mana=%d)" % b.mana)
-			b.phase = "prep"
-			# Merchant: force appearance (threshold 1 always rolls >= 1).
-			b.merchant_threshold = 1
-			b._roll_merchant()
-			_check(b.merchant_available, "merchant roll with threshold 1 appears")
-			_check(b._merchant_state == 1, "merchant starts sliding in (state=%d)" % b._merchant_state)
-			_check(b._merchant_panel != null and not b._merchant_panel.visible, "merchant panel does NOT auto-open on arrival")
-			_check(b.sound.has_stream("merchant_laugh"), "merchant laugh SFX loaded")
-			b._tick_merchant(2.0)
-			_check(b._merchant_state == 2, "merchant slide-in completes (state=%d)" % b._merchant_state)
-			var merch_screen: Vector2 = b.camera.unproject_position(b._merchant_root.position)
-			b._on_click(merch_screen)
-			_check(b._merchant_panel.visible, "clicking the merchant opens the shop")
-			b._merchant_panel.visible = false
-			# Merchant leaves (slides out) when the next wave starts.
-			b.start_wave(0)
-			_check(b._merchant_state == 3, "merchant slides out on wave start (state=%d)" % b._merchant_state)
-			b._tick_merchant(2.0)
-			_check(b._merchant_state == 0 and not b._merchant_root.visible, "merchant gone after slide-out")
 			# --- Balance pass 2026-11-25: boss every 5 waves, weaker
 			# bosses, 강화석 reinforcement, loosened Stage-1 economy ---
 			# Economy numbers (loosened, not back to pre-rebalance).
@@ -385,8 +432,7 @@ func _process(_delta: float) -> void:
 			boss_enemy.take_direct_damage(999999.0)
 			_check(b.enhance_stones == 1, "boss kill grants 1 강화석 (got %d)" % b.enhance_stones)
 			# Reinforcement: 1 stone = +1 level (+10% damage, max +5).
-			b.bench.append(b.data.tower("1-A"))
-			var cell_e: Vector2i = _place_bench_tower(b, "1-A")
+			var cell_e: Vector2i = _place_direct(b, "1-A")
 			_check(cell_e != Vector2i(-1, -1), "1-A placed for enhance test")
 			var tower_e: Tower = b.field[cell_e]
 			b._select_tower(tower_e)
@@ -399,42 +445,26 @@ func _process(_delta: float) -> void:
 			_check(tower_e.enhance_level == 2, "no enhance without a stone (lv=%d)" % tower_e.enhance_level)
 			_check(absf(b._enhance_damage_mult(tower_e) - 1.2) < 0.001, "enhance +2 = x1.2 damage (got %.2f)" % b._enhance_damage_mult(tower_e))
 			_check(str(b._select_name.text).contains("강화 +2"), "panel shows 강화 +2 (got '%s')" % str(b._select_name.text))
-			# Fusion keeps the HIGHER reinforcement level of the two.
-			b.bench.append(b.data.tower("1-A"))
-			var cell_p: Vector2i = _place_bench_tower(b, "1-A")
-			_check(cell_p != Vector2i(-1, -1), "partner 1-A placed for fusion-keep test")
-			b.field[cell_p].enhance_level = 1
-			b._select_tower(tower_e)
-			var recipe_2a2: Dictionary = {}
-			for r in b.data.recipes_with_ingredient("1-A"):
-				if str(r.get("resultId", "")) == "2-A":
-					recipe_2a2 = r
-					break
-			b._fuse_selected(recipe_2a2)
-			_check(str(b.field[cell_e].def.get("id", "")) == "2-A", "fusion to 2-A for keep test")
-			_check(int(b.field[cell_e].enhance_level) == 2, "fusion keeps higher enhance level (got %d, anchor 2 vs partner 1)" % int(b.field[cell_e].enhance_level))
-			# Boss scroll triggers on the next boss wave (wave 5, not 10).
-			b.wave_index = 4
-			b.phase = "prep"
-			b.boss_scrolls = 1
-			b.start_wave(0)
-			var scroll_bosses: int = 0
-			for ev in b.spawn_events:
-				if str(ev.get("enemyId", "")) == "e-s1-boss-5":
-					scroll_bosses += 1
-			_check(b.wave_index == 5 and scroll_bosses == 2, "scroll adds a 2nd boss at wave 5 (spawn entries=%d)" % scroll_bosses)
-			_check(b.boss_scrolls == 0, "scroll consumed (left %d)" % b.boss_scrolls)
+			# Restore the skill state snapshotted at the start of
+			# step 5 (gold/evo were persisted per kill by add_gold /
+			# add_evolution_stones, so save the restored values back).
+			if gs != null:
+				gs.set("skill_unlocked", saved_unlocked)
+				gs.set("skill_upgrades", saved_upgrades)
+				gs.set("gold", saved_gold)
+				gs.set("evolution_stones", saved_evo)
+				gs.call("save_game")
+			b.gold = saved_gold
+			b.evolution_stones = saved_evo
 			_busy_snapshot()
 			_finish()
 
 
-## Places the bench tower with `tower_id` on the first free slot.
-## Returns the cell, or Vector2i(-1, -1) if it could not be placed.
-func _place_bench_tower(b: Battle, tower_id: String) -> Vector2i:
-	for i in range(b.bench.size()):
-		if str(b.bench[i].get("id", "")) == tower_id:
-			b.placing_def = b.bench[i]
-			break
+## Places the tower with `tower_id` on the first free slot (direct
+## test placement: placing_def set without the build list, so no
+## capacity check). Returns the cell, or Vector2i(-1, -1).
+func _place_direct(b: Battle, tower_id: String) -> Vector2i:
+	b.placing_def = b.data.tower(tower_id)
 	for y in range(b.rows):
 		for x in range(b.cols):
 			var cell: Vector2i = Vector2i(x, y)
@@ -476,8 +506,7 @@ func _sample_draw_calls() -> void:
 func _busy_snapshot() -> void:
 	var b: Battle = _battle
 	while b.field.size() < 12:
-		b.bench.append(b.data.tower("1-A"))
-		b.placing_def = b.bench[b.bench.size() - 1]
+		b.placing_def = b.data.tower("1-A")
 		var done: bool = false
 		for y in range(b.rows):
 			for x in range(b.cols):

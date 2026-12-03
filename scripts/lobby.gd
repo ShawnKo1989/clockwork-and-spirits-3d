@@ -256,7 +256,6 @@ static func stage_gimmick_text(s: Dictionary) -> String:
 ## Converted UI art (user-supplied bg-removed icons, real alpha,
 ## used as-is — see assets/art/README.md).
 const UI_ART: Dictionary = {
-	"recipe": "res://assets/art/lobby-ui/recipe-flask.png",
 	"gallery": "res://assets/art/lobby-ui/gallery-book.png",
 	"settings_gear": "res://assets/art/lobby-ui/settings-gear-button.png",
 	"launch": "res://assets/art/lobby-ui/launch-frame.png",
@@ -604,9 +603,21 @@ var _card_dots: Dictionary = {} # stage id -> Array[TextureRect]
 var _press_profile: Dictionary = {}
 var _press_base_pos: Dictionary = {} # Control -> Vector2 (pre-sink)
 
-var _recipe_overlay: Control = null
-var _recipe_vbox: VBoxContainer = null
-var _recipe_built: bool = false
+var _skill_overlay: Control = null
+var _skill_view: SkillTreeView = null
+var _skill_info_label: Label = null
+# Skill tree actions (2026-12-02, worker A): currency labels,
+# selected node, detail text, unlock + 3 upgrade buttons. All
+# spending goes through GameState (unlock = 1 evolution stone,
+# upgrades = gold only) and _refresh_skill_panel() re-renders the
+# view + buttons after every action.
+var _skill_gold_label: Label = null
+var _skill_stones_label: Label = null
+var _skill_detail_label: Label = null
+var _skill_unlock_button: Button = null
+var _skill_upgrade_buttons: Dictionary = {} # track -> Button
+var _skill_action_row: HBoxContainer = null
+var _skill_selected_tower: String = ""
 var _gallery_overlay: Control = null
 var _gallery_grid: GridContainer = null
 var _gallery_count_label: Label = null
@@ -659,7 +670,7 @@ func _ready() -> void:
 	if _selected_stage.is_empty():
 		_selected_stage = "stage-1"
 	_build_ui()
-	_build_recipe_overlay()
+	_build_skill_overlay()
 	_build_gallery_overlay()
 	_build_loading_overlay()
 	_build_settings_panel()
@@ -1528,7 +1539,11 @@ func _build_ui() -> void:
 	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_logo = logo
 	title_center.add_child(logo)
-	top.add_child(_make_icon_button(str(UI_ART["recipe"]), "조합식", _open_recipe_book))
+	# Skill tree (2026-12-02, Lucky Defense): replaces the removed
+	# recipe book in this slot. No icon art exists for it, so the
+	# button is text-only — _load_texture("") returns null and the
+	# 56px icon area stays blank, same column layout as the others.
+	top.add_child(_make_icon_button("", "스킬창", _open_skill_tree))
 	top.add_child(_make_icon_button(str(UI_ART["gallery"]), "타워 도감", _open_gallery))
 	# Settings (2026-11-27, gear emblem): the user-supplied bg-removed
 	# gear medallion replaces the old plain text button — the emblem
@@ -2334,60 +2349,11 @@ func _update_loading_progress(p: float) -> void:
 		else:
 			_loading_pct_label.text = "전장을 불러오는 중입니다"
 
-# ---------------------------------------------------------------- recipe book overlay
-
-## Recipe book overlay (redesign 2026-11-26, reference
-## Gemini_Generated_Image_iomiooiomiooiomi.jpg): the same dark warm
-## panel as the gallery (1080x640, double gold border, 64px gear
-## corner ornaments), header "조합식" in ETHER cyan with the
-## recipe-flask emblem at left and a DARK plaque "닫기" with gold
-## trim at top-right — the same dark plaque as the gallery's 닫기
-## (restyled from solid gold 2026-11-26, scrollbar fix round). Rows are full-width
-## ornate bars (one generated texture each, 1 draw call per row):
-## [illustration] name + [illustration] name = [illustration]
-## name, with gold + and = signs. Illustrations are the
-## transparent 2D tower art (same files as the gallery,
-## res://assets/art/towers/<stem>.webp via TOWER_ART) drawn
-## DIRECTLY on the bar — no panel, no ImageBg, no black box
-## behind any tower image (hard requirement, user 2026-11-26).
-## Names are pre-rendered white PNG textures
-## (tools/gen_recipe_name_textures.py, 2x, tinted with modulate)
-## instead of Labels: a Label shapes its Korean text at ~7ms a pop
-## (~130 name labels = ~900ms of the first-open build — measured
-## 2026-11-26, tests/recipe_label.gd), and warm cache does not
-## help (every Label shapes independently).
-## BenchPreview is gone from the recipe book entirely: it was the
-## first-open freeze (BEFORE: 11076ms headless, 33 rows).
-## Reveal rule (hard): a result is shown (illustration + name)
-## ONLY if the player fused it themselves
-## (_gs.discovered_recipes). Otherwise — INCLUDING every
-## hidden-tower result (H-1–H-4) — the result slot shows ONLY the
-## black silhouette (sil_<stem>.png, same as the gallery's locked
-## cards) + "???": no name, no illustration, no stats. Ingredient
-## slots are always visible.
-const RECIPE_PANEL_SIZE := Vector2(1080, 640)
-const RECIPE_ROW_H := 86.0
-const RECIPE_ROW_BAR_PATH := "res://assets/art/recipe/recipe-row-bar.png"
-const RECIPE_EMBLEM_PATH := "res://assets/art/lobby-ui/recipe-flask.png"
-const RECIPE_NAME_TEX_FMT := "res://assets/art/recipe/names/n-%s%s.png"
-const RECIPE_ART_SIZE := 72.0
-const RECIPE_NAME_FONT_SIZE := 18
-
-static var _recipe_row_bar_texture: Texture2D = null
-
-
-static func _recipe_row_bar() -> Texture2D:
-	if _recipe_row_bar_texture != null:
-		return _recipe_row_bar_texture
-	_recipe_row_bar_texture = load(RECIPE_ROW_BAR_PATH) as Texture2D
-	return _recipe_row_bar_texture
-
-
-## Dark-plaque button (recipe reference, also the gallery's 닫기
-## since the 2026-11-26 scrollbar fix round — both overlays match
-## their references now): a dark warm plaque with a 1px BRASS
-## border and BRASS_LIGHT text. Built on _make_button (keeps the
-## click sound + press effects) with all styleboxes overridden.
+## Dark-plaque button (gallery + skill tree 닫기 since the
+## 2026-11-26 scrollbar fix round — both overlays match their
+## references now): a dark warm plaque with a 1px BRASS border
+## and BRASS_LIGHT text. Built on _make_button (keeps the click
+## sound + press effects) with all styleboxes overridden.
 func _make_dark_plaque_button(text: String) -> Button:
 	var b: Button = _make_button(text)
 	b.add_theme_font_override("font", FONT_KR_BOLD)
@@ -2403,24 +2369,44 @@ func _make_dark_plaque_button(text: String) -> Button:
 	return b
 
 
-func _build_recipe_overlay() -> void:
-	_recipe_overlay = Control.new()
-	_recipe_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_recipe_overlay.visible = false
-	add_child(_recipe_overlay)
-	_recipe_overlay.visibility_changed.connect(_on_recipe_visibility_changed)
+
+# ---------------------------------------------------------------- skill tree overlay
+
+## Skill tree overlay (2026-12-02, Lucky Defense final — 5 tiers
+## only; replaces the removed recipe book): the same dark warm
+## panel as the gallery (1080x640, double gold border, 64px gear
+## corner ornaments), header "스킬트리" in ETHER cyan and a DARK
+## plaque "닫기" with gold trim at top-right. Two rule lines under
+## the header, then a ScrollContainer (horizontal + vertical — the
+## tree is 3400x960) holding the SkillTreeView mind-map, and an
+## info line at the bottom showing the hovered/clicked tower.
+## Actions (2026-12-02, worker A): the selected node shows a
+## detail line + a 해금 button (1 evolution stone, prereq-gated)
+## or 3 upgrade buttons (gold only) below the info line, and the
+## header shows the gold / evolution-stone balances.
+## (Steam PC-first: both scrollbars AUTO so the wide tree's
+## scrollability is visible; wheel/drag scrolling works too.)
+const SKILL_PANEL_SIZE := Vector2(1080, 640)
+
+
+func _build_skill_overlay() -> void:
+	_skill_overlay = Control.new()
+	_skill_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_skill_overlay.visible = false
+	add_child(_skill_overlay)
+	_skill_overlay.visibility_changed.connect(_on_skill_visibility_changed)
 	var dim := ColorRect.new()
 	dim.color = Color(0, 0, 0, 0.6)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_recipe_overlay.add_child(dim)
+	_skill_overlay.add_child(dim)
 	var center := CenterContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_recipe_overlay.add_child(center)
+	_skill_overlay.add_child(center)
 	# Fixed-size wrap, same pattern as the gallery: the panel fills
 	# it, the four gear ornaments straddle its corners (clip is off
 	# by default, so the overhang draws outside the wrap rect).
 	var wrap := Control.new()
-	wrap.custom_minimum_size = RECIPE_PANEL_SIZE
+	wrap.custom_minimum_size = SKILL_PANEL_SIZE
 	center.add_child(wrap)
 	# Outer border: 2px BRASS.
 	var panel := PanelContainer.new()
@@ -2445,61 +2431,107 @@ func _build_recipe_overlay() -> void:
 	content_margin.add_theme_constant_override("margin_bottom", 12)
 	inner.add_child(content_margin)
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 10)
+	vbox.add_theme_constant_override("separation", 8)
 	content_margin.add_child(vbox)
 	# Header sits 60px in from each side so the corner gears
-	# (which cover the panel's top corners) never cover the emblem,
-	# the title's first glyph, or the 닫기 button — same indent as
-	# the gallery (GALLERY_HEADER_INDENT).
+	# (which cover the panel's top corners) never cover the title's
+	# first glyph or the 닫기 button — same indent as the gallery.
 	var head_margin := MarginContainer.new()
 	head_margin.add_theme_constant_override("margin_left", int(GALLERY_HEADER_INDENT))
 	head_margin.add_theme_constant_override("margin_right", int(GALLERY_HEADER_INDENT))
 	vbox.add_child(head_margin)
+	var head_box := VBoxContainer.new()
+	head_box.add_theme_constant_override("separation", 6)
+	head_margin.add_child(head_box)
 	var header := HBoxContainer.new()
 	header.add_theme_constant_override("separation", 10)
-	head_margin.add_child(header)
-	var emblem := TextureRect.new()
-	emblem.texture = _load_texture(RECIPE_EMBLEM_PATH)
-	emblem.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	emblem.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	emblem.custom_minimum_size = Vector2(36, 36)
-	emblem.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	emblem.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	header.add_child(emblem)
+	head_box.add_child(header)
 	var title_l: Label = _make_label()
 	title_l.add_theme_font_override("font", FONT_KR_BOLD)
 	title_l.add_theme_font_size_override("font_size", 24)
 	title_l.add_theme_color_override("font_color", DesignTokens.ETHER)
-	title_l.text = "조합식"
+	title_l.text = "스킬트리"
 	title_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	header.add_child(title_l)
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(spacer)
 	var close_btn: Button = _make_dark_plaque_button("닫기")
-	close_btn.pressed.connect(_close_recipe_book)
+	close_btn.pressed.connect(_close_skill_tree)
 	header.add_child(close_btn)
+	for rule in [SkillTreeData.RULE_LINE_1, SkillTreeData.RULE_LINE_2]:
+		var rl: Label = _make_label()
+		rl.add_theme_font_size_override("font_size", 14)
+		rl.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
+		rl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		rl.text = rule
+		head_box.add_child(rl)
+	# Currency row (2026-12-02, worker A): gold + evolution stones
+	# from GameState, refreshed every time the panel opens or an
+	# action is taken.
+	var currency_row := HBoxContainer.new()
+	currency_row.add_theme_constant_override("separation", 24)
+	head_box.add_child(currency_row)
+	_skill_gold_label = _make_label()
+	_skill_gold_label.add_theme_font_override("font", FONT_KR_BOLD)
+	_skill_gold_label.add_theme_font_size_override("font_size", 16)
+	_skill_gold_label.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
+	_skill_gold_label.text = "금화: 0"
+	currency_row.add_child(_skill_gold_label)
+	_skill_stones_label = _make_label()
+	_skill_stones_label.add_theme_font_override("font", FONT_KR_BOLD)
+	_skill_stones_label.add_theme_font_size_override("font_size", 16)
+	_skill_stones_label.add_theme_color_override("font_color", DesignTokens.ETHER)
+	_skill_stones_label.text = "진화석: 0"
+	currency_row.add_child(_skill_stones_label)
+	var currency_hint: Label = _make_label()
+	currency_hint.add_theme_font_size_override("font_size", 13)
+	currency_hint.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
+	currency_hint.text = "금화는 처치 보상, 진화석은 보스 처치로 얻습니다 (임시 수치)"
+	currency_row.add_child(currency_hint)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	# Scrollbar fix 2026-11-26: the vertical bar never renders
-	# (SHOW_NEVER hides the bar only — wheel / drag / touch
-	# scrolling still works, see tests/lobby_probe.gd).
-	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	vbox.add_child(scroll)
-	_recipe_vbox = VBoxContainer.new()
-	_recipe_vbox.add_theme_constant_override("separation", 8)
-	_recipe_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(_recipe_vbox)
+	_skill_view = SkillTreeView.new()
+	scroll.add_child(_skill_view)
+	_skill_view.node_hovered.connect(_on_skill_node_hover)
+	_skill_view.node_chosen.connect(_on_skill_node_chosen)
+	_skill_info_label = _make_label()
+	_skill_info_label.add_theme_font_size_override("font_size", 15)
+	_skill_info_label.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
+	_skill_info_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_skill_info_label.text = "타워 노드를 클릭하면 해금/업그레이드를 할 수 있습니다."
+	vbox.add_child(_skill_info_label)
+	# Detail + actions for the selected node (2026-12-02, worker A).
+	_skill_detail_label = _make_label()
+	_skill_detail_label.add_theme_font_size_override("font_size", 14)
+	_skill_detail_label.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
+	_skill_detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_skill_detail_label.text = ""
+	vbox.add_child(_skill_detail_label)
+	_skill_action_row = HBoxContainer.new()
+	_skill_action_row.add_theme_constant_override("separation", 10)
+	vbox.add_child(_skill_action_row)
+	_skill_unlock_button = _make_button("해금하기 (진화석 1개)", true)
+	_skill_unlock_button.pressed.connect(_on_skill_unlock_pressed)
+	_skill_action_row.add_child(_skill_unlock_button)
+	_skill_upgrade_buttons = {}
+	for track in SkillTreeData.TRACKS:
+		var ub: Button = _make_button("")
+		ub.pressed.connect(_on_skill_upgrade_pressed.bind(track))
+		_skill_action_row.add_child(ub)
+		_skill_upgrade_buttons[track] = ub
 	# Gear corner ornaments (same asset, size, overhang and
 	# rotations as the gallery — mouse-transparent, above the panel).
 	var gear_tex: Texture2D = _load_texture(GALLERY_GEAR_PATH)
 	if gear_tex != null:
 		var corners: Array = [
 			[Vector2(-GALLERY_GEAR_OVERHANG, -GALLERY_GEAR_OVERHANG), 0.0],
-			[Vector2(RECIPE_PANEL_SIZE.x - GALLERY_GEAR_SIZE + GALLERY_GEAR_OVERHANG, -GALLERY_GEAR_OVERHANG), PI * 0.5],
-			[Vector2(-GALLERY_GEAR_OVERHANG, RECIPE_PANEL_SIZE.y - GALLERY_GEAR_SIZE + GALLERY_GEAR_OVERHANG), PI * 1.5],
-			[Vector2(RECIPE_PANEL_SIZE.x - GALLERY_GEAR_SIZE + GALLERY_GEAR_OVERHANG, RECIPE_PANEL_SIZE.y - GALLERY_GEAR_SIZE + GALLERY_GEAR_OVERHANG), PI],
+			[Vector2(SKILL_PANEL_SIZE.x - GALLERY_GEAR_SIZE + GALLERY_GEAR_OVERHANG, -GALLERY_GEAR_OVERHANG), PI * 0.5],
+			[Vector2(-GALLERY_GEAR_OVERHANG, SKILL_PANEL_SIZE.y - GALLERY_GEAR_SIZE + GALLERY_GEAR_OVERHANG), PI * 1.5],
+			[Vector2(SKILL_PANEL_SIZE.x - GALLERY_GEAR_SIZE + GALLERY_GEAR_OVERHANG, SKILL_PANEL_SIZE.y - GALLERY_GEAR_SIZE + GALLERY_GEAR_OVERHANG), PI],
 		]
 		for c in corners:
 			var g := TextureRect.new()
@@ -2515,209 +2547,165 @@ func _build_recipe_overlay() -> void:
 			wrap.add_child(g)
 
 
-func _close_recipe_book() -> void:
-	_recipe_overlay.visible = false
+## Hover: info line only (no selection change).
+func _on_skill_node_hover(node: Dictionary) -> void:
+	if _skill_info_label != null:
+		_skill_info_label.text = SkillTreeData.info_text(node)
 
 
-## Same visibility-driven rule as the gallery: while the recipe
-## book is open the lobby content behind the panel is hidden
-## (draw-call bar — the lobby alone is ~140 draw calls; the panel
-## then sits on the dimmed key art, like the reference). Any path
-## that closes the overlay (the 닫기 button, or a test setting
-## .visible directly) brings the lobby back. If the gallery
-## happens to be open too, the lobby stays hidden until both are
-## closed. (The gallery's own handler only knows about the
-## gallery, so it can reshow the lobby while the recipe book is
-## open — unreachable from the UI, where the gallery button hides
-## with the lobby content; noted, not fixed, to keep the gallery
-## code untouched.)
-func _on_recipe_visibility_changed() -> void:
-	var recipe_open: bool = _recipe_overlay != null and _recipe_overlay.visible
+## Click: select the node and show its detail + actions.
+func _on_skill_node_chosen(node: Dictionary) -> void:
+	_skill_selected_tower = SkillTreeData.tower_id_for_lane_node(str(node.get("id", "")))
+	if _skill_info_label != null:
+		_skill_info_label.text = SkillTreeData.info_text(node)
+	_refresh_skill_panel()
+
+
+## GameState snapshot for the view: tower id -> status + levels +
+## selected flag. Empty when GameState is missing (all locked).
+func _skill_statuses() -> Dictionary:
+	var out: Dictionary = {}
+	for lane_id in SkillTreeData.LANE_NODE_TO_TOWER.keys():
+		var tower_id: String = SkillTreeData.tower_id_for_lane_node(str(lane_id))
+		var entry: Dictionary = {"status": "locked", "power": 0, "middle": 0, "capacity": 0, "selected": false}
+		if _gs != null:
+			entry["status"] = _gs.node_status(tower_id)
+			entry["power"] = _gs.skill_upgrade_level(tower_id, SkillTreeData.TRACK_POWER)
+			entry["middle"] = _gs.skill_upgrade_level(tower_id, SkillTreeData.TRACK_MIDDLE)
+			entry["capacity"] = _gs.skill_upgrade_level(tower_id, SkillTreeData.TRACK_CAPACITY)
+		if tower_id == _skill_selected_tower:
+			entry["selected"] = true
+		out[tower_id] = entry
+	return out
+
+
+## Re-render the whole skill panel from GameState: currency, view
+## states, detail text, unlock/upgrade buttons. Called on open and
+## after every unlock/upgrade.
+func _refresh_skill_panel() -> void:
+	if _skill_overlay == null:
+		return
+	if _skill_gold_label != null:
+		_skill_gold_label.text = "금화: %d" % (int(_gs.gold) if _gs != null else 0)
+	if _skill_stones_label != null:
+		_skill_stones_label.text = "진화석: %d" % (int(_gs.evolution_stones) if _gs != null else 0)
+	if _skill_view != null:
+		_skill_view.apply_state(_skill_statuses())
+	var tid: String = _skill_selected_tower
+	if _skill_detail_label != null:
+		_skill_detail_label.text = _skill_detail_text(tid) if not tid.is_empty() else ""
+	if _skill_unlock_button != null:
+		var show_unlock: bool = not tid.is_empty() and _gs != null and not _gs.is_tower_unlocked(tid)
+		_skill_unlock_button.visible = show_unlock
+		if show_unlock:
+			_skill_unlock_button.disabled = not _gs.can_unlock_tower(tid)
+	for track in SkillTreeData.TRACKS:
+		var ub: Button = _skill_upgrade_buttons.get(track, null) as Button
+		if ub == null:
+			continue
+		var show_up: bool = not tid.is_empty() and _gs != null and _gs.is_tower_unlocked(tid)
+		ub.visible = show_up
+		if show_up:
+			ub.text = _skill_upgrade_button_text(tid, track)
+			ub.disabled = not _gs.can_upgrade_track(tid, track)
+
+
+func _skill_upgrade_button_text(tower_id: String, track: String) -> String:
+	var names: Dictionary = {
+		SkillTreeData.TRACK_POWER: "파워+",
+		SkillTreeData.TRACK_MIDDLE: "공격속도+" if SkillTreeData.middle_track_for(tower_id) == "attack_speed" else "공격범위+",
+		SkillTreeData.TRACK_CAPACITY: "용량+",
+	}
+	var level: int = _gs.skill_upgrade_level(tower_id, track)
+	if level >= SkillTreeData.UPGRADE_MAX_LEVEL:
+		return "%s Lv 3/3 (완료)" % str(names[track])
+	return "%s Lv %d/3 · %d금화" % [str(names[track]), level, _gs.upgrade_cost_for(tower_id, track)]
+
+
+## Detail text for the selected node: status, prereq states,
+## upgrade levels + effects. Empty when nothing is selected.
+func _skill_detail_text(tower_id: String) -> String:
+	if _gs == null:
+		return ""
+	var nodes: Dictionary = SkillTreeData.nodes_by_id()
+	var node: Dictionary = {}
+	for lane_id in nodes.keys():
+		if SkillTreeData.tower_id_for_lane_node(str(lane_id)) == tower_id:
+			node = nodes[lane_id]
+			break
+	var single_name: String = str(node.get("name", tower_id)).replace("\n", " ")
+	var status: String = _gs.node_status(tower_id)
+	var status_kr: Dictionary = {"locked": "잠김", "available": "해금 가능", "unlocked": "해금됨", "completed": "완료"}
+	var lines: Array = ["%s — %s · %d티어 · 상태: %s" % [
+		single_name, str(node.get("lane", "?")), SkillTreeData.tier_for(tower_id), str(status_kr.get(status, status)),
+	]]
+	if status == "locked":
+		var missing: Array = []
+		for pre in SkillTreeData.prereqs_for(tower_id):
+			if not _gs.is_node_completed(str(pre)):
+				missing.append(str(pre))
+		lines.append("선행 조건 미완료: %s (해당 타워의 3개 트랙을 전부 3/3으로 올려야 합니다)" % " · ".join(missing))
+	elif status == "available" and _gs.evolution_stones < SkillTreeData.UNLOCK_COST_EVOLUTION_STONES:
+		lines.append("진화석이 부족합니다 (보스 처치로 획득).")
+	elif status in ["unlocked", "completed"]:
+		var mid_name: String = "공격속도" if SkillTreeData.middle_track_for(tower_id) == "attack_speed" else "공격범위"
+		lines.append("업그레이드: 파워+ %d/3 (피해 +%d%%) · %s+ %d/3 (+%d%%) · 용량+ %d/3 (최대 %d기 건설 가능)" % [
+			_gs.skill_upgrade_level(tower_id, SkillTreeData.TRACK_POWER),
+			_gs.skill_upgrade_level(tower_id, SkillTreeData.TRACK_POWER) * 10,
+			mid_name, _gs.skill_upgrade_level(tower_id, SkillTreeData.TRACK_MIDDLE),
+			_gs.skill_upgrade_level(tower_id, SkillTreeData.TRACK_MIDDLE) * 10,
+			_gs.skill_upgrade_level(tower_id, SkillTreeData.TRACK_CAPACITY),
+			_gs.tower_max_units(tower_id),
+		])
+		if status == "completed":
+			lines.append("완료 — 다음 타워를 해금할 수 있습니다.")
+	return "\n".join(lines)
+
+
+func _on_skill_unlock_pressed() -> void:
+	if _gs == null or _skill_selected_tower.is_empty():
+		return
+	if _gs.unlock_tower(_skill_selected_tower):
+		_play_click()
+	_refresh_skill_panel()
+
+
+func _on_skill_upgrade_pressed(track: String) -> void:
+	if _gs == null or _skill_selected_tower.is_empty():
+		return
+	if _gs.upgrade_track(_skill_selected_tower, track):
+		_play_click()
+	_refresh_skill_panel()
+
+
+func _close_skill_tree() -> void:
+	_skill_overlay.visible = false
+
+
+## Same visibility-driven rule as the gallery: while the skill tree
+## is open the lobby content behind the panel is hidden (draw-call
+## bar — the lobby alone is ~140 draw calls; the panel then sits on
+## the dimmed key art, like the reference). Any path that closes the
+## overlay (the 닫기 button, or a test setting .visible directly)
+## brings the lobby back. If the gallery happens to be open too, the
+## lobby stays hidden until both are closed.
+func _on_skill_visibility_changed() -> void:
+	var skill_open: bool = _skill_overlay != null and _skill_overlay.visible
 	var gallery_open: bool = _gallery_overlay != null and _gallery_overlay.visible
-	var any_open: bool = recipe_open or gallery_open
+	var any_open: bool = skill_open or gallery_open
 	if _lobby_content != null:
 		_lobby_content.visible = not any_open
 	if _preview_border != null:
 		_preview_border.visible = not any_open
+	# Refresh balances/states when the panel opens (gold/stones may
+	# have changed since it was last open).
+	if skill_open:
+		_refresh_skill_panel()
 
 
-func _open_recipe_book() -> void:
-	_recipe_overlay.visible = true
-	if not _recipe_built:
-		_build_recipe_rows()
-		_recipe_built = true
-
-
-func _build_recipe_rows() -> void:
-	for r in data.recipes:
-		var result_id: String = str(r.get("resultId", ""))
-		var result_def: Dictionary = data.tower(result_id)
-		# Proposed towers (3-G, 3-H, 4-G, 4-H, 5-E, 5-F) are deferred
-		# to the balancing stage: excluded from the recipe book.
-		if str(result_def.get("status", "")) == "proposed":
-			continue
-		var row := Control.new()
-		row.custom_minimum_size = Vector2(0, RECIPE_ROW_H)
-		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		# Ornate bar background: ONE generated texture (1 draw
-		# call), stretched to the row width.
-		var bar := TextureRect.new()
-		bar.texture = _recipe_row_bar()
-		bar.set_anchors_preset(Control.PRESET_FULL_RECT)
-		bar.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		bar.stretch_mode = TextureRect.STRETCH_SCALE
-		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_child(bar)
-		var hbox := HBoxContainer.new()
-		hbox.set_anchors_preset(Control.PRESET_FULL_RECT)
-		hbox.offset_left = 26.0
-		hbox.offset_right = -26.0
-		hbox.add_theme_constant_override("separation", 8)
-		hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-		row.add_child(hbox)
-		var first_slot: bool = true
-		for ing in r.get("ingredients", []):
-			var ing_def: Dictionary = data.tower(str(ing.get("towerId", "")))
-			if ing_def.is_empty():
-				continue
-			var count: int = int(ing.get("count", 1))
-			for i in range(count):
-				if not first_slot:
-					hbox.add_child(_make_symbol_label("+"))
-				first_slot = false
-				hbox.add_child(_recipe_art(str(ing.get("towerId", "")), false))
-				hbox.add_child(_recipe_name_tex(str(ing.get("towerId", "")), str(ing_def.get("name", "")), DesignTokens.grade_color_for(ing_def), false))
-		hbox.add_child(_make_symbol_label("="))
-		# Reveal rule (hard): the result is shown ONLY if the
-		# player fused it themselves — hidden towers included.
-		# Otherwise silhouette + "???" only: no name, no
-		# illustration, no stats.
-		if _gs.discovered_recipes.has(result_id):
-			hbox.add_child(_recipe_art(result_id, false))
-			hbox.add_child(_recipe_name_tex(result_id, str(result_def.get("name", result_id)), DesignTokens.grade_color_for(result_def), true))
-		else:
-			hbox.add_child(_recipe_art(result_id, true))
-			hbox.add_child(_recipe_name_tex("", "???", DesignTokens.TEXT_SECONDARY, true))
-		_recipe_vbox.add_child(row)
-	# 4-ingredient rows (6-tier + hidden) are wider than the panel:
-	# their content minimum is ~1040px against ~936px available
-	# (first render 2026-11-26: the result silhouette + "???" spilled
-	# past the bar's right point and were clipped by the panel edge).
-	# Fit them after layout, by scaling the row's HBox down around
-	# its center — 2-ingredient rows are untouched (scale 1).
-	_fit_recipe_rows()
-
-
-## Shrink any recipe row whose content is wider than the row
-## (see _build_recipe_rows): scale the row's HBox around its
-## center so the whole "[art] name + ... = [art] name" fits inside
-## the bar. Runs after two frames: the rows are built synchronously
-## inside _open_recipe_book, but their real size only exists after
-## the container layout pass — fitting earlier reads the pre-layout
-## size (301px) and shrinks every row to ~46% (second render
-## 2026-11-26). Two subtleties, both learned the hard way:
-##  * a container's size is clamped UP to its minimum size, so a
-##    wide row's HBox is wider than the row (e.g. 1042 vs 980) and
-##    anchor layout leaves it left-aligned at x=26, sticking out
-##    past the right edge — so the HBox is re-centered by its own
-##    center first (absolute anchors + offsets), for EVERY row.
-##  * the scale pivot must be the HBox's own center, not the row's
-##    center: pivoting on the row center left 6-C/6-D shifted right
-##    with the result silhouette half-clipped and the "???" pushed
-##    out of view entirely (third render 2026-11-26).
-## Scaling never changes minimum sizes, so there is no layout loop.
-## No-op (scale 1) for rows that already fit.
-func _fit_recipe_rows() -> void:
-	await get_tree().process_frame
-	await get_tree().process_frame
-	if not is_instance_valid(self) or _recipe_vbox == null:
-		return
-	for row in _recipe_vbox.get_children():
-		var hbox: HBoxContainer = null
-		for ch in row.get_children():
-			if ch is HBoxContainer:
-				hbox = ch
-		if hbox == null:
-			continue
-		var need: float = hbox.get_combined_minimum_size().x
-		var avail: float = row.size.x - 52.0
-		if avail <= 0.0:
-			continue
-		# Absolute positioning (no anchors): center the HBox in the
-		# row by its own width, whatever that width is.
-		hbox.anchor_left = 0.0
-		hbox.anchor_top = 0.0
-		hbox.anchor_right = 0.0
-		hbox.anchor_bottom = 0.0
-		var hx: float = (row.size.x - hbox.size.x) * 0.5
-		hbox.offset_left = hx
-		hbox.offset_top = 0.0
-		hbox.offset_right = hx + hbox.size.x
-		hbox.offset_bottom = RECIPE_ROW_H
-		hbox.pivot_offset = Vector2(hbox.size.x * 0.5, RECIPE_ROW_H * 0.5)
-		if need <= avail:
-			hbox.scale = Vector2.ONE
-			continue
-		var s: float = avail / need
-		hbox.scale = Vector2(s, s)
-
-
-## One tower image in a recipe row: the transparent 2D
-## illustration (or its black silhouette for an unrevealed result)
-## drawn DIRECTLY on the row bar — no backing panel of any kind,
-## so no black box can appear behind it.
-func _recipe_art(tid: String, silhouette: bool) -> TextureRect:
-	var art_stem: String = str(TOWER_ART.get(tid, ""))
-	var tex_path: String = ""
-	if art_stem != "":
-		if silhouette:
-			tex_path = "res://assets/art/towers/sil_%s.png" % art_stem
-		else:
-			tex_path = "res://assets/art/towers/%s.webp" % art_stem
-	var art := TextureRect.new()
-	art.texture = _load_texture(tex_path)
-	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	art.custom_minimum_size = Vector2(RECIPE_ART_SIZE, RECIPE_ART_SIZE)
-	art.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	return art
-
-
-## One tower name in a recipe row, as a pre-rendered texture (see
-## the header note: Labels cost ~7ms each shaping Korean text).
-## White text tinted with modulate — cream for ingredients,
-## BRASS_LIGHT for revealed results, TEXT_SECONDARY for "???".
-## Display size is half the 2x texture size. Falls back to a Label
-## if the texture file is missing (tid "" = the "???" texture).
-func _recipe_name_tex(tid: String, text: String, color: Color, bold: bool) -> Control:
-	var stem: String = tid.to_lower() if tid != "" else "unknown"
-	var suffix: String = "-b" if bold else ""
-	var tex: Texture2D = _load_texture(RECIPE_NAME_TEX_FMT % [stem, suffix])
-	if tex == null:
-		return _recipe_name_label(text, color, bold)
-	var tr := TextureRect.new()
-	tr.texture = tex
-	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	tr.custom_minimum_size = tex.get_size() * 0.5
-	tr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	tr.modulate = color
-	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	return tr
-
-
-func _recipe_name_label(text: String, color: Color, bold: bool) -> Label:
-	var l: Label = _make_label()
-	if bold:
-		l.add_theme_font_override("font", FONT_KR_BOLD)
-	l.add_theme_font_size_override("font_size", RECIPE_NAME_FONT_SIZE)
-	l.add_theme_color_override("font_color", color)
-	l.text = text
-	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	return l
-
+func _open_skill_tree() -> void:
+	_refresh_skill_panel()
+	_skill_overlay.visible = true
 
 # ---------------------------------------------------------------- tower gallery overlay
 
