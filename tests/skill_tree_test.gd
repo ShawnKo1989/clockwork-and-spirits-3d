@@ -5,12 +5,17 @@ extends Node
 ##  * data/skill_tree.json: 34 nodes, ids match SkillTreeData's lane
 ##    mapping, prereqs/tiers/middle tracks match the code rules,
 ##    real tower ids exist in towers.json with matching tier+name.
-##  * Economy (temporary): upgrade costs T1 30/36/43, full T1 node
-##    327 gold; pacing note (Stage 1 ~200-300 gold vs 327).
+##  * Economy (2026-12-02 rules: ~1 gold per kill, upgrade minimum
+##    200 gold): upgrade costs T1 200/240/288, full T1 node 2184
+##    gold; pacing note (Stage 1 full clear ~502 gold vs 2184,
+##    ~4.3 runs). Capacity tier caps: T1 max 3 units (cap Lv3),
+##    T2+ max 2 units (cap Lv1, Lv2/3 blocked); node completion
+##    counts capacity at its tier cap.
 ##  * GameState helpers: unlock (1 evolution stone, prereq-gated),
-##    upgrades (gold only, 3 tracks x 3 levels), completion gating,
-##    the merge node 4-I (needs BOTH 3-A and 3-B completed),
-##    max units 0/1/2/3/3, stat multipliers, save/load round-trip,
+##    upgrades (gold only, power/middle 3 levels, capacity to its
+##    tier cap), completion gating, the merge node 4-I (needs BOTH
+##    3-A and 3-B completed), max units T1 0/1/2/3/3 and T2+
+##    0/1/2/2, stat multipliers, save/load round-trip,
 ##    old-save compat (no skill_tree key -> defaults, starting
 ##    stones granted), deadlock grant (0 unlocks + 0 stones -> 2
 ##    starting stones on load; no double grant when stones or
@@ -19,9 +24,10 @@ extends Node
 ##    node shows actions, unlock/upgrade buttons spend through
 ##    GameState. FIT (2026-12-02): the whole tree fits one screen
 ##    with no scrolling — the view fills its host and scales the
-##    grid to fit. BLIND/REVEAL (2026-12-02): fresh state shows
-##    only the 9 lane-first nodes (fire-2 hidden until 1-D is
-##    completed, then revealed + unlockable).
+##    grid to fit. BLIND (2026-12-02, revised same night): ALL 34
+##    nodes are always visible — locked ones are BLINDED (dimmed,
+##    "잠김"), never hidden (fire-2 visible but blinded until 1-D
+##    is completed, then "해금 가능" + unlockable).
 ## Prints SKILL_TREE_TEST_OK on success, SKILL_TREE_TEST_FAIL
 ## otherwise. The GameState save is snapshotted and restored.
 
@@ -81,6 +87,7 @@ func _reset_skill_state() -> void:
 	_gs.skill_upgrades = {}
 	_gs.evolution_stones = 0
 	_gs.gold = 0
+	_gs.evo_stone_stages = []
 
 
 ## Unlock + fully upgrade one node (prereqs must already be
@@ -92,7 +99,10 @@ func _complete_node(tower_id: String) -> bool:
 		_check(false, "complete %s: unlock refused (status %s)" % [tower_id, _gs.node_status(tower_id)])
 		return false
 	for track in SkillTreeData.TRACKS:
-		while _gs.skill_upgrade_level(tower_id, str(track)) < SkillTreeData.UPGRADE_MAX_LEVEL:
+		# Capacity stops at its tier cap (T1 3, T2+ 1) — buying
+		# past it is refused, so the loop uses the track max.
+		var track_max: int = SkillTreeData.track_max_level(SkillTreeData.tier_for(tower_id), str(track))
+		while _gs.skill_upgrade_level(tower_id, str(track)) < track_max:
 			if not _gs.upgrade_track(tower_id, str(track)):
 				_check(false, "complete %s: upgrade %s refused at Lv %d (gold %d)" % [
 					tower_id, str(track), _gs.skill_upgrade_level(tower_id, str(track)), _gs.gold,
@@ -166,21 +176,26 @@ func _ready() -> void:
 	var info43: String = SkillTreeData.info_text({"id": "fire-3", "name": "이프리트\n용암 거신"})
 	_check(info43.begins_with("이프리트 용암 거신 — 화염 마법 · 4티어"), "info_text enriches lane dict (got first line: '%s')" % info43.split("\n")[0])
 
-	# --- 2. Economy (temporary numbers) ---
-	_check(SkillTreeData.upgrade_cost(1, 1) == 30, "T1 Lv1 cost 30")
-	_check(SkillTreeData.upgrade_cost(1, 2) == 36, "T1 Lv2 cost 36")
-	_check(SkillTreeData.upgrade_cost(1, 3) == 43, "T1 Lv3 cost 43")
-	_check(SkillTreeData.total_upgrade_cost(1) == 327, "T1 full node 327 gold (got %d)" % SkillTreeData.total_upgrade_cost(1))
-	_check(SkillTreeData.total_upgrade_cost(5) == 1965, "T5 full node 1965 gold (got %d)" % SkillTreeData.total_upgrade_cost(5))
-	# Pacing: Stage 1 ~100 kills x 2-3 gold = ~200-300, so a T1 node
-	# (327) takes ~1.3 Stage-1 runs — roughly one stage, slightly over.
-	print("[pacing] Stage 1 ~100 kills -> ~200-300 gold; T1 full node 327 gold (~1.3 runs)")
+	# --- 2. Economy (2026-12-02 rules: ~1 gold/kill, min 200) ---
+	_check(SkillTreeData.upgrade_cost(1, 1) == 200, "T1 Lv1 cost 200")
+	_check(SkillTreeData.upgrade_cost(1, 2) == 240, "T1 Lv2 cost 240")
+	_check(SkillTreeData.upgrade_cost(1, 3) == 288, "T1 Lv3 cost 288")
+	_check(SkillTreeData.upgrade_cost(2, 1) == 300, "T2 Lv1 cost 300")
+	_check(SkillTreeData.upgrade_cost(5, 1) == 900, "T5 Lv1 cost 900")
+	_check(SkillTreeData.total_upgrade_cost(1) == 2184, "T1 full node 2184 gold (got %d)" % SkillTreeData.total_upgrade_cost(1))
+	_check(SkillTreeData.total_upgrade_cost(2) == 2484, "T2 full node 2484 gold (capacity capped at Lv1, got %d)" % SkillTreeData.total_upgrade_cost(2))
+	_check(SkillTreeData.total_upgrade_cost(5) == 7452, "T5 full node 7452 gold (got %d)" % SkillTreeData.total_upgrade_cost(5))
+	# Pacing: Stage 1 full clear 500 kills x 1 gold + boss 2 =
+	# ~502, so a T1 node (2184) takes ~4.3 full clears — expensive
+	# on purpose (death keeps run gold now, so farming is easy).
+	print("[pacing] Stage 1 500 kills -> ~502 gold; T1 full node 2184 gold (~4.3 clears)")
 	# Starting stones (2026-12-02, user decision — new-save deadlock
-	# fix): JSON economy and the code constant must agree, and the
-	# value is 3 — enough to unlock three T1 towers (or two + spare).
+	# fix; 2 -> 3 -> back to 2 the same night): JSON economy and the
+	# code constant must agree, and the value is 2 — enough to
+	# unlock two T1 towers.
 	var econ: Dictionary = root.get("economy", {})
 	_check(int(econ.get("starting_evolution_stones", -1)) == SkillTreeData.STARTING_EVOLUTION_STONES, "JSON economy starting_evolution_stones matches SkillTreeData (got %s)" % str(econ.get("starting_evolution_stones", null)))
-	_check(SkillTreeData.STARTING_EVOLUTION_STONES == 3, "starting evolution stones = 3")
+	_check(SkillTreeData.STARTING_EVOLUTION_STONES == 2, "starting evolution stones = 2")
 
 	# --- 3. GameState helpers ---
 	_reset_skill_state()
@@ -195,19 +210,19 @@ func _ready() -> void:
 	_check(_gs.evolution_stones == 0, "stone spent (0 left)")
 	_check(_gs.node_status("1-A") == "unlocked", "1-A unlocked")
 	_check(_gs.tower_max_units("1-A") == 1, "unlocked, capacity 0 -> max 1 unit")
-	_check(_gs.upgrade_cost_for("1-A", "power") == 30, "1-A power Lv1 cost 30")
+	_check(_gs.upgrade_cost_for("1-A", "power") == 200, "1-A power Lv1 cost 200")
 	_check(not _gs.upgrade_track("1-A", "power"), "upgrade refused with 0 gold")
-	_gs.gold = 100
-	_check(_gs.upgrade_track("1-A", "power"), "power Lv1 bought for 30")
-	_check(_gs.gold == 70, "gold 100 -> 70 after power Lv1 (got %d)" % _gs.gold)
+	_gs.gold = 500
+	_check(_gs.upgrade_track("1-A", "power"), "power Lv1 bought for 200")
+	_check(_gs.gold == 300, "gold 500 -> 300 after power Lv1 (got %d)" % _gs.gold)
 	_check(_gs.skill_upgrade_level("1-A", "power") == 1, "power level 1")
 	_check(is_equal_approx(_gs.tower_damage_mult("1-A"), 1.1), "damage x1.1 at power Lv1")
 	_check(is_equal_approx(_gs.tower_attack_speed_mult("1-A"), 1.0), "1-A speed x1.0 (middle not bought yet)")
-	_check(_gs.upgrade_track("1-A", "capacity"), "capacity Lv1 bought for 30")
+	_check(_gs.upgrade_track("1-A", "capacity"), "capacity Lv1 bought for 200")
 	_check(_gs.tower_max_units("1-A") == 2, "capacity Lv1 -> max 2 units")
-	# Complete 1-A: power L2 36 + L3 43, middle L1 30 + L2 36 + L3 43,
-	# capacity L2 36 + L3 43 = 267 more (gold 40 left -> top up).
-	_gs.gold = 1000
+	# Complete 1-A: power L2 240 + L3 288, middle L1 200 + L2 240 + L3 288,
+	# capacity L2 240 + L3 288 = 1784 more (gold 100 left -> top up).
+	_gs.gold = 2000
 	for track in SkillTreeData.TRACKS:
 		while _gs.skill_upgrade_level("1-A", str(track)) < 3:
 			var before: int = _gs.skill_upgrade_level("1-A", str(track))
@@ -224,7 +239,7 @@ func _ready() -> void:
 
 	# --- 4. Merge rule: 4-I needs BOTH 3-A and 3-B completed ---
 	_reset_skill_state()
-	_gs.gold = 20000
+	_gs.gold = 40000
 	_check(_complete_node("1-A"), "complete 1-A")
 	_check(_complete_node("2-A"), "complete 2-A")
 	_check(_complete_node("3-A"), "complete 3-A")
@@ -236,6 +251,30 @@ func _ready() -> void:
 	_check(_complete_node("4-I"), "complete 4-I (merge node)")
 	_check(_complete_node("5-A"), "complete 5-A after 4-I")
 	_check(_gs.node_status("5-A") == "completed", "5-A completed (end of merged chain)")
+
+	# --- 4b. Capacity tier caps (2026-12-02, user): T1 max 3 units
+	# (capacity to Lv3), T2+ max 2 units (capacity stops at Lv1;
+	# Lv2/3 are blocked outright). Node completion counts capacity
+	# at its tier cap, so a T2+ node completes with capacity 1/1.
+	_check(SkillTreeData.capacity_max_level(1) == 3, "T1 capacity max level 3")
+	_check(SkillTreeData.capacity_max_level(2) == 1, "T2 capacity max level 1")
+	_check(SkillTreeData.capacity_max_level(5) == 1, "T5 capacity max level 1")
+	_check(SkillTreeData.capacity_max_units(1, 3) == 3, "T1 capacity Lv3 -> 3 units")
+	_check(SkillTreeData.capacity_max_units(2, 3) == 2, "T2 capacity Lv3 would still be 2 units")
+	_check(SkillTreeData.capacity_max_units(2, 1) == 2, "T2 capacity Lv1 -> 2 units")
+	_check(_gs.skill_upgrade_level("2-A", "capacity") == 1, "2-A capacity stopped at Lv1 (got %d)" % _gs.skill_upgrade_level("2-A", "capacity"))
+	_check(_gs.tower_max_units("2-A") == 2, "2-A max 2 units (got %d)" % _gs.tower_max_units("2-A"))
+	_check(_gs.upgrade_cost_for("2-A", "capacity") == 0, "2-A capacity Lv2 cost 0 (blocked)")
+	_check(not _gs.can_upgrade_track("2-A", "capacity"), "2-A capacity Lv2 not upgradeable")
+	_check(not _gs.upgrade_track("2-A", "capacity"), "2-A capacity Lv2 purchase refused")
+	_check(_gs.is_node_completed("2-A"), "2-A completed with capacity 1/1 (power/middle 3/3)")
+	_check(_gs.skill_upgrade_level("5-A", "capacity") == 1, "5-A capacity stopped at Lv1 (got %d)" % _gs.skill_upgrade_level("5-A", "capacity"))
+	_check(_gs.tower_max_units("5-A") == 2, "5-A max 2 units (got %d)" % _gs.tower_max_units("5-A"))
+	_check(not _gs.can_upgrade_track("5-A", "capacity"), "5-A capacity Lv2 not upgradeable")
+	# T1 keeps the full ladder: 1-A capacity Lv3 -> 3 units.
+	_check(_gs.skill_upgrade_level("1-A", "capacity") == 3, "1-A capacity reached Lv3")
+	_check(_gs.tower_max_units("1-A") == 3, "1-A max 3 units")
+	_check(not _gs.can_upgrade_track("1-A", "capacity"), "1-A capacity maxed at Lv3")
 	# Range lane middle track: 1-D is attack_range.
 	_reset_skill_state()
 	_gs.gold = 500
@@ -259,19 +298,19 @@ func _ready() -> void:
 	_check(_gs.gold == saved_gold and _gs.evolution_stones == saved_stones, "save/load: gold/stones persist (%d/%d)" % [saved_gold, saved_stones])
 	# Old save without the skill_tree key -> defaults, no crash.
 	# The deadlock grant applies here too: 0 unlocks + 0 stones
-	# loads as the 3 starting stones (a pre-skill-tree save is in
+	# loads as the 2 starting stones (a pre-skill-tree save is in
 	# exactly the same stuck position as a fresh save).
 	var old_save: Dictionary = {"save_version": 1, "cleared_stages": [], "checkpoint": {}, "selected_stage": "stage-1"}
 	var f: FileAccess = FileAccess.open(GameState.SAVE_PATH, FileAccess.WRITE)
 	f.store_string(JSON.stringify(old_save))
 	f.close()
 	_gs.load_save()
-	_check(_gs.skill_unlocked.is_empty() and _gs.gold == 0 and _gs.evolution_stones == SkillTreeData.STARTING_EVOLUTION_STONES, "old save (no skill_tree key) -> defaults + 3 starting stones (got %d)" % _gs.evolution_stones)
+	_check(_gs.skill_unlocked.is_empty() and _gs.gold == 0 and _gs.evolution_stones == SkillTreeData.STARTING_EVOLUTION_STONES, "old save (no skill_tree key) -> defaults + 2 starting stones (got %d)" % _gs.evolution_stones)
 	_check(_gs.node_status("1-A") == "available", "old save: 1-A available")
-	# Fresh save (no file at all) -> 3 starting stones.
+	# Fresh save (no file at all) -> 2 starting stones.
 	DirAccess.remove_absolute(GameState.SAVE_PATH)
 	_gs.load_save()
-	_check(_gs.skill_unlocked.is_empty() and _gs.gold == 0 and _gs.evolution_stones == SkillTreeData.STARTING_EVOLUTION_STONES, "fresh save (no file) -> 3 starting stones (got %d)" % _gs.evolution_stones)
+	_check(_gs.skill_unlocked.is_empty() and _gs.gold == 0 and _gs.evolution_stones == SkillTreeData.STARTING_EVOLUTION_STONES, "fresh save (no file) -> 2 starting stones (got %d)" % _gs.evolution_stones)
 	_check(_gs.can_unlock_tower("1-A"), "fresh save: 1-A unlockable with starting stones")
 	# Existing deadlock save (skill_tree key present, 0 unlocks,
 	# 0 stones) -> the grant fires on load.
@@ -280,7 +319,7 @@ func _ready() -> void:
 	f.store_string(JSON.stringify(deadlock_save))
 	f.close()
 	_gs.load_save()
-	_check(_gs.evolution_stones == SkillTreeData.STARTING_EVOLUTION_STONES, "deadlock save (0 unlocks, 0 stones) -> 3 starting stones on load (got %d)" % _gs.evolution_stones)
+	_check(_gs.evolution_stones == SkillTreeData.STARTING_EVOLUTION_STONES, "deadlock save (0 unlocks, 0 stones) -> 2 starting stones on load (got %d)" % _gs.evolution_stones)
 	# No double grant: stones already held, or unlocks already made.
 	var held_save: Dictionary = {"save_version": 1, "cleared_stages": [], "checkpoint": {}, "selected_stage": "stage-1", "skill_tree": {"unlocked": [], "upgrades": {}, "evolution_stones": 1, "gold": 0}}
 	f = FileAccess.open(GameState.SAVE_PATH, FileAccess.WRITE)
@@ -294,6 +333,21 @@ func _ready() -> void:
 	f.close()
 	_gs.load_save()
 	_check(_gs.evolution_stones == 0 and _gs.is_tower_unlocked("1-A"), "save with an unlock and 0 stones gets no top-up (got %d)" % _gs.evolution_stones)
+	# One-time stage stone (2026-12-02, user): first clear +1,
+	# repeat clear +0, and the claimed list survives save/load.
+	_reset_skill_state()
+	_check(_gs.grant_stage_evolution_stone("stage-1"), "first clear of stage-1 grants its stone")
+	_check(_gs.evolution_stones == 1, "stage stone +1 (got %d)" % _gs.evolution_stones)
+	_check(not _gs.grant_stage_evolution_stone("stage-1"), "repeat clear of stage-1 grants nothing")
+	_check(_gs.evolution_stones == 1, "evo unchanged on repeat clear (got %d)" % _gs.evolution_stones)
+	_check(_gs.grant_stage_evolution_stone("stage-2"), "first clear of stage-2 grants its stone")
+	_check(_gs.evolution_stones == 2, "stage-2 stone +1 (got %d)" % _gs.evolution_stones)
+	_gs.save_game()
+	_gs.evolution_stones = 0
+	_gs.evo_stone_stages = []
+	_gs.load_save()
+	_check(_gs.evolution_stones == 2 and _gs.has_stage_evolution_stone("stage-1") and _gs.has_stage_evolution_stone("stage-2"), "save/load: claimed stages persist (evo=%d)" % _gs.evolution_stones)
+	_check(not _gs.grant_stage_evolution_stone("stage-1"), "loaded save: stage-1 still claimed")
 	_reset_skill_state()
 	_gs.save_game()
 
@@ -318,19 +372,22 @@ func _ready() -> void:
 		_check(btns.size() == 34, "skill view has 34 node buttons (got %d)" % btns.size())
 		var labels: Dictionary = view.get("_upgrade_labels")
 		_check(labels.size() == 26, "skill view has 26 upgrade boxes (got %d)" % labels.size())
-		# Blind, fresh state: only the 9 lane-first nodes are visible.
+		# Blind, fresh state: ALL 34 nodes visible, locked ones
+		# blinded (dimmed, "잠김" status) — never hidden.
 		var visible_btns: int = 0
 		for b in btns.values():
 			if (b as Button).visible:
 				visible_btns += 1
-		_check(visible_btns == 9, "blind fresh: 9 visible node buttons (got %d)" % visible_btns)
+		_check(visible_btns == 34, "blind fresh: 34 visible node buttons (got %d)" % visible_btns)
 		var fire2: Button = btns.get("fire-2", null) as Button
-		_check(fire2 != null and not fire2.visible, "blind fresh: fire-2 hidden (prereq 1-D not completed)")
+		_check(fire2 != null and fire2.visible, "blind fresh: fire-2 VISIBLE but blinded (prereq 1-D not completed)")
+		var fire2_label: Label = (view.get("_node_status_labels") as Dictionary).get("fire-2", null) as Label
+		_check(fire2_label != null and fire2_label.visible and str(fire2_label.text).begins_with("잠김"), "blind fresh: fire-2 status is 잠김 (got '%s')" % str(fire2_label.text if fire2_label != null else "?"))
 		var visible_boxes: int = 0
 		for l in labels.values():
 			if (l as Label).visible:
 				visible_boxes += 1
-		_check(visible_boxes == 0, "blind fresh: 0 visible upgrade boxes (got %d)" % visible_boxes)
+		_check(visible_boxes == 26, "blind fresh: 26 visible upgrade boxes (got %d)" % visible_boxes)
 		# Fit: the view fills its host (a plain Control now — the
 		# ScrollContainer is gone) and scales the grid to fit it.
 		var host: Control = view.get_parent() as Control
@@ -355,11 +412,11 @@ func _ready() -> void:
 	_check(power_btn != null and power_btn.visible and not power_btn.disabled, "upgrade buttons visible + enabled after unlock")
 	lobby.call("_on_skill_upgrade_pressed", "power")
 	_check(_gs.skill_upgrade_level("1-D", "power") == 1, "lobby upgrade button buys power Lv1")
-	_check(_gs.gold == 470, "gold 500 -> 470 after lobby power upgrade (got %d)" % _gs.gold)
-	# Blind reveal: finish 1-D (remaining 8 upgrades = 297 gold;
+	_check(_gs.gold == 300, "gold 500 -> 300 after lobby power upgrade (got %d)" % _gs.gold)
+	# Blind -> available: finish 1-D (remaining 8 upgrades = 1984 gold;
 	# _complete_node would re-unlock, so buy the rest directly) ->
-	# fire-2 becomes visible and unlockable.
-	_gs.gold = 500
+	# fire-2 turns from blinded ("잠김") to "해금 가능" + unlockable.
+	_gs.gold = 2500
 	for track in SkillTreeData.TRACKS:
 		while _gs.skill_upgrade_level("1-D", str(track)) < SkillTreeData.UPGRADE_MAX_LEVEL:
 			_check(_gs.upgrade_track("1-D", str(track)), "complete 1-D: buy %s Lv %d" % [str(track), _gs.skill_upgrade_level("1-D", str(track)) + 1])
@@ -369,10 +426,12 @@ func _ready() -> void:
 	await get_tree().process_frame
 	var btns2: Dictionary = view.get("_node_buttons")
 	var fire2b: Button = btns2.get("fire-2", null) as Button
-	_check(fire2b != null and fire2b.visible, "blind reveal: fire-2 visible after 1-D completed")
+	_check(fire2b != null and fire2b.visible, "blind reveal: fire-2 still visible after 1-D completed")
+	var fire2b_label: Label = (view.get("_node_status_labels") as Dictionary).get("fire-2", null) as Label
+	_check(fire2b_label != null and str(fire2b_label.text).begins_with("해금 가능"), "blind reveal: fire-2 status is 해금 가능 after 1-D completed (got '%s')" % str(fire2b_label.text if fire2b_label != null else "?"))
 	var labels2: Dictionary = view.get("_upgrade_labels")
 	var fire1_box: Label = labels2.get("fire-1", null) as Label
-	_check(fire1_box != null and fire1_box.visible, "blind reveal: fire-1->fire-2 edge box visible once both ends show")
+	_check(fire1_box != null and fire1_box.visible, "blind reveal: fire-1->fire-2 edge box visible once 1-D completes")
 	lobby.call("_on_skill_node_chosen", {"id": "fire-2", "name": "마그마\n토템"})
 	_check(str(lobby.get("_skill_selected_tower")) == "2-F", "click fire-2 selects 2-F")
 	_check(unlock_btn.visible and not unlock_btn.disabled, "unlock button enabled for revealed 2-F")

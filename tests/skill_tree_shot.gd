@@ -5,10 +5,10 @@ extends Node
 ##     ~/godot/godot --path <project> --resolution 1280x720 \
 ##     res://tests/skill_tree_shot.tscn
 ## Captures into ~/workspace/skill-tree-verification/:
-##   skill_tree_fresh.png   overlay open, fresh state (blind: only
-##                          the 9 lane-first nodes visible)
+##   skill_tree_fresh.png   overlay open, fresh state (blind: all
+##                          34 nodes visible, locked ones dimmed)
 ##   skill_tree_unlocked.png  1-D unlocked + power Lv1 bought
-##   skill_tree_revealed.png  1-D completed -> fire-2 revealed
+##   skill_tree_revealed.png  1-D completed -> fire-2 unblinded
 ##   (no scrolling anymore — the compact tree fits one screen)
 ## Prints SKILL_TREE_SHOT_OK on success. The GameState save is
 ## snapshotted and restored on exit.
@@ -36,8 +36,8 @@ func _ready() -> void:
 	}
 	_gs.skill_unlocked = {}
 	_gs.skill_upgrades = {}
-	_gs.evolution_stones = 3
-	_gs.gold = 500
+	_gs.evolution_stones = 2
+	_gs.gold = 2500
 	_gs.cleared_stages = []
 	_gs.checkpoint = {}
 	_gs.selected_stage = "stage-1"
@@ -71,7 +71,7 @@ func _ready() -> void:
 	await get_tree().process_frame
 	var ok2: bool = _capture(OUT_DIR + "/skill_tree_unlocked.png")
 
-	# Complete 1-D (remaining 8 upgrades) -> fire-2 is revealed.
+	# Complete 1-D (remaining 8 upgrades) -> fire-2 is unblinded.
 	for track in SkillTreeData.TRACKS:
 		while _gs.skill_upgrade_level("1-D", str(track)) < SkillTreeData.UPGRADE_MAX_LEVEL:
 			_gs.upgrade_track("1-D", str(track))
@@ -87,7 +87,9 @@ func _ready() -> void:
 
 	# Full tree: complete every node (prereq order, repeat until
 	# no progress) — the densest state, all 34 nodes + 26 boxes.
-	_gs.gold = 100000
+	# (Full-tree cost is ~144,756 gold with the 2026-12-02 prices
+	# + capacity caps, so the fixture needs 200,000.)
+	_gs.gold = 200000
 	_gs.evolution_stones = 100
 	for _pass in range(6):
 		var progressed: bool = false
@@ -102,7 +104,9 @@ func _ready() -> void:
 					continue
 			var bought: bool = true
 			for track in SkillTreeData.TRACKS:
-				while _gs.skill_upgrade_level(tid, str(track)) < SkillTreeData.UPGRADE_MAX_LEVEL:
+				# Capacity stops at its tier cap (T1 3, T2+ 1).
+				var track_max: int = SkillTreeData.track_max_level(SkillTreeData.tier_for(tid), str(track))
+				while _gs.skill_upgrade_level(tid, str(track)) < track_max:
 					if not _gs.upgrade_track(tid, str(track)):
 						bought = false
 						break

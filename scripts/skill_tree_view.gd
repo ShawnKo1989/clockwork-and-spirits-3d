@@ -28,14 +28,15 @@ extends Control
 ## in the info line on hover/click. The two footer lines are
 ## joined into one 8px line for the same reason.
 ##
-## BLIND / REVEAL (2026-12-02, skill-window UI): a node is visible
-## only when its status is not "locked" — i.e. all its prereqs are
-## COMPLETED (all 3 tracks 3/3). Lane-first nodes (no prereqs) are
-## visible from the start. A hidden node draws nothing: no button,
-## no status label, no connecting line, no edge upgrade box (an
-## edge shows only when BOTH its endpoints are visible). What the
-## user sees is exactly the currently unlockable + already
-## completed nodes.
+## BLIND (2026-12-02, skill-window UI — REVISED same night, user:
+## "아예 안보이게 하면 어떡하냐"): ALL 34 nodes are ALWAYS visible
+## so the player can see the whole tree and plan. A node whose
+## prereqs are not COMPLETED (all 3 tracks 3/3) is BLINDED, not
+## hidden: dim grey border + faint bg + dim name + "잠김" status,
+## still clickable for its info/prereq detail. Edges to a blinded
+## node draw in a dim line color, blinded edge boxes show 0/3
+## dimmed. (The old rule hid locked nodes + their lines/boxes
+## entirely — fresh state showed only the 9 lane-first nodes.)
 
 signal node_chosen(node: Dictionary)
 signal node_hovered(node: Dictionary)
@@ -45,6 +46,7 @@ const BASE_SIZE := Vector2(1100, 288)
 const NODE_SIZE := 40.0
 const NODE_R := NODE_SIZE * 0.5
 const LINE_COLOR := Color(0.62, 0.62, 0.62)
+const BLIND_LINE_COLOR := Color(0.32, 0.32, 0.34) # edges touching a blinded (locked) node
 const HUB_SIZE := 48.0
 const USER_SIZE := 64.0
 const MAGIC_PITCH := 128.0
@@ -100,7 +102,8 @@ func _draw() -> void:
 	for ln in _lines:
 		if not bool(ln.get("visible", true)):
 			continue
-		draw_line(_xform(ln["a"]), _xform(ln["b"]), LINE_COLOR, maxf(1.0, 1.5 * _scale))
+		var col: Color = BLIND_LINE_COLOR if bool(ln.get("blind", false)) else LINE_COLOR
+		draw_line(_xform(ln["a"]), _xform(ln["b"]), col, maxf(1.0, 1.5 * _scale))
 
 
 func _xform(p: Vector2) -> Vector2:
@@ -217,7 +220,8 @@ func _build() -> void:
 ## Missing entries default to locked / 0 (except lane-first nodes,
 ## which are available). Recolors every node, rewrites every edge
 ## upgrade box with the real levels, updates the status label under
-## each node, and applies the blind/reveal visibility.
+## each node, and applies the blind styling (locked nodes dimmed,
+## never hidden).
 func apply_state(statuses: Dictionary) -> void:
 	_statuses = statuses
 	for lane in SkillTreeData.lanes():
@@ -241,8 +245,11 @@ func apply_state(statuses: Dictionary) -> void:
 			# way; nodes with no outgoing box simply have no label).
 			var ul: Label = _upgrade_labels.get(lane_id, null) as Label
 			if ul != null:
-				ul.text = "파워 %d/3\n%s %d/3\n용량 %d/3" % [
-					int(st.get("power", 0)), _short_track(str(lane["track"])), int(st.get("middle", 0)), int(st.get("capacity", 0)),
+				# Capacity denominator is the tier cap (T1 3, T2+ 1)
+				# so a capped T2+ box reads "용량 1/1", not "1/3".
+				var cap_max: int = SkillTreeData.capacity_max_level(SkillTreeData.tier_for(tower_id))
+				ul.text = "파워 %d/3\n%s %d/3\n용량 %d/%d" % [
+					int(st.get("power", 0)), _short_track(str(lane["track"])), int(st.get("middle", 0)), int(st.get("capacity", 0)), cap_max,
 				]
 	_update_visibility()
 	queue_redraw()
@@ -258,48 +265,52 @@ func _short_track(track: String) -> String:
 	return "속도" if track == "공격속도" else "범위"
 
 
-## Blind / reveal: visible = status != "locked". A hidden node
-## shows nothing (button + status label), a hidden edge shows no
-## line and no upgrade box (both endpoints must be visible).
+## Blind (not hide): every node, edge line and upgrade box is
+## always visible. A "locked" node is BLINDED — dim style from
+## _apply_node_style (faint bg, grey border, dim name) + "잠김"
+## status, still clickable for info. Edges touching a blinded
+## node draw dim (see _draw); blinded edge boxes show 0/3 dimmed.
 ## Center lines (user <-> hubs) and hub -> first-node lines are
-## always visible — first nodes have no prereqs.
+## never blinded — first nodes have no prereqs.
 func _update_visibility() -> void:
-	var vis: Dictionary = {}
+	var blind: Dictionary = {}
 	for lane in SkillTreeData.lanes():
 		for n in lane["nodes"]:
 			var lane_id: String = str((n as Dictionary)["id"])
 			var tower_id: String = SkillTreeData.tower_id_for_lane_node(lane_id)
 			var st: Dictionary = _statuses.get(tower_id, {}) as Dictionary
 			var status: String = str(st.get("status", _default_status(tower_id)))
-			vis[tower_id] = status != "locked"
+			blind[tower_id] = status == "locked"
 	for lane in SkillTreeData.lanes():
 		for n in lane["nodes"]:
 			var lane_id: String = str((n as Dictionary)["id"])
-			var tower_id: String = SkillTreeData.tower_id_for_lane_node(lane_id)
-			var v: bool = bool(vis.get(tower_id, false))
 			var b: Button = _node_buttons.get(lane_id, null) as Button
 			if b != null:
-				b.visible = v
+				b.visible = true
 			var sl: Label = _node_status_labels.get(lane_id, null) as Label
 			if sl != null:
-				sl.visible = v
+				sl.visible = true
 	for from_lane_id in _upgrade_edge_to.keys():
 		var from_tower: String = SkillTreeData.tower_id_for_lane_node(str(from_lane_id))
 		var to_tower: String = str(_upgrade_edge_to[from_lane_id])
-		var v2: bool = bool(vis.get(from_tower, false)) and bool(vis.get(to_tower, false))
+		var b2: bool = bool(blind.get(from_tower, false)) or bool(blind.get(to_tower, false))
+		var dim: Color = Color(0.6, 0.6, 0.6, 0.75) if b2 else Color.WHITE
 		var panel: PanelContainer = _upgrade_panels.get(from_lane_id, null) as PanelContainer
 		if panel != null:
-			panel.visible = v2
+			panel.visible = true
+			panel.modulate = dim
 		var ul: Label = _upgrade_labels.get(from_lane_id, null) as Label
 		if ul != null:
-			ul.visible = v2
+			ul.visible = true
+			ul.modulate = dim
 	for ln in _lines:
 		var f: String = str(ln.get("from_tower", ""))
 		var t: String = str(ln.get("to_tower", ""))
-		ln["visible"] = (f.is_empty() or bool(vis.get(f, false))) and (t.is_empty() or bool(vis.get(t, false)))
-	# The merge note only makes sense while the merge edge shows.
+		ln["visible"] = true
+		ln["blind"] = (not f.is_empty() and bool(blind.get(f, false))) or (not t.is_empty() and bool(blind.get(t, false)))
+	# The merge note is a static hint — always visible.
 	if _merge_note != null:
-		_merge_note.visible = bool(vis.get("3-B", false)) and bool(vis.get("4-I", false))
+		_merge_note.visible = true
 
 
 func _status_text(status: String, flag: String) -> String:
@@ -323,9 +334,10 @@ func _status_color(status: String) -> Color:
 			return Color(0.55, 0.58, 0.62)
 
 
-## Node button style for one state. Locked nodes are HIDDEN by the
-## blind rule (see _update_visibility), so the locked style below
-## only shows before the first apply_state runs — it still looks dim.
+## Node button style for one state. Locked nodes are BLINDED, not
+## hidden (see _update_visibility): the locked style below is the
+## blind look — faint bg, grey border, dim name — so the whole
+## tree stays visible while locked nodes read as "not yet".
 func _apply_node_style(b: Button, col: Color, status: String, selected: bool) -> void:
 	var bg_a: float = 0.16
 	var border: Color = col
@@ -480,7 +492,7 @@ func _add_upgrade_box(mid: Vector2, track: String, from_lane_id: String, to_towe
 	var l := Label.new()
 	l.add_theme_font_override("font", load("res://fonts/NotoSansKR-Regular.otf") as Font)
 	l.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
-	l.text = "파워 0/3\n%s 0/3\n용량 0/3" % _short_track(track)
+	l.text = "파워 0/3\n%s 0/3\n용량 0/%d" % [_short_track(track), SkillTreeData.capacity_max_level(SkillTreeData.tier_for(SkillTreeData.tower_id_for_lane_node(from_lane_id)))]
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE

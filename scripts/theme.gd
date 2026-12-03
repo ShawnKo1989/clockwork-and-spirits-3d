@@ -99,46 +99,46 @@ const DISABLED_BG := Color(0.165, 0.212, 0.282) # #2A3648
 #   * bright warm sun, soft shadows, sunny sky.
 # Props are always merged meshes / MultiMesh (mesh_merge.gd,
 # StageScenery._add_mm): density costs instances, never draw calls.
-const GRASS := Color(0.300, 0.580, 0.260) # saturated vivid green
-const GRASS_VIVID := Color(0.300, 0.580, 0.260) # reference mid green
-const GRASS_TEAL_DEEP := Color(0.160, 0.470, 0.380)
-const GRASS_SUNLIT := Color(0.640, 0.680, 0.300) # golden sunlit patches
-const TUFT_DARK := Color(0.140, 0.400, 0.150) # dark spiky grass tufts
-const CLOVER := Color(0.200, 0.500, 0.260)
-const FLOWER_BLUE := Color(0.350, 0.550, 1.000) # cornflower
-const FLOWER_SKY := Color(0.450, 0.700, 1.000)
-const FLOWER_BLUEBELL := Color(0.550, 0.500, 1.000)
-const FLOWER_PINK := Color(0.950, 0.550, 0.650)
-const FLOWER_YELLOW := Color(1.000, 0.850, 0.300)
-const FLOWER_WHITE := Color(1.000, 1.000, 1.000)
-const STREAM := Color(0.260, 0.620, 0.930) # bright river blue
-const RIVER_DEEP := Color(0.180, 0.470, 0.780) # river color at the banks
-const RIVER_MID := Color(0.260, 0.620, 0.930) # river color mid-channel
-const RIVER_SPARKLE := Color(0.650, 0.880, 1.000) # sunlit water glint
-const SUN_GLOW := Color(1.000, 0.850, 0.550)
-const DEW := Color(1.000, 0.960, 0.780)
-const SAND := Color(0.860, 0.770, 0.560) # soft stream banks
-const FOAM := Color(0.960, 0.990, 1.000) # white water foam
+const GRASS := Color(0.125, 0.135, 0.165) # PREVIEW ONLY (2026-12-02, user feedback): dark deep tone, NOT green — was vivid green (0.30, 0.58, 0.26). All stages, shapes untouched.
+const GRASS_VIVID := Color(0.140, 0.150, 0.180) # dark slate variation
+const GRASS_TEAL_DEEP := Color(0.100, 0.130, 0.160)
+const GRASS_SUNLIT := Color(0.200, 0.190, 0.160) # dark warm patches (was golden sunlit)
+const TUFT_DARK := Color(0.090, 0.110, 0.100) # dark spiky grass tufts
+const CLOVER := Color(0.110, 0.130, 0.150)
+const FLOWER_BLUE := Color(0.200, 0.280, 0.450) # muted cornflower (dark tone)
+const FLOWER_SKY := Color(0.220, 0.320, 0.450)
+const FLOWER_BLUEBELL := Color(0.280, 0.250, 0.450)
+const FLOWER_PINK := Color(0.450, 0.280, 0.320)
+const FLOWER_YELLOW := Color(0.450, 0.380, 0.180)
+const FLOWER_WHITE := Color(0.550, 0.550, 0.550)
+const STREAM := Color(0.100, 0.180, 0.300) # dark slate-blue river
+const RIVER_DEEP := Color(0.080, 0.140, 0.240) # river color at the banks
+const RIVER_MID := Color(0.100, 0.180, 0.300) # river color mid-channel
+const RIVER_SPARKLE := Color(0.250, 0.350, 0.450) # dim water glint
+const SUN_GLOW := Color(0.450, 0.400, 0.300)
+const DEW := Color(0.500, 0.480, 0.400)
+const SAND := Color(0.450, 0.400, 0.300) # dark stream banks
+const FOAM := Color(0.600, 0.620, 0.650) # grey foam
 # ---- Stage 1 surroundings (ch. 14): the field sits in a meadow, not a
 # void — deeper grass skirt, hazy far hills, tree line, soft clouds. ----
-const GRASS_OUTER := Color(0.230, 0.470, 0.260)
-const HILL := Color(0.300, 0.540, 0.340)
-const CLOUD := Color(0.920, 0.950, 0.970)
-const FOG_WARM := Color(0.780, 0.760, 0.620)
-const FOG_SAGE := Color(0.600, 0.680, 0.620)
-const DIRT := Color(0.790, 0.530, 0.250) # warm orange-brown dirt path
-const PATH_WORN := Color(0.850, 0.620, 0.330) # sun-bleached path center
-const PAD_WOOD := Color(0.550, 0.440, 0.280)
-const TRUNK := Color(0.420, 0.290, 0.160)
-const CANOPY := Color(0.150, 0.420, 0.170) # saturated round-tree green
+const GRASS_OUTER := Color(0.085, 0.095, 0.125) # dark outer ground
+const HILL := Color(0.110, 0.120, 0.150)
+const CLOUD := Color(0.300, 0.320, 0.380) # dark clouds
+const FOG_WARM := Color(0.250, 0.240, 0.280) # dark haze
+const FOG_SAGE := Color(0.220, 0.250, 0.260)
+const DIRT := Color(0.320, 0.220, 0.140) # dark umber dirt path
+const PATH_WORN := Color(0.400, 0.300, 0.190) # worn path center, still dark
+const PAD_WOOD := Color(0.850, 0.800, 0.620) # PREVIEW ONLY: pale sand pads — light/dark contrast vs the dark ground so build slots read clearly
+const TRUNK := Color(0.300, 0.200, 0.120)
+const CANOPY := Color(0.100, 0.140, 0.110) # dark round-tree green
 const ROCK := Color(0.420, 0.430, 0.480)
 const BOULDER := Color(0.550, 0.550, 0.550) # smooth grey boulder
 const STONE_DARK := Color(0.290, 0.270, 0.220)
-const FENCE_WOOD := Color(0.520, 0.360, 0.200) # weathered fence rails
+const FENCE_WOOD := Color(0.300, 0.210, 0.120) # dark weathered fence rails
 const TORCH_FLAME := Color(1.000, 0.450, 0.100) # torch flame orange
 const TORCH_CORE := Color(1.000, 0.850, 0.400) # hot flame center
-const MUSHROOM_RED := Color(0.820, 0.260, 0.200)
-const MUSHROOM_STEM := Color(0.920, 0.860, 0.720)
+const MUSHROOM_RED := Color(0.450, 0.180, 0.150)
+const MUSHROOM_STEM := Color(0.500, 0.470, 0.400)
 
 # ---- enemies (ch. 12: dark, spiky, no metallic gloss — opposite of
 # the allies' brass + glow, so friend and foe read apart at a glance) ----

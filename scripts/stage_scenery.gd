@@ -502,11 +502,15 @@ static func _retint_ground(battle: Battle, cat: Dictionary, theme: Dictionary) -
 	# instead of keeping Stage 1's green/sand on every stage.
 	_recolor_bank(cat.get("stream_bank"), theme)
 	# Slot pads: tint the wood toward the theme pad color.
+	# PREVIEW ONLY (2026-12-02): keep the pads semi-transparent
+	# (alpha 0.55) — the old opaque rebuild wiped the alpha the
+	# pad mesh was built with, so the slots read as solid discs.
 	if cat.get("pads") != null:
 		var pads := cat["pads"] as MeshInstance3D
 		var pad_col: Color = theme.get("pad", Color(0.55, 0.44, 0.28))
 		_rebuild_colors(pads, func(v: Vector3) -> Color:
-			return Color(0.55, 0.44, 0.28).lerp(pad_col, 0.55))
+			var c: Color = Color(0.55, 0.44, 0.28).lerp(pad_col, 0.55)
+			return Color(c.r, c.g, c.b, 0.55))
 
 
 # ------------------------------------------------------------------ scenery

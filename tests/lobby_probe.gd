@@ -254,7 +254,7 @@ func _run_checks() -> void:
 	var btn_text: String = " | ".join(buttons)
 	_check(not btn_text.contains("광고"), "no ad button (got: %s)" % btn_text)
 	_check(not btn_text.contains("조합식"), "no recipe button (조합식 absent — old system dropped 2026-12-02)")
-	_check(btn_text.contains("스킬창"), "skill button present (스킬창)")
+	_check(btn_text.contains("업그레이드"), "upgrade button present (업그레이드 — renamed from 스킬창 2026-12-02)")
 	_check(btn_text.contains("타워 도감"), "gallery button present (타워 도감)")
 	_check(btn_text.contains("출전"), "launch button present (출전)")
 

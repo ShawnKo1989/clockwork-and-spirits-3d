@@ -685,6 +685,13 @@ func _ready() -> void:
 	_build_loading_overlay()
 	_build_settings_panel()
 	_refresh_stage_rows()
+	# Game-over -> 업그레이드 (2026-12-02): battle sets the
+	# transient flag when the player picks 업그레이드 on the fail
+	# screen — open straight into the upgrade window with the
+	# kept run gold. Cleared here so it fires exactly once.
+	if _gs != null and _gs.open_upgrade_on_lobby:
+		_gs.open_upgrade_on_lobby = false
+		_open_skill_tree()
 
 
 func _process(delta: float) -> void:
@@ -1553,7 +1560,7 @@ func _build_ui() -> void:
 	# recipe book in this slot. Icon: the user-approved brass gear
 	# (UI_ART["skill_gear"], bg-removed) in the same 56px icon
 	# column as the gallery/settings buttons.
-	top.add_child(_make_icon_button(str(UI_ART["skill_gear"]), "스킬창", _open_skill_tree))
+	top.add_child(_make_icon_button(str(UI_ART["skill_gear"]), "업그레이드", _open_skill_tree))
 	top.add_child(_make_icon_button(str(UI_ART["gallery"]), "타워 도감", _open_gallery))
 	# Settings (2026-11-27, gear emblem): the user-supplied bg-removed
 	# gear medallion replaces the old plain text button — the emblem
@@ -2389,7 +2396,7 @@ func _make_dark_plaque_button(text: String) -> Button:
 ## Skill tree overlay (2026-12-02, Lucky Defense final — 5 tiers
 ## only; replaces the removed recipe book): the same dark warm
 ## panel as the gallery (1220x672 — nearly full screen, double gold
-## border, 64px gear corner ornaments), header "스킬트리" in ETHER
+## border, 64px gear corner ornaments), header "업그레이드" in ETHER
 ## cyan and a DARK plaque "닫기" with gold trim at top-right. Two
 ## rule lines under the header, then the SkillTreeView mind-map in
 ## a plain host Control — the compact 1170x386 layout fits the
@@ -2465,7 +2472,7 @@ func _build_skill_overlay() -> void:
 	title_l.add_theme_font_override("font", FONT_KR_BOLD)
 	title_l.add_theme_font_size_override("font_size", 24)
 	title_l.add_theme_color_override("font_color", DesignTokens.ETHER)
-	title_l.text = "스킬트리"
+	title_l.text = "업그레이드"
 	title_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	header.add_child(title_l)
 	var spacer := Control.new()
@@ -2635,9 +2642,13 @@ func _skill_upgrade_button_text(tower_id: String, track: String) -> String:
 		SkillTreeData.TRACK_CAPACITY: "용량+",
 	}
 	var level: int = _gs.skill_upgrade_level(tower_id, track)
-	if level >= SkillTreeData.UPGRADE_MAX_LEVEL:
-		return "%s Lv 3/3 (완료)" % str(names[track])
-	return "%s Lv %d/3 · %d금화" % [str(names[track]), level, _gs.upgrade_cost_for(tower_id, track)]
+	var max_level: int = SkillTreeData.track_max_level(SkillTreeData.tier_for(tower_id), track)
+	if level >= max_level:
+		# Capacity on a T2+ tower caps at Lv1 — the button reads
+		# "용량+ Lv 1/1 (최대)" so the tier cap is visible, and the
+		# button stays disabled (can_upgrade_track is false).
+		return "%s Lv %d/%d (최대)" % [str(names[track]), level, max_level]
+	return "%s Lv %d/%d · %d금화" % [str(names[track]), level, max_level, _gs.upgrade_cost_for(tower_id, track)]
 
 
 ## Detail text for the selected node: status, prereq states,
@@ -2662,17 +2673,18 @@ func _skill_detail_text(tower_id: String) -> String:
 		for pre in SkillTreeData.prereqs_for(tower_id):
 			if not _gs.is_node_completed(str(pre)):
 				missing.append(str(pre))
-		lines.append("선행 조건 미완료: %s (해당 타워의 3개 트랙을 전부 3/3으로 올려야 합니다)" % " · ".join(missing))
+		lines.append("선행 조건 미완료: %s (해당 타워의 파워/중간 트랙 3/3, 용량은 티어별 상한까지 올려야 합니다)" % " · ".join(missing))
 	elif status == "available" and _gs.evolution_stones < SkillTreeData.UNLOCK_COST_EVOLUTION_STONES:
-		lines.append("진화석이 부족합니다 (보스 처치로 획득).")
+		lines.append("진화석이 부족합니다 (스테이지 클리어 시 1개, 스테이지당 1회성).")
 	elif status in ["unlocked", "completed"]:
 		var mid_name: String = "공격속도" if SkillTreeData.middle_track_for(tower_id) == "attack_speed" else "공격범위"
-		lines.append("업그레이드: 파워+ %d/3 (피해 +%d%%) · %s+ %d/3 (+%d%%) · 용량+ %d/3 (최대 %d기 건설 가능)" % [
+		lines.append("업그레이드: 파워+ %d/3 (피해 +%d%%) · %s+ %d/3 (+%d%%) · 용량+ %d/%d (최대 %d기 건설 가능)" % [
 			_gs.skill_upgrade_level(tower_id, SkillTreeData.TRACK_POWER),
 			_gs.skill_upgrade_level(tower_id, SkillTreeData.TRACK_POWER) * 10,
 			mid_name, _gs.skill_upgrade_level(tower_id, SkillTreeData.TRACK_MIDDLE),
 			_gs.skill_upgrade_level(tower_id, SkillTreeData.TRACK_MIDDLE) * 10,
 			_gs.skill_upgrade_level(tower_id, SkillTreeData.TRACK_CAPACITY),
+			_gs.capacity_max_level(tower_id),
 			_gs.tower_max_units(tower_id),
 		])
 		if status == "completed":

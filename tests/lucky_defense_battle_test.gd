@@ -5,10 +5,11 @@ extends Node
 ## instantiates the battle, and checks: build list = unlocked only,
 ## card+slot placement, capacity (Lv2 -> 3), skill multipliers,
 ## start closes build, removed systems have no methods, kill gold
-## (basic 2 / tank 3 / boss 3) + boss evolution stones (mid boss
-## grants 0, final boss +2) via direct _on_enemy_died, and the
+## (basic 2 / tank 3 / boss 3) via direct _on_enemy_died, and the
 ## no-wave flood (S1 ~100 mobs, bursts, final boss last) plays
-## and clears to "won" with no carryover.
+## and clears to "won" with no carryover. Boss kills grant NO
+## evolution stones (mid 0, final 0 — evo is the one-time
+## stage-clear reward, +1 first clear only).
 ## Prints LUCKY_DEFENSE_BATTLE_TEST_OK / FAIL. The GameState save is
 ## snapshotted and restored on exit.
 
@@ -45,6 +46,7 @@ func _restore() -> void:
 	_gs.set("skill_upgrades", (_snap["upgrades"] as Dictionary).duplicate(true))
 	_gs.set("gold", int(_snap["gold"]))
 	_gs.set("evolution_stones", int(_snap["evolution_stones"]))
+	_gs.set("evo_stone_stages", (_snap["evo_stages"] as Array).duplicate())
 	_gs.set("checkpoint", (_snap["checkpoint"] as Dictionary).duplicate(true))
 	_gs.set("cleared_stages", (_snap["cleared"] as Array).duplicate())
 	_gs.set("selected_stage", str(_snap["selected_stage"]))
@@ -63,6 +65,7 @@ func _ready() -> void:
 		"upgrades": (_gs.get("skill_upgrades") as Dictionary).duplicate(true),
 		"gold": int(_gs.get("gold")),
 		"evolution_stones": int(_gs.get("evolution_stones")),
+		"evo_stages": (_gs.get("evo_stone_stages") as Array).duplicate(),
 		"checkpoint": (_gs.get("checkpoint") as Dictionary).duplicate(true),
 		"cleared": (_gs.get("cleared_stages") as Array).duplicate(),
 		"selected_stage": str(_gs.get("selected_stage")),
@@ -74,6 +77,7 @@ func _ready() -> void:
 	_gs.set("skill_upgrades", {"1-A": {"power": 2, "middle": 1, "capacity": 2}, "1-C": {"power": 0, "middle": 1, "capacity": 0}})
 	_gs.set("gold", 0)
 	_gs.set("evolution_stones", 0)
+	_gs.set("evo_stone_stages", [])
 	_gs.set("checkpoint", {})
 	_gs.set("cleared_stages", [])
 	_gs.set("selected_stage", "stage-1")
@@ -144,11 +148,12 @@ func _process(_delta: float) -> void:
 		1:
 			var b: Battle = _battle
 			_check(b.data != null and b.data.loaded, "battle data loaded")
-			# Stage-1 pilot map: 10 wide x 26 long (2x), 61-cell path, 7 bends.
+			# Stage-1 pilot map: 16 wide x 17 long (2026-12-02, user:
+			# length cut by ~1/3, width widened), 61-cell path, 5 bends.
 			_check(b._is_flood_stage, "stage-1 runs the flood (pilot)")
-			_check(b.cols == 10 and b.rows == 26, "S1 pilot grid 10x26 (got %dx%d)" % [b.cols, b.rows])
+			_check(b.cols == 16 and b.rows == 17, "S1 pilot grid 16x17 (got %dx%d)" % [b.cols, b.rows])
 			_check(b.path_world.size() == 61, "S1 pilot path 61 cells (got %d)" % b.path_world.size())
-			_check(b.core_cell == Vector2i(0, 25), "S1 core at (0,25) (got %s)" % str(b.core_cell))
+			_check(b.core_cell == Vector2i(15, 16), "S1 core at (15,16) (got %s)" % str(b.core_cell))
 			# Minimal decor: 6 pilot props (2 pines / 2 choke rocks /
 			# 2 core torches) + 2 gate pillars + core crystal + ring = 10.
 			_check(b._pilot_decor_count == 6, "pilot decor props 6 (got %d)" % b._pilot_decor_count)
@@ -217,18 +222,25 @@ func _process(_delta: float) -> void:
 			_check(not b.has_method("_build_well"), "no well builder")
 			_check(not b.has_method("_build_merchant"), "no merchant builder")
 			_check(not b.has_method("_refresh_bench"), "no bench refresh")
-			# Kill gold + boss evolution stones (direct _on_enemy_died).
+			# Kill gold + boss stones (direct _on_enemy_died).
+			# Boss kills grant enhance stones only — NO evolution
+			# stones (evo is the one-time stage-clear reward).
 			var gold0: int = b.gold
 			_kill_direct(b, "e-s1-basic")
-			_check(b.gold == gold0 + 2, "basic kill gold +2 (gold=%d)" % b.gold)
+			_check(b.gold == gold0 + 1, "basic kill gold +1 (gold=%d)" % b.gold)
 			_kill_direct(b, "e-s1-tank")
-			_check(b.gold == gold0 + 5, "tank kill gold +3 (gold=%d)" % b.gold)
+			_check(b.gold == gold0 + 2, "tank kill gold +1 (gold=%d)" % b.gold)
 			var evo0: int = b.evolution_stones
 			_kill_direct(b, "e-s1-boss-5")
 			_check(b.evolution_stones == evo0, "mid boss grants NO evo stone (evo=%d)" % b.evolution_stones)
-			_check(b.gold == gold0 + 8, "boss kill gold +3 (gold=%d)" % b.gold)
+			_check(b.gold == gold0 + 4, "boss kill gold +2 (gold=%d)" % b.gold)
 			_kill_direct(b, "e-s1-boss-10")
-			_check(b.evolution_stones == evo0 + 2, "final boss evo stone +2 (evo=%d)" % b.evolution_stones)
+			_check(b.evolution_stones == evo0, "final boss kill grants NO evo stone (clear reward only, evo=%d)" % b.evolution_stones)
+			# One-time stage stone: first clear +1, repeat clear +0.
+			_check(b._grant_stage_evo_stone(), "first clear grants the stage stone")
+			_check(b.evolution_stones == evo0 + 1, "stage stone +1 on first clear (evo=%d)" % b.evolution_stones)
+			_check(not b._grant_stage_evo_stone(), "repeat clear grants NO stone")
+			_check(b.evolution_stones == evo0 + 1, "evo unchanged on repeat clear (evo=%d)" % b.evolution_stones)
 			# Start closes build; the flood plays at 8x.
 			b.start_wave(0)
 			_check(b.phase == "fighting", "flood started")

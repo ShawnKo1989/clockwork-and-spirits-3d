@@ -75,19 +75,24 @@ var spawn_timer: float = 0.0
 var wave_time: float = 0.0 # combat clock since the flood started (Flutter _waveTime; resets at start, never per wave now)
 ## No-wave flood state (2026-12-02): one continuous spawn queue
 ## built at start from every wave def of the stage (mid bosses
-## dropped, final boss appended last). Stage totals: S1 ~100,
-## S2+ clamped to 300-500 (see _flood_target_total).
-const FLOOD_BURST_SIZE := 4 # mobs per burst — the flood pours in groups, never single-file
-const FLOOD_LANES: Array[float] = [-1.2, -0.6, 0.0, 0.6, 1.2] # lateral lanes across the WIDE pilot ribbon (half-width 1.35)
+## dropped, final boss appended last). Stage totals: S1 500
+## (PREVIEW ONLY, user feedback — was ~100), S2+ clamped to
+## 300-500 (see _flood_target_total).
+const FLOOD_BURST_SIZE := 10 # PREVIEW ONLY (2026-12-02, user feedback): mobs per burst — was 4; the flood pours in groups, never single-file
+const FLOOD_LANES: Array[float] = [-1.7, -0.85, 0.0, 0.85, 1.7] # lateral lanes across the WIDER pilot ribbon (half-width 1.9)
 ## STAGE-1 PILOT size/width tuning (2026-12-02, user final spec):
-##  * map 2x longer (10x26, 61-cell path), width kept; entrance +
+##  * map 16x17 (2026-12-02, user: "too long, shorten by ~1/3 and
+##    make the whole map a bit bigger/wider" — was 10x26; length
+##    26 -> 17, width 10 -> 16, area 260 -> 272). Path stays 61
+##    cells (3 legs now, 5 bends), so mob travel time — and
+##    difficulty — is unchanged; slots 199 -> 211. Entrance +
 ##    ribbon wider so the flood fills the path side-to-side.
 ##  * mobs x0.7 and towers x0.8 — pilot ONLY (other stages keep
 ##    their sizes; both scales are applied in _spawn_enemy /
 ##    _place_tower_at, gated on _is_flood_stage).
 const FLOOD_MOB_SCALE := 0.7
 const FLOOD_TOWER_SCALE := 0.8
-const FLOOD_RIBBON_HALF_W := 1.35 # pilot ribbon half-width (was 0.95 everywhere)
+const FLOOD_RIBBON_HALF_W := 1.9 # PREVIEW ONLY (2026-12-02, user feedback): path wider still — was 1.35 (pilot), 0.95 before. Pads are raised above the ribbon (y 0.14) so the wider road never buries them.
 const FLOOD_BOSS_DELAY := 3.0 # seconds after the last mob burst before the final boss walks in
 const CHOKE_FROM_FRAC := 0.55 # choke window along the main path (ribbon narrows + lanes converge here)
 const CHOKE_TO_FRAC := 0.70
@@ -97,24 +102,23 @@ const CHOKE_TO_FRAC := 0.70
 ## from the stage id; every wave/flood branch keys off it.
 ## Carryover removal is NOT pilot-limited — it is global.
 var _is_flood_stage: bool = false
-## S1 pilot flood tuning (measured with the flood probe):
-##  * bursts every 3.0s (4 mobs, ~1.3/s inflow — denser than any
-##    old wave's ~1/s, but inside a T1 field's kill rate; at 1.0s
-##    the inflow was 4/s and the field lost 20 lives by t=35 with
-##    only 28 kills; at 2.0s it reached 41 kills by t=52).
-##  * S1 flood speed x0.7 (tutorial pace — at x0.85 the field
-##    still lost 20 lives by t=79 with 70 kills; the pack needs
-##    more time under fire before it reaches the core).
+## S1 pilot flood tuning — PREVIEW ONLY (2026-12-02, user feedback):
+##  * 500 mobs (was ~100): the queue cycles the wave-def mix to
+##    reach the target (S1 defs hold 185 non-boss).
+##  * bursts every 0.5s (was 3.0s), 10 mobs each — 50 bursts, the
+##    whole flood is out in ~25s; inflow 20/s, "pouring in like crazy".
+##  * S1 flood speed x1.2 (was x0.7 tutorial pace) — the whole field
+##    moves faster; boss x0.5 (was x0.35).
 ##  * progress HP scale caps at wave 3 (x1.19), boss included
 ##    (~1071 HP — at full final-wave scale x2.17 / ~1955 HP the
 ##    boss reached the core with ~1100 HP left even at x0.35
 ##    walk speed, because towers cover only ~58% of the path).
 ##    At cap 4 the upgraded test field still leaked out at t=79
 ##    (70 kills).
-var _flood_burst_interval: float = 3.0
+var _flood_burst_interval: float = 0.5
 const FLOOD_SCALE_CAP_WAVE := 3.0
-const FLOOD_SPEED_MULT := 0.7 # S1 pilot: flood mobs move x0.7 (tutorial pace)
-const FLOOD_BOSS_SPEED_MULT := 0.35 # final boss walks much slower than the flood (its data moveSpeed is 1.0, the same as a basic mob — at flood speed it crossed the 61-cell path in ~64s at full length; on the old 31-cell path it took ~32s and reached the core with ~1100 HP left)
+const FLOOD_SPEED_MULT := 1.2 # PREVIEW ONLY: flood mobs move x1.2 (was x0.7 tutorial pace)
+const FLOOD_BOSS_SPEED_MULT := 1.0 # final boss walks AT the flood pace (2026-12-02, user: "왜 혼자만 너무 느려" — was 0.5, on top of the boss def's own 0.5 moveSpeed, so the boss crawled at ~1/4 flood speed; def moveSpeed is 1.0 now too)
 var _flood_total: int = 0 # non-boss mobs planned for this stage
 var _flood_spawned: int = 0 # non-boss mobs actually spawned
 var _final_boss_id: String = "" # the stage's last-wave boss (the ONLY boss now)
@@ -148,26 +152,38 @@ var _curse_pulse: Dictionary = {} # tower instance_id -> next aura-curse pulse w
 ## before the start button is pressed, directly from a list
 ## (no summon, no bench, no random). Skill upgrades apply at
 ## fire time through the GameState helpers. Kill gold
-## (basic/fast 2, tank/special/boss 3) and boss evolution stones
-## are the new meta economy (GameState.add_gold /
-## add_evolution_stones). NO-WAVE FLOOD (2026-12-02, combat
+## (basic/fast/tank/special 1, boss 2 — 2026-12-02, user: ~1 gold
+## per mob) is banked per kill
+## (GameState.add_gold). Evolution stones come ONLY from the
+## one-time stage-clear reward (+1 per stage, first clear only —
+## GameState.grant_stage_evolution_stone); boss kills grant
+## enhance stones (run-local, for in-battle enhancement) only.
+## NO-WAVE FLOOD (2026-12-02, combat
 ## worker B): there are no waves anymore — mobs pour in
 ## continuously from stage start to the final boss, which spawns
 ## LAST and alone; killing it clears the stage. Mid bosses are
-## GONE (never spawned), so a stage now yields FINAL-BOSS stones
-## only: 2 per stage (was 3 = mid 1 + final 2). Node ids ARE tower
+## GONE (never spawned). Node ids ARE tower
 ## ids ("1-A"); the 8 NEW* nodes have no tower data and never
 ## reach the list.
 ## FRESH-SAVE DEADLOCK — FIXED (2026-12-02, user decision): a new
-## save starts with SkillTreeData.STARTING_EVOLUTION_STONES (3)
-## evolution stones, and GameState grants the same 3 on load to an
+## save starts with SkillTreeData.STARTING_EVOLUTION_STONES (2)
+## evolution stones, and GameState grants the same 2 on load to an
 ## existing save with 0 unlocks and 0 stones. A new player can now
 ## unlock a T1 tower and start Stage 1. Battle implements the
 ## contract as-is (empty list + hint when nothing is unlocked);
 ## the mirror below defaults to the same starting value.
 const SKILL_TREE_JSON_PATH := "res://data/skill_tree.json"
-const SKILL_GOLD_BOSS := 3 # boss archetype is not in GOLD_PER_KILL; large class = 3
+const SKILL_GOLD_BOSS := 2 # boss archetype is not in GOLD_PER_KILL; boss pays 2 (2026-12-02, user: ~1 gold per mob, boss "a bit more")
 var gold: int = 0 # mirror of GameState.gold (single source: GameState)
+## Run rewards (2026-12-02, gold-on-death): gold / evolution
+## stones / enhance stones EARNED THIS RUN. Kill gold and boss
+## stones are banked into GameState (saved) the moment they are
+## earned, so these counters only feed the game-over result
+## screen — they are NOT a second source of truth. `gold` above
+## is the TOTAL (all runs); _run_gold_earned is this run only.
+var _run_gold_earned: int = 0
+var _run_evo_stones_earned: int = 0
+var _run_enhance_stones_earned: int = 0
 var evolution_stones: int = SkillTreeData.STARTING_EVOLUTION_STONES # mirror of GameState.evolution_stones
 var _build_closed: bool = false # true once the start button is pressed; build never reopens
 var _skill_nodes: Dictionary = {} # tower id -> {name, tier, line, side, middle_track}
@@ -235,7 +251,11 @@ var proto_origin_px: Vector2 = Vector2(714.0, 365.0)
 var proto_img_size: Vector2 = Vector2(1489.0, 551.0)
 var _proto_backdrop: MeshInstance3D = null
 
-var speed_level: int = 1
+## Default game speed (2026-12-02, user: "기본 1.5배속 정도로만
+## 하자. 너무 빠르다" — 2x was too fast). Play = x1, fast-forward
+## cycles x1.5 <-> x3 (max 3x). _ready applies this to
+## Engine.time_scale so the battle really starts at x1.5.
+var speed_level: float = 1.5
 var _paused: bool = false # pause = Engine.time_scale 0 (HUD rework 2026-11-30); restored on play/ff/quit
 var _press_pos: Vector2 = Vector2.ZERO
 var _pressing: bool = false
@@ -294,11 +314,16 @@ var _core_bar: CoreHpBar = null
 # bottom strip background, full width, natural aspect. _strip is
 # the strip Control; _gear_strip_h caches its height so
 # _layout_bottom_hud only re-lays-out when it changes.
+# PREVIEW ONLY (2026-12-02, bottom UI 1/3): the frame is TILED at
+# natural aspect (gears stay circular) instead of one stretched
+# full-width frame (a vertical squash would turn the gears into
+# flat ellipses). Tiles are built by _layout_bottom_hud.
 var _bottom_strip: Control = null
-var _bottom_gear_frame: TextureRect = null
+var _gear_tex: Texture2D = null
+var _gear_tiles: Array[TextureRect] = []
 var _gear_strip_h: float = -1.0
 # Speed controls (HUD rework 2026-11-30): three drawn-icon buttons —
-# pause / play (x1) / fast-forward (x2/x3). The old "속도 x1" cycle
+# pause / play (x1) / fast-forward (x1.5/x3, default x1.5). The old "속도 x1" cycle
 # button and the mute button are gone (mute lives in the settings
 # panel only). Active button reads gold, idle reads primary.
 var _pause_btn: Control = null
@@ -319,6 +344,9 @@ var _quit_button: Button = null # back to lobby (attempt discarded)
 # GridContainer (columns 999 = one row) so _refresh_build_list
 # reflows it on its own.
 var _build_bottom_panel: PanelContainer = null
+# PREVIEW ONLY (2026-12-02): the HUD CanvasLayer, kept so the combat
+# status label can be reparented onto it when the build row hides.
+var _hud_layer: CanvasLayer = null
 var _hud_top_bar: Control = null # transparent top bar (no panel)
 var _top_gears: TextureRect = null # meshed 5-gear strip, top center
 var _top_gears_w: float = -1.0 # cached gear width for _layout_top_gears
@@ -337,6 +365,12 @@ var _overlay: CenterContainer = null
 var _overlay_title: Label = null
 var _overlay_text: Label = null
 var _overlay_celebration: Label = null # stage-clear "축하합니다!" / stage-10 "모든 스테이지 클리어!" banner (hidden on fail)
+## Stage-end overlay buttons (2026-12-02): win shows 다시 시작 /
+## 로비로; fail shows 업그레이드 / 나가기 only (see _show_overlay).
+var _overlay_restart_btn: Button = null
+var _overlay_lobby_btn: Button = null
+var _overlay_upgrade_btn: Button = null
+var _overlay_exit_btn: Button = null
 var _celebration_tween: Tween = null # gentle gold pulse on the celebration label; killed when the overlay hides
 
 
@@ -455,6 +489,11 @@ func _ready() -> void:
 		_update_camera()
 		_build_prototype_backdrop()
 	_build_hud()
+	# Default speed x1.5 (see speed_level): apply the real engine
+	# rate here, not just the button state — a fresh battle (or a
+	# restart after pause) must actually run at x1.5. _update_hud
+	# then syncs the speed buttons to match (ff active).
+	Engine.time_scale = speed_level
 	_update_hud()
 	# The build list must render at load: without this, unlocked
 	# towers stayed invisible until the first placement.
@@ -615,7 +654,7 @@ func _build_soft_ground_plane(x0: float, x1: float, z0: float, z1: float, y: flo
 ## Soft ground for the play field: a subdivided noise plane over the
 ## slab (replaces the old per-cell quads — those hard color steps per
 ## cell were the dingy checkerboard the player saw). It sits at
-## y 0.015 — above the slab top (0.0), below pads (0.03) and the
+## y 0.015 — above the slab top (0.0), below pads (0.14) and the
 ## path ribbon (0.12), so nothing z-fights.
 func _build_ground_patches() -> void:
 	# Stage 1 prototype: backdrop mode has no 3D ground at all (the
@@ -743,25 +782,25 @@ static func tier_visual_scale(tier: int) -> float:
 func _build_lights() -> void:
 	var env: WorldEnvironment = WorldEnvironment.new()
 	var environment: Environment = Environment.new()
-	# Sun-filled sky (Stage 1 concept "햇살 가득한 시작의 공간"):
-	# bright blue top fading to a warm golden horizon, so the field
-	# sits under open sunshine instead of a dark void. The sky sun
-	# follows the scene's directional light automatically.
+	# PREVIEW ONLY (2026-12-02, user feedback): dark deep tone — the
+	# bright sunny sky is replaced by a dark dusk sky, dim cool
+	# ambient and a dimmer sun, so the whole field reads dark, not
+	# green. All stages, shapes untouched.
 	var sky := Sky.new()
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.32, 0.60, 0.92)
-	sky_mat.sky_horizon_color = Color(1.00, 0.82, 0.55)
-	sky_mat.ground_bottom_color = Color(0.20, 0.32, 0.22)
-	sky_mat.ground_horizon_color = Color(0.85, 0.78, 0.55)
+	sky_mat.sky_top_color = Color(0.05, 0.06, 0.11)
+	sky_mat.sky_horizon_color = Color(0.16, 0.13, 0.18)
+	sky_mat.ground_bottom_color = Color(0.05, 0.05, 0.07)
+	sky_mat.ground_horizon_color = Color(0.12, 0.11, 0.14)
 	sky_mat.sun_angle_max = 30.0
 	sky_mat.sun_curve = 0.06
 	sky.sky_material = sky_mat
 	environment.background_mode = Environment.BG_SKY
 	environment.sky = sky
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	# Warm bright ambient (sunlight bounce), not the old cool dim one.
-	environment.ambient_light_color = Color(0.62, 0.58, 0.48)
-	environment.ambient_light_energy = 0.95
+	# Dim cool ambient (moonlit bounce), not the old warm bright one.
+	environment.ambient_light_color = Color(0.38, 0.39, 0.45)
+	environment.ambient_light_energy = 0.75
 	environment.tonemap_mode = Environment.TONE_MAPPER_ACES
 	# Distance fog: the far hills and the skirt's edge fade into a warm
 	# golden haze, so the field never meets a hard void. Depth mode, and
@@ -775,12 +814,12 @@ func _build_lights() -> void:
 	environment.fog_depth_curve = 1.0
 	env.environment = environment
 	add_child(env)
-	# Warm golden sun (guide ch. 3: warm metal against cold ether light),
-	# brighter than before — abundant sunshine is the stage concept.
+	# Dim cool sun (guide ch. 3: warm metal against cold ether light) —
+	# the old warm golden sun (1.35 energy) is dimmed for the dark tone.
 	var sun: DirectionalLight3D = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-55, -35, 0)
-	sun.light_color = Color(1.0, 0.92, 0.78)
-	sun.light_energy = 1.35
+	sun.light_color = Color(0.72, 0.75, 0.88)
+	sun.light_energy = 1.0
 	sun.shadow_enabled = true
 	# Draw-call audit (2026-11-26): single orthogonal shadow map, NOT
 	# the default PSSM splits. Live measurement (Xvfb, Stage 1 busy:
@@ -942,11 +981,12 @@ func _build_pad_mesh() -> void:
 			if not is_slot_cell(cell):
 				continue
 			var w: Vector3 = cell_to_world(cell)
-			var center := Vector3(w.x, 0.03, w.z)
-			# Subtle per-pad brightness variation so the merged mesh
-			# does not read as one flat sheet.
+			var center := Vector3(w.x, 0.14, w.z) # PREVIEW ONLY (2026-12-02): raised above the path ribbon (0.12) so the wider road (half-width 1.9) never buries the pads next to it.
+			# PREVIEW ONLY: pale sand pads at alpha 0.55 — semi-
+			# transparent, and light against the dark ground so the
+			# build slots read clearly at a glance (light/dark contrast).
 			var v: float = 0.94 + 0.06 * sin(float(x * 7 + y * 13) * 1.7)
-			var col := Color(DesignTokens.PAD_WOOD.r * v, DesignTokens.PAD_WOOD.g * v, DesignTokens.PAD_WOOD.b * v)
+			var col := Color(DesignTokens.PAD_WOOD.r * v, DesignTokens.PAD_WOOD.g * v, DesignTokens.PAD_WOOD.b * v, 0.55)
 			for i in range(pad_segments):
 				var a0: float = TAU * float(i) / float(pad_segments)
 				var a1: float = TAU * float(i + 1) / float(pad_segments)
@@ -965,6 +1005,7 @@ func _build_pad_mesh() -> void:
 				pst.add_vertex(p1)
 	var pad_mat2 := StandardMaterial3D.new()
 	pad_mat2.vertex_color_use_as_albedo = true
+	pad_mat2.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA # PREVIEW ONLY: semi-transparent pads (vertex alpha 0.55)
 	pad_mat2.metallic = 0.1
 	pad_mat2.roughness = 0.9
 	pad_mat2.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -1250,13 +1291,14 @@ func _build_scenery() -> void:
 ## Six props under one "PilotDecor" node (one child Node3D per
 ## prop, so the count is auditable — see the flood test):
 ##   * 2 pines flanking the WIDE entrance, on the west skirt clear
-##     of the path (entrance cell (0,1) -> world (-9,-23) on the
-##     2x-long map, rows 26).
-##   * 2 rocks flanking the CHOKE (leg 3, row 13, world (7,1);
-##     choke window 55-70% of the 61-cell path lands on leg 3),
-##     1.5 units off the centerline so the ribbon stays clear and
-##     the bottleneck reads as a gate.
-##   * 2 torches flanking the CORE (cell (0,25) -> world (-9,25)).
+##     of the path (entrance cell (0,1) -> world (-15,-14) on the
+##     16x17 map).
+##   * 2 rocks flanking the CHOKE (leg 2, row 6, around cell (2,6),
+##     world (-11,-4); choke window 55-70% of the 61-cell path
+##     lands on leg 2 / the bend after it), 1.5 units off the
+##     centerline so the ribbon stays clear and the bottleneck
+##     reads as a gate.
+##   * 2 torches flanking the CORE (cell (15,16) -> world (15,16)).
 ## Everything else is gone for the pilot: no decor scene, no
 ## stream/pond/butterflies/fences/bushes/sprites, no data
 ## obstacles (stages.json S1 obstacles are empty).
@@ -1269,33 +1311,33 @@ func _build_pilot_decor() -> void:
 	# 2 pines at the entrance (west skirt, y = skirt top -0.26).
 	# Unique names: Godot renames same-name siblings (@Node3D@N),
 	# which would break the pilot-decor count check.
-	# 2x-long map: entrance cell (0,1) -> world z=-23.
+	# 16x17 map: entrance cell (0,1) -> world (-15,-14).
 	var pi: int = 0
-	for z in [-25.5, -20.5]:
+	for z in [-16.5, -11.5]:
 		pi += 1
 		var tree := Node3D.new()
 		tree.name = "PineEntrance%d" % pi
-		tree.position = Vector3(-12.5, -0.26, z)
+		tree.position = Vector3(-18.5, -0.26, z)
 		container.add_child(tree)
 		_build_obstacle("tree", Vector3.ZERO, tree)
 		_pilot_decor_count += 1
-	# 2 rocks flanking the choke (leg 3, row 13, world (7,1)).
+	# 2 rocks flanking the choke (leg 2, row 6, world (-11,-4)).
 	var ri: int = 0
 	for dz in [-1.5, 1.5]:
 		ri += 1
 		var rock := Node3D.new()
 		rock.name = "RockChoke%d" % ri
-		rock.position = Vector3(7.0, 0.0, 1.0 + dz)
+		rock.position = Vector3(-11.0, 0.0, -4.0 + dz)
 		container.add_child(rock)
 		_build_obstacle("rock", Vector3.ZERO, rock)
 		_pilot_decor_count += 1
-	# 2 torches flanking the core (world (-9,25) on the 2x-long map).
+	# 2 torches flanking the core (world (15,16) on the 16x17 map).
 	var ti: int = 0
 	for dx in [-2.0, 2.0]:
 		ti += 1
 		var torch := Node3D.new()
 		torch.name = "TorchCore%d" % ti
-		torch.position = Vector3(-9.0 + dx, 0.0, 25.0)
+		torch.position = Vector3(15.0 + dx, 0.0, 16.0)
 		container.add_child(torch)
 		var pole := MeshInstance3D.new()
 		var pole_mesh := CylinderMesh.new()
@@ -2499,10 +2541,15 @@ func _build_camera() -> void:
 	camera.size = ortho_size
 	camera.far = 200.0
 	add_child(camera)
-	# Start framed on the main entrance.
-	var ent: Vector3 = path_world[0]
+	# PREVIEW ONLY (2026-12-02, bottom UI 1/3 + expanded field of
+	# view): frame on the MAP CENTER, not the entrance. The old
+	# entrance-biased target (ent.lerp(center, 0.35)) left the
+	# map's southern edge mid-screen and a black void below it —
+	# shrinking the bottom UI only revealed more void. Centering
+	# on the map lets the field fill the viewport above the thin
+	# bottom strip (verified by tests/cam_frame_test.gd: B).
 	var center: Vector3 = Vector3.ZERO
-	cam_target = ent.lerp(center, 0.35)
+	cam_target = center
 	_update_camera()
 
 
@@ -2720,6 +2767,7 @@ func _layout_top_gears() -> void:
 
 func _build_hud() -> void:
 	var layer: CanvasLayer = CanvasLayer.new()
+	_hud_layer = layer
 	add_child(layer)
 	# Bench mini-card fonts (2026-12-01): the labels use PLAIN
 	# fonts at their natural lines (~21px name / ~18px sub on the
@@ -2804,7 +2852,7 @@ func _build_hud() -> void:
 	top_right.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top.add_child(top_right)
 	# Speed controls (HUD rework 2026-11-30): pause / play (x1) /
-	# fast-forward (x2/x3) as drawn icons — no font glyphs involved.
+	# fast-forward (x1.5/x3, default x1.5) as drawn icons — no font glyphs involved.
 	# Replaces the old "속도 x1" cycle button; pause is new.
 	_pause_btn = _make_speed_button("pause", "일시정지", _on_pause_pressed)
 	_pause_icon = _pause_btn.get_meta("icon") as HudIcon
@@ -2812,7 +2860,7 @@ func _build_hud() -> void:
 	_play_btn = _make_speed_button("play", "재생 (x1)", _on_play_pressed)
 	_play_icon = _play_btn.get_meta("icon") as HudIcon
 	top_right.add_child(_play_btn)
-	_ff_btn = _make_speed_button("ff", "빨리감기 (x2)", _on_ff_pressed)
+	_ff_btn = _make_speed_button("ff", "빨리감기 (x1.5)", _on_ff_pressed)
 	_ff_icon = _ff_btn.get_meta("icon") as HudIcon
 	top_right.add_child(_ff_btn)
 	# Settings (HUD rework 2026-11-30): the gear emblem as the icon
@@ -2913,13 +2961,13 @@ func _build_hud() -> void:
 	strip_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	strip_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_bottom_strip.add_child(strip_bg)
-	_bottom_gear_frame = TextureRect.new()
-	_bottom_gear_frame.texture = load("res://assets/art/ui/gear-frame-bottom-transparent.png") as Texture2D
-	_bottom_gear_frame.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_bottom_gear_frame.stretch_mode = TextureRect.STRETCH_SCALE
-	_bottom_gear_frame.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_bottom_gear_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_bottom_strip.add_child(_bottom_gear_frame)
+	# PREVIEW ONLY (2026-12-02, bottom UI 1/3): the gear frame is
+	# tiled at natural aspect (gears stay circular) instead of one
+	# full-width stretch. The texture is cached here; the tiles
+	# themselves are built by _layout_bottom_hud. The strip clips,
+	# so a trailing partial tile never spills past the right edge.
+	_gear_tex = load("res://assets/art/ui/gear-frame-bottom-transparent.png") as Texture2D
+	_bottom_strip.clip_contents = true
 
 	# Image core-HP bar, centered in the gear strip (positioned
 	# by _layout_bottom_hud). Mouse-ignore, so it never blocks
@@ -3054,11 +3102,24 @@ func _build_hud() -> void:
 	var restart_btn: Button = _make_button("다시 시작", true)
 	restart_btn.pressed.connect(func() -> void: get_tree().reload_current_scene())
 	over_box.add_child(restart_btn)
-	# M3: back to the lobby (the attempt is discarded on fail/quit;
-	# on a win the checkpoint was already saved).
+	_overlay_restart_btn = restart_btn
+	# M3: back to the lobby (gold/stones earned in the run are
+	# already banked per kill — a fail or quit keeps them; on a
+	# win the clear was already saved).
 	var lobby_btn: Button = _make_button("로비로")
 	lobby_btn.pressed.connect(_on_quit_pressed)
 	over_box.add_child(lobby_btn)
+	_overlay_lobby_btn = lobby_btn
+	# Game over (2026-12-02, user): on a FAIL the stage-end screen
+	# offers 업그레이드 (open the upgrade window in the lobby with
+	# the kept run gold) and 나가기 (exit to the lobby) instead of
+	# the win buttons. Hidden on win — see _show_overlay.
+	_overlay_upgrade_btn = _make_button("업그레이드", true)
+	_overlay_upgrade_btn.pressed.connect(_on_gameover_upgrade_pressed)
+	over_box.add_child(_overlay_upgrade_btn)
+	_overlay_exit_btn = _make_button("나가기")
+	_overlay_exit_btn.pressed.connect(_on_quit_pressed)
+	over_box.add_child(_overlay_exit_btn)
 
 	# Settings panel (2026-11-26, ch. 33): same panel as the lobby —
 	# built last in the HUD layer so it draws above everything else.
@@ -3127,8 +3188,8 @@ func _on_settings_hp_changed(_on: bool) -> void:
 ## Pause freezes the world via Engine.time_scale = 0 (no tree pause,
 ## so the HUD buttons keep working; _process gets delta 0 and every
 ## timer/combat tick freezes — there is no `/ delta` in the loop).
-## Play = x1, fast-forward cycles x2 <-> x3. The active button reads
-## gold; _sync_speed_buttons runs from _update_hud (cheap: only
+## Play = x1, fast-forward cycles x1.5 <-> x3 (max 3x; default
+## x1.5 — see speed_level). The active button reads gold; _sync_speed_buttons runs from _update_hud (cheap: only
 ## redraws when the state string changes).
 func _on_pause_pressed() -> void:
 	if phase == "won" or phase == "lost":
@@ -3141,7 +3202,7 @@ func _on_pause_pressed() -> void:
 
 func _on_play_pressed() -> void:
 	_paused = false
-	speed_level = 1
+	speed_level = 1.0
 	Engine.time_scale = 1.0
 	sound.play("click")
 	_sync_speed_buttons()
@@ -3149,14 +3210,16 @@ func _on_play_pressed() -> void:
 
 func _on_ff_pressed() -> void:
 	_paused = false
-	speed_level = 2 if speed_level < 2 else (3 if speed_level == 2 else 2)
-	Engine.time_scale = float(speed_level)
+	# From x1 (play) or below x1.5 -> x1.5 (the default); x1.5 -> x3
+	# (the max); x3 -> back to x1.5. Never above x3.
+	speed_level = 1.5 if speed_level < 1.5 else (3.0 if speed_level < 3.0 else 1.5)
+	Engine.time_scale = speed_level
 	sound.play("click")
 	_sync_speed_buttons()
 
 
 func _sync_speed_buttons() -> void:
-	var state: String = "pause" if _paused else ("play" if speed_level <= 1 else "ff")
+	var state: String = "pause" if _paused else ("play" if speed_level <= 1.0 else "ff")
 	if state == _speed_ui_state:
 		return
 	_speed_ui_state = state
@@ -3171,7 +3234,7 @@ func _sync_speed_buttons() -> void:
 	if _ff_btn != null:
 		var ff_btn: Button = _ff_btn.get_meta("button") as Button
 		if ff_btn != null:
-			ff_btn.tooltip_text = "빨리감기 (x%d)" % speed_level
+			ff_btn.tooltip_text = "빨리감기 (x%g)" % speed_level
 
 
 ## Build bar (Lucky Defense, 2026-12-02): one fixed height — the
@@ -3194,14 +3257,47 @@ const CORE_BAR_ASPECT: float = 273.0 / 2609.0 # cropped content
 const MEDAL_WIDTH_FRAC: float = 0.117
 const MEDAL_ASPECT: float = 561.0 / 578.0
 
+## PREVIEW ONLY (2026-12-02, bottom UI 1/3): rebuild the gear-strip
+## tiles at natural aspect. One tile is strip_h tall and
+## strip_h / GEAR_FRAME_ASPECT wide (the frame's own 3264x260
+## ratio), so the gears stay circular; enough tiles are laid side
+## by side to span the viewport width. Called only when the strip
+## height changes (same cache as _layout_bottom_hud).
+func _rebuild_gear_tiles(vp_w: float, strip_h: float) -> void:
+	for t in _gear_tiles:
+		if is_instance_valid(t):
+			t.queue_free()
+	_gear_tiles.clear()
+	if _gear_tex == null or _bottom_strip == null:
+		return
+	var tile_w: float = strip_h / GEAR_FRAME_ASPECT
+	var count: int = int(ceil(vp_w / tile_w))
+	for i in range(count):
+		var tile := TextureRect.new()
+		tile.texture = _gear_tex
+		tile.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tile.stretch_mode = TextureRect.STRETCH_SCALE
+		tile.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tile.position = Vector2(float(i) * tile_w, 0.0)
+		tile.size = Vector2(tile_w, strip_h)
+		_bottom_strip.add_child(tile)
+		_gear_tiles.append(tile)
+
+
 func _layout_bottom_hud() -> void:
 	if _bottom_strip == null or _core_bar == null or _start_button == null:
 		return
 	var vp: Vector2 = get_viewport().get_visible_rect().size
-	var strip_h: float = vp.x * GEAR_FRAME_ASPECT
+	# PREVIEW ONLY (2026-12-02, bottom UI 1/3): the strip is 1/3
+	# the height; the gears keep their circles by tiling the frame
+	# at natural aspect (see _rebuild_gear_tiles). The 3D field
+	# renders behind the HUD, so the freed strip area shows more
+	# of the field automatically (no camera change needed).
+	var strip_h: float = vp.x * GEAR_FRAME_ASPECT / 3.0
 	if _gear_strip_h > 0.0 and is_equal_approx(strip_h, _gear_strip_h):
 		return
 	_gear_strip_h = strip_h
+	_rebuild_gear_tiles(vp.x, strip_h)
 	# Gear strip: bottom strip_h px, full width.
 	_bottom_strip.offset_top = -strip_h
 	_bottom_strip.offset_bottom = 0.0
@@ -3209,15 +3305,15 @@ func _layout_bottom_hud() -> void:
 	if _build_bottom_panel != null:
 		_build_bottom_panel.offset_top = -(BUILD_BAR_HEIGHT + strip_h)
 		_build_bottom_panel.offset_bottom = -strip_h
-	# Image HP bar: 60% wide, centered in the strip.
+	# Image HP bar: 60% wide, centered in the strip, 1/3 height.
 	var bar_w: float = vp.x * CORE_BAR_WIDTH_FRAC
-	var bar_h: float = bar_w * CORE_BAR_ASPECT
+	var bar_h: float = bar_w * CORE_BAR_ASPECT / 3.0
 	_core_bar.offset_left = -bar_w * 0.5
 	_core_bar.offset_right = bar_w * 0.5
 	_core_bar.offset_top = -(strip_h * 0.5 + bar_h * 0.5)
 	_core_bar.offset_bottom = -(strip_h * 0.5 - bar_h * 0.5)
-	# Medal: centered on the bar, bottom 4px above the edge.
-	var medal_w: float = clampf(vp.x * MEDAL_WIDTH_FRAC, 110.0, 170.0)
+	# Medal: centered on the bar, bottom 4px above the edge, 1/3 size.
+	var medal_w: float = clampf(vp.x * MEDAL_WIDTH_FRAC / 3.0, 37.0, 57.0)
 	var medal_h: float = medal_w * MEDAL_ASPECT
 	_start_button.offset_left = -medal_w * 0.5
 	_start_button.offset_right = medal_w * 0.5
@@ -3654,6 +3750,24 @@ func _split_spawn_count(count: int, n_paths: int) -> Array:
 func start_wave(early_bonus: int = -1) -> void:
 	if phase != "prep":
 		return
+	# PREVIEW ONLY (2026-12-02): the build row (tower waiting
+	# area) disappears when the wave starts, so the map view
+	# expands into the freed space instead of leaving an empty
+	# black bar. The combat status label (_prep_label, "전투 중 —
+	# 적 N · 남은 몹 N") is reparented onto the HUD layer, floating
+	# just above the thin bottom strip, so the status stays visible.
+	if _build_bottom_panel != null:
+		_build_bottom_panel.visible = false
+	if _prep_label != null and _hud_layer != null and _prep_label.get_parent() != _hud_layer:
+		var old_parent: Node = _prep_label.get_parent()
+		if old_parent != null:
+			old_parent.remove_child(_prep_label)
+		_hud_layer.add_child(_prep_label)
+		_prep_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+		_prep_label.offset_left = 8.0
+		_prep_label.offset_right = 620.0
+		_prep_label.offset_top = -(_gear_strip_h + 28.0)
+		_prep_label.offset_bottom = -(_gear_strip_h + 4.0)
 	if _is_flood_stage:
 		_start_flood()
 	else:
@@ -3789,13 +3903,16 @@ func _current_scale() -> Vector2:
 	return Vector2(hp, spd)
 
 
-## Flood target: S1 ~100 mobs, later stages 300-500 (draft §3).
+## Flood target: S1 500 mobs (PREVIEW ONLY, user feedback — was ~100),
+## later stages 300-500 (draft §3).
 ## The raw wave defs hold more than that (S1 185, S10 1147
 ## non-boss), so the queue is stride-sampled down to target —
 ## the mix of archetypes is preserved, nothing is invented.
+## When the defs hold FEWER than the target (S1: 185 < 500), the
+## sampled mix is cycled (repeated in order) up to the target.
 func _flood_target_total(stage_n: int, nonboss_total: int) -> int:
 	if stage_n <= 1:
-		return 100
+		return 500
 	return clampi(nonboss_total, 300, 500)
 
 
@@ -3803,10 +3920,13 @@ func _flood_target_total(stage_n: int, nonboss_total: int) -> int:
 ## is kept as the composition source — no new data file):
 ##  * every non-boss spawn, in wave order (weak first), is one
 ##    queue entry; the queue is then stride-sampled to the target.
-##  * stage 2+ mixes in elite variants (~1 in 12, deterministic):
+##  * every stage mixes in elite variants (~1 in 12, deterministic):
 ##    an existing "<id>-elite" def replaces the base mob — the
 ##    sheet-patch elite numbers (hp x2.4, reward x2) are reused,
-##    no new elite system. Stage 1 has no elites.
+##    no new elite system. Stage 1 included since 2026-12-02
+##    (user: captains/bosses must come mixed with regular mobs) —
+##    S1 elite defs exist (e-s1-flying-elite, e-s1-tank-elite) and
+##    share their anchor's moveSpeed, so they move at flood pace.
 ##  * mid bosses are DROPPED (never spawned, never grant stones).
 ##  * the final boss (highest waveIndex boss def) is appended
 ##    LAST, alone, after a short delay.
@@ -3836,14 +3956,15 @@ func _build_flood_queue() -> void:
 			for i in range(int(group.get("count", 0))):
 				ids.append(eid)
 	_final_boss_id = boss_id
-	# Elite mixing (stage 2+ only): deterministic ~1-in-12 swap to
-	# the existing "-elite" def of the same anchor, when one exists.
-	if stage_n >= 2:
-		for i in range(ids.size()):
-			if i % 12 == 5:
-				var elite_id: String = str(ids[i]) + "-elite"
-				if not data.enemy(elite_id).is_empty():
-					ids[i] = elite_id
+	# Elite mixing (all stages since 2026-12-02, user: captains must
+	# come mixed with regular mobs — was stage 2+ only): deterministic
+	# ~1-in-12 swap to the existing "-elite" def of the same anchor,
+	# when one exists.
+	for i in range(ids.size()):
+		if i % 12 == 5:
+			var elite_id: String = str(ids[i]) + "-elite"
+			if not data.enemy(elite_id).is_empty():
+				ids[i] = elite_id
 	var target: int = _flood_target_total(stage_n, ids.size())
 	var sampled: Array = []
 	if ids.size() <= target:
@@ -3851,6 +3972,13 @@ func _build_flood_queue() -> void:
 	else:
 		for j in range(target):
 			sampled.append(ids[int(float(j) * float(ids.size()) / float(target))])
+	# PREVIEW ONLY (500-mob flood): when the defs hold fewer than
+	# the target (S1: 185 < 500), cycle the sampled mix in order
+	# until the target is reached — same archetype mix, repeated.
+	if sampled.size() < target and not sampled.is_empty():
+		var base: Array = sampled.duplicate()
+		while sampled.size() < target:
+			sampled.append(base[sampled.size() % base.size()])
 	_flood_total = sampled.size()
 	var n_paths: int = maxi(1, path_worlds.size())
 	var burst_n: int = 0
@@ -3875,12 +4003,34 @@ func _build_flood_queue() -> void:
 				spawn_events.append({"time": t_base + pdelay, "enemyId": eid2, "pathIdx": pi, "lane": float(FLOOD_LANES[(idx + gi - 1) % FLOOD_LANES.size()]), "hpScale": sc.x, "speedScale": sc.y})
 		idx += group_ids.size()
 		bi += 1
-	# Final boss: last, alone, on the main entrance.
+	# Final boss: LAST, alone, on the main entrance — kept as the
+	# stage finale (2026-12-02 decision: the user asked captains/
+	# bosses to come mixed in AND at the same speed, but the final
+	# boss stays the finale — mixing it mid-flood would let a leak
+	# end the stage instantly mid-run. What changed is its SPEED:
+	# it now walks at full flood pace (FLOOD_BOSS_SPEED_MULT 1.0,
+	# def moveSpeed 1.0) instead of trailing alone at ~1/4 pace.
+	# Elites (대장) ARE mixed into the flood on every stage now.
 	if not _final_boss_id.is_empty():
 		var boss_sc: Vector2 = _flood_scale_at(1.0) # capped like the flood (x1.19): a T1 field cannot kill the full-scale boss (x2.17, ~1955 HP) inside one walk
 		var last_t: float = float(maxi(0, burst_n - 1)) * _flood_burst_interval
 		spawn_events.append({"time": last_t + FLOOD_BOSS_DELAY, "enemyId": _final_boss_id, "pathIdx": 0, "lane": 0.0, "hpScale": boss_sc.x, "speedScale": boss_sc.y * FLOOD_BOSS_SPEED_MULT})
 	spawn_events.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["time"]) < float(b["time"]))
+
+
+## One-time stage stone (2026-12-02, user): the stage's single
+## evolution stone, paid on its FIRST clear only. Returns true
+## when granted, false when this stage already paid (repeat
+## clear, or a double call — idempotent via GameState).
+func _grant_stage_evo_stone() -> bool:
+	if _gs == null or not _gs.has_method("grant_stage_evolution_stone"):
+		return false
+	var stage_id: String = str(stage.get("id", "stage-1"))
+	if not bool(_gs.call("grant_stage_evolution_stone", stage_id)):
+		return false
+	evolution_stones = int(_gs.get("evolution_stones"))
+	_run_evo_stones_earned += SkillTreeData.STAGE_EVOLUTION_STONES
+	return true
 
 
 ## Stage clear (no-wave flood, Stage 1 pilot only): the final
@@ -3897,7 +4047,8 @@ func _stage_cleared() -> void:
 	_clear_chasers()
 	phase = "won"
 	sound.play("clear_fanfare")
-	_show_overlay(true, "스테이지 클리어!", "모든 몹을 처치했습니다. 처치 %d · 금화 %d" % [kills, gold])
+	var stone_txt: String = " · 진화석 +1" if _grant_stage_evo_stone() else ""
+	_show_overlay(true, "스테이지 클리어!", "모든 몹을 처치했습니다. 처치 %d · 금화 %d%s" % [kills, gold, stone_txt])
 	# Sequential unlock stays: clearing records the stage so the
 	# next one opens. No field/mana/ether is carried anywhere.
 	if _gs != null and _gs.has_method("mark_stage_cleared"):
@@ -3942,7 +4093,8 @@ func _wave_cleared() -> void:
 		# one triumphant sound, not two at once. stage_clear stays
 		# Stage-clear fanfare.
 		sound.play("clear_fanfare")
-		_show_overlay(true, "스테이지 클리어!", "%d웨이브를 모두 막아냈습니다. 보너스 +%d 마력석" % [int(stage.get("totalWaves", 10)), bonus])
+		var stone_txt2: String = " · 진화석 +1" if _grant_stage_evo_stone() else ""
+		_show_overlay(true, "스테이지 클리어!", "%d웨이브를 모두 막아냈습니다. 보너스 +%d 마력석%s" % [int(stage.get("totalWaves", 10)), bonus, stone_txt2])
 		# Carryover REMOVED (2026-12-02, global): the clear only
 		# records the unlock — no field/mana/ether is carried.
 		if _gs != null and _gs.has_method("mark_stage_cleared"):
@@ -3976,6 +4128,17 @@ func _show_overlay(won: bool, title: String, text: String) -> void:
 			_celebration_tween.tween_property(_overlay_celebration, "modulate:a", 1.0, 0.7).set_trans(Tween.TRANS_SINE)
 		else:
 			_overlay_celebration.visible = false
+	# Win keeps 다시 시작 / 로비로; fail shows 업그레이드 / 나가기
+	# only (clear flow untouched — the win buttons are simply
+	# hidden on fail, not removed).
+	if _overlay_restart_btn != null:
+		_overlay_restart_btn.visible = won
+	if _overlay_lobby_btn != null:
+		_overlay_lobby_btn.visible = won
+	if _overlay_upgrade_btn != null:
+		_overlay_upgrade_btn.visible = not won
+	if _overlay_exit_btn != null:
+		_overlay_exit_btn.visible = not won
 	_overlay.visible = true
 
 
@@ -3986,43 +4149,47 @@ func _on_enemy_died(enemy: Enemy) -> void:
 	var ether_reward: int = int(enemy.def.get("etherReward", 0))
 	mana += reward
 	ether += ether_reward
-	# Lucky Defense (2026-12-02): kill gold — basic/fast 2, tank/
-	# special/boss 3 (SkillTreeData.GOLD_PER_KILL; elites pay the
+	# Lucky Defense (2026-12-02): kill gold — every mob 1, boss 2
+	# (SkillTreeData.GOLD_PER_KILL + SKILL_GOLD_BOSS; elites pay the
 	# base archetype value, no doubling). GameState.add_gold
 	# persists at once (see GameState: "the combat worker wires
 	# the calls").
 	var arch: String = str(enemy.def.get("archetype", "basic"))
 	var gold_gain: int = int(SkillTreeData.GOLD_PER_KILL.get(arch, SKILL_GOLD_BOSS))
+	# Run counter first: the game-over screen reports exactly what
+	# this run earned, from the same number that gets banked below.
+	_run_gold_earned += gold_gain
 	if _gs != null and _gs.has_method("add_gold"):
 		_gs.call("add_gold", gold_gain)
 		gold = int(_gs.get("gold"))
 	else:
 		gold += gold_gain
-	# 강화석/진화석 — STAGE-1 PILOT vs CLASSIC:
+	# 강화석 — STAGE-1 PILOT vs CLASSIC (2026-12-02 rule change:
+	# boss kills grant ENHANCE stones only, never evolution
+	# stones — evolution stones come from the one-time
+	# stage-clear reward, see _grant_stage_evo_stone):
 	# * Flood (S1): ONLY the final boss grants stones — +2
-	#   (SkillTreeData.EVOLUTION_STONES_FINAL_BOSS). Mid bosses
+	#   (SkillTreeData.ENHANCE_STONES_FINAL_BOSS). Mid bosses
 	#   never spawn, so a mid-boss kill (e.g. a direct test kill)
-	#   grants NOTHING. >>> ECONOMY CHANGE (S1 ONLY): a stage
-	#   yields 2 evolution stones, down from 3 (mid 1 + final 2).
-	#   Stages 2-10 keep 3 (mid 1 + final 2). <<<
+	#   grants NOTHING.
 	# * Classic (S2-10): boss kills grant stoneDrop (mid 1, final 2).
 	if bool(enemy.def.get("isBoss", false)):
 		var stones: int = 0
 		if _is_flood_stage:
-			var is_final: bool = str(enemy.def.get("id", "")) == _final_boss_id or (int(enemy.def.get("stoneDrop", 0)) == SkillTreeData.EVOLUTION_STONES_FINAL_BOSS and _final_boss_id.is_empty())
+			var is_final: bool = str(enemy.def.get("id", "")) == _final_boss_id or (int(enemy.def.get("stoneDrop", 0)) == SkillTreeData.ENHANCE_STONES_FINAL_BOSS and _final_boss_id.is_empty())
 			if is_final:
 				_final_boss_dead = true
-				stones = SkillTreeData.EVOLUTION_STONES_FINAL_BOSS
+				stones = SkillTreeData.ENHANCE_STONES_FINAL_BOSS
 		else:
 			stones = int(enemy.def.get("stoneDrop", 1))
 		if stones > 0:
 			enhance_stones += stones
-			if _gs != null and _gs.has_method("add_evolution_stones"):
-				_gs.call("add_evolution_stones", stones)
-				evolution_stones = int(_gs.get("evolution_stones"))
-			else:
-				evolution_stones += stones
-			_show_message("보스 처치! 강화석 +%d · 진화석 +%d" % [stones, stones])
+			# Run counter (game-over screen): 강화석 earned this
+			# run. 강화석 is the run-local combat currency (spent
+			# on in-battle enhancements, NOT saved); 진화석 is the
+			# saved lobby currency and comes from the clear only.
+			_run_enhance_stones_earned += stones
+			_show_message("보스 처치! 강화석 +%d" % stones)
 	sound.play_death(bool(enemy.def.get("isBoss", false)), bool(enemy.def.get("flying", false)), str(enemy.def.get("archetype", "basic")))
 	_spawn_hit_effect(enemy.global_position + Vector3(0, 0.6, 0), DesignTokens.BRASS_LIGHT, 1.0 if not bool(enemy.def.get("isBoss", false)) else 2.2)
 	# Split trait: spawn 2 basic slimes at the same path position.
@@ -4048,6 +4215,34 @@ func _on_enemy_died(enemy: Enemy) -> void:
 	_update_hud()
 
 
+## Game over (2026-12-02, gold-on-death): the run's earned gold
+## is ALREADY banked — every kill called GameState.add_gold,
+## which saves at once — so nothing earned is lost when the core
+## falls. (Evolution stones come only from the one-time
+## stage-clear reward, so a failed run earns none.) This makes one
+## explicit save_game() call as a belt-and-braces (e.g. if a
+## future change batches saves), then shows the result screen with
+## THIS RUN's rewards only (non-zero lines only): "게임결과 실패"
+## + "얻은 금화: N" + "얻은 진화석: N" + "얻은 강화석: N". The
+## numbers come from the run counters, which count exactly what
+## was banked — the screen and the lobby save agree by
+## construction. 강화석 is the run-local combat currency (not
+## saved); it is shown as "earned this run" only.
+func _show_game_over(reason: String) -> void:
+	phase = "lost"
+	sound.play("stage_fail")
+	if _gs != null and _gs.has_method("save_game"):
+		_gs.call("save_game")
+	var lines: Array = [reason]
+	if _run_gold_earned > 0:
+		lines.append("얻은 금화: %d" % _run_gold_earned)
+	if _run_evo_stones_earned > 0:
+		lines.append("얻은 진화석: %d" % _run_evo_stones_earned)
+	if _run_enhance_stones_earned > 0:
+		lines.append("얻은 강화석: %d" % _run_enhance_stones_earned)
+	_show_overlay(false, "게임결과 실패", "\n".join(lines))
+
+
 func _on_enemy_reached_core(enemy: Enemy) -> void:
 	enemies.erase(enemy)
 	# Stage-1 pilot: the final boss IS the stage — if it reaches
@@ -4056,9 +4251,7 @@ func _on_enemy_reached_core(enemy: Enemy) -> void:
 	# boss included.
 	if _is_flood_stage and bool(enemy.def.get("isBoss", false)):
 		lives = 0
-		phase = "lost"
-		sound.play("stage_fail")
-		_show_overlay(false, "스테이지 실패", "최종 보스가 핵을 함락시켰습니다")
+		_show_game_over("최종 보스가 핵을 함락시켰습니다")
 		enemy.queue_free()
 		_update_hud()
 		return
@@ -4070,9 +4263,7 @@ func _on_enemy_reached_core(enemy: Enemy) -> void:
 	enemy.queue_free()
 	if lives <= 0:
 		lives = 0
-		phase = "lost"
-		sound.play("stage_fail")
-		_show_overlay(false, "스테이지 실패", "핵이 함락되었습니다")
+		_show_game_over("핵이 함락되었습니다")
 	_update_hud()
 
 
@@ -4692,10 +4883,22 @@ func _tick_auras(_delta: float) -> void:
 ## ---- M3: quit to lobby ----
 
 func _on_quit_pressed() -> void:
-	# The attempt is discarded (no checkpoint write). Reset the
-	# speed scale first.
+	# No checkpoint write (carryover is gone); gold/stones earned
+	# so far are already banked per kill. Reset the speed scale first.
 	_paused = false
 	Engine.time_scale = 1.0
+	get_tree().change_scene_to_file("res://scenes/lobby.tscn")
+
+
+## Game-over -> 업그레이드 (2026-12-02, user): the lobby opens
+## straight into the upgrade (skill-tree) window so the kept run
+## gold can be spent at once. The flag is transient (never
+## saved); the lobby clears it when it opens the window.
+func _on_gameover_upgrade_pressed() -> void:
+	_paused = false
+	Engine.time_scale = 1.0
+	if _gs != null:
+		_gs.set("open_upgrade_on_lobby", true)
 	get_tree().change_scene_to_file("res://scenes/lobby.tscn")
 
 
@@ -5491,7 +5694,7 @@ func _refresh_build_list() -> void:
 		_build_box.add_child(item)
 	if _build_list.is_empty():
 		var hint2: Label = _make_label()
-		hint2.text = "해금한 타워가 없습니다 — 로비 스킬창에서 타워를 해금하세요"
+		hint2.text = "해금한 타워가 없습니다 — 로비 업그레이드에서 타워를 해금하세요"
 		_build_box.add_child(hint2)
 	if _build_scroll != null:
 		_build_scroll.visible = not _build_closed

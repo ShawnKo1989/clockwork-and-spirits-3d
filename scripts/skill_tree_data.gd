@@ -26,28 +26,41 @@ class_name SkillTreeData
 ##    3-J, 4-K, 5-H), which used to be the diagram generator's
 ##    CUSTOM keys ("NEW", "NEW-VIB", ... — tower_id null in the
 ##    JSON) before this round.
-##  * Unlock: 1 evolution stone per tower (final boss 2 per stage
-##    — the drops themselves are the combat worker's job; mid
-##    bosses are GONE since the 2026-12-02 no-wave flood, so the
-##    old mid 1 + final 2 = 3 per stage is now 2).
-##  * Starting stones (2026-12-02, user): a NEW save starts with 3
-##    evolution stones — a fresh save used to start with 0 unlocks,
+##  * Unlock: 1 evolution stone per tower. Stones come from the
+##    ONE-TIME stage-clear reward only (2026-12-02, user: each
+##    stage pays 1 stone, once — re-clearing pays nothing; total
+##    from stages 10 + 2 starting = 12). Boss kills NO LONGER
+##    grant evolution stones — a boss kill grants ENHANCE stones
+##    (run-local, for in-battle tower enhancement: final boss 2,
+##    classic mid boss stoneDrop 1) instead.
+##  * Starting stones (2026-12-02, user): a NEW save starts with 2
+##    evolution stones — first decided as 2 (17:28), changed to 3
+##    (20:11, "시작 진화석 3개 지급으로 해줘"), then REVERTED to 2
+##    (same night, "강화석은 초기에 2개만" — read as starting
+##    evolution stones). A fresh save used to start with 0 unlocks,
 ##    0 gold, 0 stones, and stones only come from boss kills, so a
 ##    new player could never build a tower or reach a boss
-##    (deadlock). GameState also grants the 3 starting stones on
+##    (deadlock). GameState also grants the 2 starting stones on
 ##    load to an EXISTING save that has 0 unlocks and 0 stones;
 ##    saves that already hold stones or unlocks get nothing extra.
-##  * A node opens only when EVERY prereq node is COMPLETED (all 3
-##    upgrade tracks 3/3). Lane-first nodes have no prereq. The
+##  * A node opens only when EVERY prereq node is COMPLETED (power +
+##    middle 3/3, capacity at its tier cap — T1 3, T2+ 1; see
+##    capacity_max_level). Lane-first nodes have no prereq. The
 ##    merged 용광로 발리스타 needs BOTH 개틀링 발리스타 (3-A) and
 ##    플라즈마 용광로 (3-B) completed.
-##  * Upgrades per node (gold only): power / middle / capacity, each
-##    1/3. Middle track is attack_speed on the 태엽 + 번개 lanes,
-##    attack_range everywhere else. Cost(level n) =
-##    round(base[tier] * 1.2^(n-1)); base T1..T5 = 30/50/80/120/180.
+##  * Upgrades per node (gold only): power / middle 1/3 each,
+##    capacity up to its tier cap (T1 3, T2+ 1). Middle track is
+##    attack_speed on the 태엽 + 번개 lanes, attack_range everywhere
+##    else. Cost(level n) = round(base[tier] * 1.2^(n-1)); base
+##    T1..T5 = 200/300/450/650/900 (2026-12-02, user: minimum 200
+##    gold per upgrade — supersedes the earlier 4x table
+##    120/200/320/480/720. Death now keeps run gold and the
+##    Stage-1 flood is 500 mobs x ~1 gold, so a full clear pays
+##    ~502 gold; T1 full node 2184 gold ≈ 4.3 full clears, T5
+##    full node 7452 ≈ 14.8. Effects unchanged.)
 ##  * Effects (temporary): power +10% damage/level; middle +10%
 ##    attack speed or range/level; capacity max units 1 -> 2 -> 3
-##    -> 3 (levels 0..3).
+##    (T1, levels 0..3) or 1 -> 2 (T2+, levels 0..1).
 
 ## Lane-node id (the layout ids in lanes(), e.g. "fire-1") ->
 ## skill-tree node id (tower id, e.g. "1-D"). From
@@ -70,20 +83,32 @@ const LANE_NODE_TO_TOWER: Dictionary = {
 
 const UNLOCK_COST_EVOLUTION_STONES := 1
 ## Starting evolution stones for a new save (2026-12-02, user
-## decision — new-save deadlock fix). Must match
+## decision — new-save deadlock fix; 2 -> 3 -> back to 2, see the
+## header note). Must match
 ## data/skill_tree.json economy.starting_evolution_stones (the
 ## skill-tree test asserts the two agree).
-const STARTING_EVOLUTION_STONES := 3
-## Mid bosses no longer spawn (no-wave flood, 2026-12-02) — kept
-## only so old references keep compiling; battle never grants it.
-const EVOLUTION_STONES_MID_BOSS := 1
-const EVOLUTION_STONES_FINAL_BOSS := 2
-## Gold per kill (temporary): same numbers as the mana-stone kill
-## reward in enemies.json (basic/fast 2, tank/special 3 — verified
-## 2026-12-02; elite variants pay 4/6 mana, gold for elites is
-## still undecided — combat worker decides).
-const GOLD_PER_KILL: Dictionary = {"basic": 2, "fast": 2, "tank": 3, "special": 3}
-const UPGRADE_BASE_COST: Dictionary = {1: 30, 2: 50, 3: 80, 4: 120, 5: 180}
+const STARTING_EVOLUTION_STONES := 2
+## Evolution stones: ONE per stage, paid on its FIRST clear only
+## (2026-12-02, user — re-clearing pays nothing; total from
+## stages 10 + 2 starting = 12). Boss kills grant no evolution
+## stones anymore — they grant ENHANCE stones (run-local combat
+## currency) instead: final boss 2 in the flood, stoneDrop
+## (mid 1, final 2) in classic stages.
+const STAGE_EVOLUTION_STONES := 1
+const ENHANCE_STONES_FINAL_BOSS := 2
+## Gold per kill (2026-12-02, user rule: ~1 gold per mob).
+## Every archetype pays 1; the boss pays 2 (SKILL_GOLD_BOSS in
+## battle.gd — "a bit more" than the 1-gold baseline). Elites pay
+## the base archetype value, no doubling. (Was basic/fast 2,
+## tank/special/boss 3 before this rule.)
+const GOLD_PER_KILL: Dictionary = {"basic": 1, "fast": 1, "tank": 1, "special": 1}
+## Upgrade base cost by tier (2026-12-02, user: minimum 200 gold).
+## Per-level: T1 200/240/288 (track 728, node 2184); T2
+## 300/360/432 (1092, node 2484 with the capacity cap); T3
+## 450/540/648 (1638, node 3726); T4 650/780/936 (2366, node
+## 5382); T5 900/1080/1296 (3276, node 7452). Node totals count
+## capacity only to its tier cap (T1 3 levels, T2+ 1).
+const UPGRADE_BASE_COST: Dictionary = {1: 200, 2: 300, 3: 450, 4: 650, 5: 900}
 const UPGRADE_COST_GROWTH := 1.2
 const UPGRADE_MAX_LEVEL := 3
 ## Effect per level (temporary): +10% each.
@@ -91,6 +116,25 @@ const POWER_DAMAGE_PER_LEVEL := 0.10
 const MIDDLE_STAT_PER_LEVEL := 0.10
 ## Max buildable units by capacity level (0..3): 1 -> 2 -> 3 -> 3.
 const CAPACITY_MAX_UNITS: Array = [1, 2, 3, 3]
+## Capacity tier caps (2026-12-02, user): the capacity skill can
+## be upgraded 3 times in total, but only T1 (basic) towers may
+## reach 3 units. T2+ towers cap at 2 units, so their capacity
+## track stops at level 1 — levels 2/3 are blocked outright.
+## (Open question for the user: whether the highest tier should
+## cap at 1 unit instead — T1 3 / T2+ 2 is the explicit rule.)
+static func capacity_max_level(tier: int) -> int:
+	return 3 if tier <= 1 else 1
+## Max level of one track for a tower of this tier (capacity is
+## tier-capped; power/middle always go to 3).
+static func track_max_level(tier: int, track: String) -> int:
+	if track == TRACK_CAPACITY:
+		return capacity_max_level(tier)
+	return UPGRADE_MAX_LEVEL
+## Max buildable units of a tower of this tier at a capacity
+## level: the level table, clamped to the tier unit cap.
+static func capacity_max_units(tier: int, cap_level: int) -> int:
+	var by_level: int = int(CAPACITY_MAX_UNITS[clampi(cap_level, 0, UPGRADE_MAX_LEVEL)])
+	return mini(by_level, 3 if tier <= 1 else 2)
 ## Upgrade track keys (state dicts use these): "power", "middle"
 ## (attack_speed or attack_range per lane), "capacity".
 const TRACK_POWER := "power"
@@ -154,11 +198,12 @@ static func upgrade_cost(tier: int, to_level: int) -> int:
 	return int(round(float(base) * pow(UPGRADE_COST_GROWTH, float(to_level - 1))))
 
 
-## Gold cost of ALL 9 upgrades of one node (3 tracks x 3 levels).
+## Gold cost of ALL upgrades of one node (power + middle 3/3,
+## capacity only to its tier cap — T1 9 levels, T2+ 7 levels).
 static func total_upgrade_cost(tier: int) -> int:
 	var total: int = 0
 	for track in TRACKS:
-		for lv in range(1, UPGRADE_MAX_LEVEL + 1):
+		for lv in range(1, track_max_level(tier, track) + 1):
 			total += upgrade_cost(tier, lv)
 	return total
 
@@ -168,8 +213,8 @@ const USER_POS := Vector2(1800, 490)
 const MAGIC_HUB_POS := Vector2(1530, 490)
 const ENG_HUB_POS := Vector2(2070, 490)
 
-const RULE_LINE_1 := "타워 오픈에는 진화석 필요 (스테이지 보스 처치 시 획득). 업그레이드는 금화로. 타워를 찍으면 1기 건설 가능, 용량 업그레이드로 최대 3기."
-const RULE_LINE_2 := "타워를 찍으면 건설 가능 → 파워 · 공격속도/범위 · 용량 (각 1/3) 완료 → 다음 타워 해금 · 합류한 트리는 다시 갈라지지 않는다"
+const RULE_LINE_1 := "타워 오픈에는 진화석 필요 (스테이지 클리어 시 1개, 스테이지당 1회성). 업그레이드는 금화로. 용량 최대 3기(1티어)/2기(2티어 이상)."
+const RULE_LINE_2 := "타워를 찍으면 건설 가능 → 파워/공격속도·범위/용량 완료 → 다음 타워 해금 · 합류한 트리는 다시 갈라지지 않는다"
 const FOOTER_LINE_1 := "합류한 트리는 다시 갈라지지 않는다 — 용광로 발리스타 이후는 오메가 공성 병기 한 줄기."
 const FOOTER_LINE_2 := "트리는 5티어까지. 6티어 이상(아스가르드·수르트·요르문간드·크로노스·데우스)과 라그나로크는 일단 제외."
 
@@ -325,6 +370,6 @@ static func info_text(node: Dictionary) -> String:
 	# real tier (fire-3 is 4-B, tier 4) — use tier_for() instead.
 	var tower_id: String = tower_id_for_lane_node(str(full.get("id", "")))
 	var tier: int = tier_for(tower_id) if not tower_id.is_empty() else int(full.get("tier", 1))
-	return "%s%s — %s · %d티어\n타워 오픈: 진화석 1개 (스테이지 보스 처치 시 획득) · 업그레이드: 파워+ / %s+ / 용량+ (각 1/3, 금화) · 찍으면 1기 건설 가능" % [
+	return "%s%s — %s · %d티어\n타워 오픈: 진화석 1개 (스테이지 클리어 시 1개·1회성) · 업그레이드: 파워+ / %s+ / 용량+ (각 1/3, 금화) · 찍으면 1기 건설 가능" % [
 		single_name, flag_note, str(full.get("lane", "?")), tier, str(full.get("track", "?")),
 	]

@@ -31,7 +31,7 @@ extends Node
 ## per-stage summary table. The GameState save is snapshotted at
 ## start and restored on exit, so the test never keeps its unlocks.
 
-const EXPECT_GRIDS: Array = [[10, 26], [14, 10], [15, 11], [16, 11], [17, 12], [18, 12], [19, 13], [20, 13], [22, 14], [24, 14]]
+const EXPECT_GRIDS: Array = [[16, 17], [14, 10], [15, 11], [16, 11], [17, 12], [18, 12], [19, 13], [20, 13], [22, 14], [24, 14]]
 const EXPECT_WAVES: Array = [10, 15, 15, 20, 20, 25, 25, 30, 30, 30]
 const EXPECT_PATHS: Array = [1, 1, 1, 1, 2, 2, 2, 3, 3, 3]
 const EXPECT_MAIN_LEN: Array = [61, 54, 56, 60, 65, 70, 77, 83, 96, 106]

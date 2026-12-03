@@ -30,15 +30,18 @@ var tier_upgrades: Dictionary = {"attack": [0, 0, 0, 0, 0, 0], "speed": [0, 0, 0
 ## Lucky Defense skill tree (2026-12-02, worker A). Saved under the
 ## "skill_tree" key: {"unlocked": [tower ids], "upgrades": {tower id:
 ## {"power": 0..3, "middle": 0..3, "capacity": 0..3}},
-## "evolution_stones": int, "gold": int}. Old saves lack the key ->
-## defaults (nothing unlocked, 0 gold, STARTING_EVOLUTION_STONES
-## stones). Rules live in SkillTreeData (data/skill_tree.json is
-## the shared contract). Gold is the lobby meta currency (per-kill
-## income is the combat worker's job — see
-## SkillTreeData.GOLD_PER_KILL); evolution stones come from the
-## FINAL boss kill only (+2 per stage; mid bosses are gone, so
-## the old mid 1 + final 2 = 3 per stage is now 2) — plus
-## 3 starting stones
+## "evolution_stones": int, "gold": int, "evo_stone_stages":
+## [stage ids whose one-time stone was already paid]}. Old saves
+## lack the key -> defaults (nothing unlocked, 0 gold,
+## STARTING_EVOLUTION_STONES stones, no stages claimed). Rules live
+## in SkillTreeData (data/skill_tree.json is the shared contract).
+## Gold is the lobby meta currency (per-kill income is the combat
+## worker's job — see SkillTreeData.GOLD_PER_KILL); evolution
+## stones come from the one-time stage-clear reward only (+1 per
+## stage, first clear only — re-clearing pays nothing; total from
+## stages 10) — plus 2 starting stones (2026-12-02: first 2, then
+## 3, reverted to 2). Boss kills grant enhance stones (run-local)
+## only, never evolution stones (2026-12-02 rule change).
 ## (2026-12-02, user decision: a new save with 0 stones could
 ## never unlock a tower or reach a boss — deadlock). A save that
 ## loads with 0 unlocks AND 0 stones gets the starting stones too
@@ -48,8 +51,19 @@ var skill_unlocked: Dictionary = {} # towerId -> true
 var skill_upgrades: Dictionary = {} # towerId -> {"power": int, "middle": int, "capacity": int}
 var evolution_stones: int = SkillTreeData.STARTING_EVOLUTION_STONES
 var gold: int = 0
+## Stages whose one-time evolution stone was already paid
+## (2026-12-02, user: 1 per stage, first clear only). Saved in
+## the "skill_tree" dict as "evo_stone_stages". Old saves lack it
+## -> [] (a stage cleared under the old boss-kill rules can still
+## claim its one-time stone once by re-clearing — no migration
+## from cleared_stages, by design).
+var evo_stone_stages: Array = []
 var selected_stage: String = "stage-1"
 var start_with_carryover: bool = false
+## Transient only (NEVER saved): battle sets this when the player
+## picks 업그레이드 on the game-over screen, so the lobby opens
+## straight into the upgrade window. The lobby clears it on open.
+var open_upgrade_on_lobby: bool = false
 ## Settings (2026-11-26, ch. 33): split audio + HP-bar flags. These are
 ## the single source of truth, shared by the lobby and battle settings
 ## panels (scripts/settings_panel.gd) — one panel, two entry points.
@@ -99,6 +113,7 @@ func load_save() -> void:
 	skill_upgrades = {}
 	evolution_stones = SkillTreeData.STARTING_EVOLUTION_STONES
 	gold = 0
+	evo_stone_stages = []
 	if not FileAccess.file_exists(SAVE_PATH):
 		return
 	var text: String = FileAccess.get_file_as_string(SAVE_PATH)
@@ -151,7 +166,11 @@ func load_save() -> void:
 		skill_upgrades = _normalize_skill_upgrades((st as Dictionary).get("upgrades", {}))
 		evolution_stones = maxi(0, int((st as Dictionary).get("evolution_stones", 0)))
 		gold = maxi(0, int((st as Dictionary).get("gold", 0)))
-	# Deadlock grant (2026-12-02, user decision — starting stones):
+		evo_stone_stages = []
+		for s in (st as Dictionary).get("evo_stone_stages", []):
+			evo_stone_stages.append(str(s))
+	# Deadlock grant (2026-12-02, user decision — starting stones,
+	# 2 since the same-night revert from 3):
 	# a save with NOTHING unlocked and 0 stones can never reach a
 	# boss, so it could never unlock a tower. Grant the starting
 	# stones on load (in memory; the next save_game persists them).
@@ -287,6 +306,7 @@ func skill_tree_dict() -> Dictionary:
 		"upgrades": skill_upgrades.duplicate(true),
 		"evolution_stones": evolution_stones,
 		"gold": gold,
+		"evo_stone_stages": evo_stone_stages.duplicate(),
 	}
 
 
@@ -320,15 +340,23 @@ func skill_upgrade_level(tower_id: String, track: String) -> int:
 	return 0
 
 
-## A node is COMPLETED when unlocked AND all 3 tracks are 3/3.
-## Only a completed node unlocks the next node in its lane.
+## A node is COMPLETED when unlocked AND power + middle are 3/3
+## and capacity is at its tier cap (T1 3, T2+ 1 — see
+## SkillTreeData.capacity_max_level). Only a completed node
+## unlocks the next node in its lane.
 func is_node_completed(tower_id: String) -> bool:
 	if not is_tower_unlocked(tower_id):
 		return false
+	var tier: int = SkillTreeData.tier_for(tower_id)
 	for track in SkillTreeData.TRACKS:
-		if skill_upgrade_level(tower_id, track) < SkillTreeData.UPGRADE_MAX_LEVEL:
+		if skill_upgrade_level(tower_id, track) < SkillTreeData.track_max_level(tier, track):
 			return false
 	return true
+
+
+## Capacity-track cap for one tower (T1 3, T2+ 1).
+func capacity_max_level(tower_id: String) -> int:
+	return SkillTreeData.capacity_max_level(SkillTreeData.tier_for(tower_id))
 
 
 ## Node state for the UI: "locked" (a prereq is not completed),
@@ -366,12 +394,14 @@ func unlock_tower(tower_id: String) -> bool:
 
 ## Gold cost of the NEXT level of one track (0 when already maxed
 ## or the node is locked). Level n cost = round(base[tier] *
-## 1.2^(n-1)); base T1..T5 = 30/50/80/120/180.
+## 1.2^(n-1)); base T1..T5 = 200/300/450/650/900 (2026-12-02:
+## minimum 200 gold). Capacity maxes at its tier cap (T1 3,
+## T2+ 1), so a T2+ tower's capacity Lv2 costs 0 (blocked).
 func upgrade_cost_for(tower_id: String, track: String) -> int:
 	if not is_tower_unlocked(tower_id):
 		return 0
 	var level: int = skill_upgrade_level(tower_id, track)
-	if level >= SkillTreeData.UPGRADE_MAX_LEVEL:
+	if level >= SkillTreeData.track_max_level(SkillTreeData.tier_for(tower_id), track):
 		return 0
 	return SkillTreeData.upgrade_cost(SkillTreeData.tier_for(tower_id), level + 1)
 
@@ -379,7 +409,7 @@ func upgrade_cost_for(tower_id: String, track: String) -> int:
 func can_upgrade_track(tower_id: String, track: String) -> bool:
 	if not is_tower_unlocked(tower_id):
 		return false
-	if skill_upgrade_level(tower_id, track) >= SkillTreeData.UPGRADE_MAX_LEVEL:
+	if skill_upgrade_level(tower_id, track) >= SkillTreeData.track_max_level(SkillTreeData.tier_for(tower_id), track):
 		return false
 	return gold >= upgrade_cost_for(tower_id, track)
 
@@ -400,13 +430,15 @@ func upgrade_track(tower_id: String, track: String) -> bool:
 
 
 ## Max buildable units of a tower: 0 when locked, else the capacity
-## track (Lv 0 -> 1, Lv 1 -> 2, Lv 2/3 -> 3). Battle reads this at
-## build time (construction is only open before the start button).
+## track clamped to the tier cap — T1: Lv 0 -> 1, Lv 1 -> 2,
+## Lv 2/3 -> 3; T2+: Lv 0 -> 1, Lv 1 -> 2 (Lv 2/3 blocked, so a
+## T2+ tower never reaches 3). Battle reads this at build time
+## (construction is only open before the start button).
 func tower_max_units(tower_id: String) -> int:
 	if not is_tower_unlocked(tower_id):
 		return 0
 	var cap: int = skill_upgrade_level(tower_id, SkillTreeData.TRACK_CAPACITY)
-	return int(SkillTreeData.CAPACITY_MAX_UNITS[clampi(cap, 0, SkillTreeData.UPGRADE_MAX_LEVEL)])
+	return SkillTreeData.capacity_max_units(SkillTreeData.tier_for(tower_id), cap)
 
 
 ## Stat multipliers from upgrades (temporary +10%/level each).
@@ -449,3 +481,22 @@ func add_evolution_stones(amount: int) -> void:
 		return
 	evolution_stones += amount
 	save_game()
+
+
+## One-time stage stone (2026-12-02, user): each stage pays 1
+## evolution stone on its FIRST clear only — re-clearing pays
+## nothing. Total from stages: 10 + 2 starting = 12.
+func has_stage_evolution_stone(stage_id: String) -> bool:
+	return evo_stone_stages.has(stage_id)
+
+
+## Grant the stage's one-time stone on clear. Returns true when
+## granted, false when this stage already paid (idempotent — a
+## second clear, or a double call, pays nothing). Saves at once
+## (via add_evolution_stones).
+func grant_stage_evolution_stone(stage_id: String) -> bool:
+	if stage_id.is_empty() or evo_stone_stages.has(stage_id):
+		return false
+	evo_stone_stages.append(stage_id)
+	add_evolution_stones(SkillTreeData.STAGE_EVOLUTION_STONES)
+	return true

@@ -48,7 +48,7 @@ func _ready() -> void:
 	_check(errors.is_empty(), "data validation clean: %s" % str(errors))
 
 	var stage1: Dictionary = data.stage("stage-1")
-	_check(int(stage1.get("cols", 0)) == 10 and int(stage1.get("rows", 0)) == 26, "stage 1 grid 10x26 (pilot map, 2x long)")
+	_check(int(stage1.get("cols", 0)) == 16 and int(stage1.get("rows", 0)) == 17, "stage 1 grid 16x17 (pilot map, length cut ~1/3, widened)")
 	var cells: Array = DataLoader._stage_path_cells(stage1)
 	_check(cells.size() == 61, "stage 1 path length 61 (got %d)" % cells.size())
 	_check(int(cells[0][0]) == 0 and int(cells[0][1]) == 1, "stage 1 path starts at entrance [0,1]")
@@ -226,7 +226,7 @@ func _process(_delta: float) -> void:
 					break
 			_check(e_basic != null, "basic spawns for gold test")
 			e_basic.take_direct_damage(999999.0)
-			_check(b.gold == gold0 + 2, "basic kill gold +2 (gold=%d, was %d)" % [b.gold, gold0])
+			_check(b.gold == gold0 + 1, "basic kill gold +1 (gold=%d, was %d)" % [b.gold, gold0])
 			b._spawn_enemy("e-s1-tank")
 			var e_tank: Enemy = null
 			for e in b.enemies:
@@ -235,11 +235,13 @@ func _process(_delta: float) -> void:
 					break
 			_check(e_tank != null, "tank spawns for gold test")
 			e_tank.take_direct_damage(999999.0)
-			_check(b.gold == gold0 + 5, "tank kill gold +3 (gold=%d)" % b.gold)
-			# Boss evolution stones (S1 flood: final boss only, +2 —
-			# the mid boss never spawns, so a direct mid-boss kill
-			# grants nothing; S1 yields 2 stones/stage, was 3).
+			_check(b.gold == gold0 + 2, "tank kill gold +1 (gold=%d)" % b.gold)
+			# Boss stones (2026-12-02 rule: boss kills grant ENHANCE
+			# stones only — NO evolution stones; evo comes only from
+			# the one-time stage-clear reward. S1 final boss +2
+			# enhance stones).
 			var evo0: int = b.evolution_stones
+			var enh0: int = int(b.enhance_stones)
 			b._spawn_enemy("e-s1-boss-5")
 			var e_mid: Enemy = null
 			for e in b.enemies:
@@ -257,7 +259,8 @@ func _process(_delta: float) -> void:
 					break
 			_check(e_fin != null, "final boss spawns for evo test")
 			e_fin.take_direct_damage(999999.0)
-			_check(b.evolution_stones == evo0 + 2, "final boss evo stone +2 (evo=%d)" % b.evolution_stones)
+			_check(b.evolution_stones == evo0, "final boss evo stone +0 (evo is clear-only, evo=%d)" % b.evolution_stones)
+			_check(int(b.enhance_stones) == enh0 + 2, "final boss enhance stone +2 (enh=%d)" % int(b.enhance_stones))
 			# Skill multipliers: power +10%/level, middle +10%/level.
 			# 1-A is an attack_speed middle lane; 1-C is attack_range.
 			if gs != null:
@@ -362,8 +365,8 @@ func _process(_delta: float) -> void:
 			_check(int(b.data.enemy("e-s10-boss-30").get("magicResist", 0)) == 7, "S10 final boss magicResist 7 (was 3)")
 			_check(absf(float(b.data.enemy("e-s4-boss-20").get("slowResist", 0.0)) - 0.25) < 0.001, "S4 boss slowResist 0.25 (was 0)")
 			_check(absf(float(b.data.enemy("e-s10-boss-30").get("slowResist", 0.0)) - 0.5) < 0.001, "S10 boss slowResist 0.5 (was 0)")
-			_check(absf(float(b.data.enemy("e-s5-boss-20").get("moveSpeed", 0.0)) - 0.55) < 0.001, "S5 boss speed 0.55 (was 0.5)")
-			_check(absf(float(b.data.enemy("e-s10-boss-30").get("moveSpeed", 0.0)) - 0.6) < 0.001, "S10 boss speed 0.6 (was 0.5)")
+			_check(absf(float(b.data.enemy("e-s5-boss-20").get("moveSpeed", 0.0)) - 1.0) < 0.001, "S5 boss speed 1.0 (was 0.55 — flood pace, 2026-12-02)")
+			_check(absf(float(b.data.enemy("e-s10-boss-30").get("moveSpeed", 0.0)) - 1.0) < 0.001, "S10 boss speed 1.0 (was 0.6 — flood pace, 2026-12-02)")
 			# Boss effective-HP spot checks (base x 1.09^(wave-1)).
 			# 2026-11-26 rebalance values (1.32 -> 1.09).
 			var wave_f: float = float(b.data.balance.get("enemyHpScalePerWave", 1.09))
@@ -379,23 +382,26 @@ func _process(_delta: float) -> void:
 			# Killability vs reference builds (time-to-kill at 100% uptime
 			# vs the boss's full path walk; towers only need a fraction
 			# of the walk in range, so S1/S4 must clear with big margin).
-			# 6x 2-A = 6 x 14 dmg x 3.0 aspd = 252 DPS; S1 path 61 cells
-			# (pilot map, 2x long). Note: the flood boss itself uses the capped
-			# scale (x1.19, ~1071 HP), not the full-wave 1955 — the
-			# 1955 figure below is the data-math value only.
-			var ttk_s1w5: float = eff_s1w5 / 252.0
+			# 6x 2-A = 6 x 11.0 dmg x 2.15 aspd = 142 DPS (balance patch
+			# 2026-12-02: was 13.1 dmg); S1 path 61 cells (pilot map,
+			# 16x17 — same length as the old 10x26). Note: the flood
+			# boss itself uses the capped scale (x1.19, ~1071 HP),
+			# not the full-wave 1955 — the 1955 figure below is the
+			# data-math value only.
+			var ttk_s1w5: float = eff_s1w5 / 141.9
 			var walk_s1w5: float = 61.0 / (0.5 * (1.0 + 4.0 * 0.045))
 			_check(ttk_s1w5 < walk_s1w5 * 0.25, "S1W5 boss killable by 6x 2-tier (TTK %.1fs < 25%% of %.0fs walk)" % [ttk_s1w5, walk_s1w5])
-			# 6x 3-A = 6 x 42 dmg x 3.5 aspd = 882 DPS; S4 path 60 cells.
-			var ttk_s4w10: float = eff_s4w10 / 882.0
+			# 6x 3-A = 6 x 15.5 dmg x 3.26 aspd = 303 DPS (balance patch
+			# 2026-12-02: was 18.3 dmg); S4 path 60 cells.
+			var ttk_s4w10: float = eff_s4w10 / 303.2
 			var walk_s4w10: float = 60.0 / (0.5 * (1.0 + 9.0 * 0.045))
 			_check(ttk_s4w10 < walk_s4w10 * 0.5, "S4W10 boss killable by 6x 3-tier (TTK %.1fs < 50%% of %.0fs walk)" % [ttk_s4w10, walk_s4w10])
 			# S10 final is raw-DPS killable since the 2026-11-26 rebalance
 			# (1.32 -> 1.09): a full tier-6 field clears it, and the
 			# tier-6 actives are headroom, not a requirement. The old
 			# "needs actives, not raw DPS" rule died with the 1.32 curve.
-			# 6x 6-A = 6 x 1500 dmg x 1.2 aspd = 10800 DPS; S10 path 106.
-			var ttk_s10w30: float = eff_s10w30 / 10800.0
+			# 6x 6-A = 6 x 119.2 dmg x 3.45 aspd = 2467 DPS; S10 path 106.
+			var ttk_s10w30: float = eff_s10w30 / 2467.4
 			var walk_s10w30: float = 106.0 / (0.6 * (1.0 + 29.0 * 0.045))
 			_check(ttk_s10w30 < walk_s10w30, "S10W30 final killable by 6x tier-6 raw DPS (TTK %.1fs < %.0fs walk)" % [ttk_s10w30, walk_s10w30])
 			# Economy untouched by the tuning: boss reward and stone drops.
@@ -428,8 +434,8 @@ func _process(_delta: float) -> void:
 			_check(absf(b._enhance_damage_mult(tower_e) - 1.2) < 0.001, "enhance +2 = x1.2 damage (got %.2f)" % b._enhance_damage_mult(tower_e))
 			_check(str(b._select_name.text).contains("강화 +2"), "panel shows 강화 +2 (got '%s')" % str(b._select_name.text))
 			# Restore the skill state snapshotted at the start of
-			# step 5 (gold/evo were persisted per kill by add_gold /
-			# add_evolution_stones, so save the restored values back).
+			# step 5 (gold was persisted per kill by add_gold, so
+			# save the restored values back).
 			if gs != null:
 				gs.set("skill_unlocked", saved_unlocked)
 				gs.set("skill_upgrades", saved_upgrades)
