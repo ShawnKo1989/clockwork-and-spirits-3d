@@ -215,24 +215,24 @@
    "faction": "clockwork",
    "role": "dealer",
    "damageType": "fire",
-   "damage": 11.4,
+   "damage": 8.0,
    "attackSpeed": 2.1,
    "range": 2.5,
    "occupancy": 1,
    "tags": [
     "fire",
-    "aoe"
+    "burn"
    ],
    "statusEffects": [
     "burn"
    ],
    "color": "#FF7A29",
-   "zoneDps": 6.8,
+   "zoneDps": 3.5,
    "zoneSeconds": 2.5,
    "zoneRadius": 2.2,
-   "burnDps": 6.8,
+   "burnDps": 8.0,
    "burnSeconds": 3.0,
-   "burnMaxStacks": 4,
+   "burnMaxStacks": 3,
    "grade": "노말"
   },
   {
@@ -471,7 +471,7 @@
    "role": "dealer",
    "damageType": "physical",
    "damage": 14.3,
-   "attackSpeed": 1.4,
+   "attackSpeed": 1.0,
    "range": 2.0,
    "occupancy": 1,
    "tags": [

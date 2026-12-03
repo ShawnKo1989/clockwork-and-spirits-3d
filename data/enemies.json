@@ -1171,7 +1171,7 @@
       "nameEn": "Chief Meadow Boar",
       "stage": 1,
       "archetype": "boss",
-      "hp": 1800,
+      "hp": 1200,
       "armor": 3,
       "magicResist": 3,
       "moveSpeed": 1.0,
