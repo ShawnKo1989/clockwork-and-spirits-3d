@@ -239,7 +239,7 @@ func _process(_delta: float) -> void:
 			_kill_direct(b, "e-s1-boss-10")
 			_check(b._run_gold_earned == 9, "run gold earned 9 (got %d)" % b._run_gold_earned)
 			_check(int(_gs.gold) == gold_before + 9, "GameState gold banked per kill: %d -> %d" % [gold_before, int(_gs.gold)])
-			_check(b.enhance_stones == 2, "final boss still grants 2 강화석 silently (got %d)" % b.enhance_stones)
+			_check(b._final_boss_dead, "final boss kill sets _final_boss_dead (no 강화석 anymore)")
 			_check(b._run_evo_stones_earned == 0, "run evo stones 0 on a failed run (got %d)" % b._run_evo_stones_earned)
 			# --- Death via the real path: a mob reaches the core at lives=1 ---
 			b.lives = 1

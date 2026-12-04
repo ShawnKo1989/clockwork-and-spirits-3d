@@ -14,11 +14,12 @@ extends Node
 ##    name "(grade)" with no 강화 suffix and only a 닫기 button
 ##    (no 강화, no 판매).
 ##  * Game-over screen shows 금화 (+진화석 when earned) and NO
-##    강화석 line, while enhance_stones still accrues silently
-##    on a final-boss kill (+2) with no message.
+##    강화석 line (Ch.71: enhance_stones var deleted — a final-
+##    boss kill grants nothing now, only the _final_boss_dead flag).
 ##  * Mob info panel reward line is gold-only.
-##  * 마력석 grant still accrues silently (_note_direct_kill) with
-##    no message; tower tooltip lines carry no 마력석.
+##  * (Ch.71) 마력석 grant is gone entirely: the mana var and
+##    _note_direct_kill are deleted; tower tooltip lines carry
+##    no 마력석.
 ## Captures (Xvfb only; skipped silently when headless):
 ##   ~/workspace/currency-cleanup-verification/
 ##     hud_top_bar.png, tower_panel_info_only.png, gameover.png
@@ -192,16 +193,10 @@ func _run_checks() -> void:
 	e.queue_free()
 	b._selected_enemy = null
 
-	# --- 4. Silent accrual: 마력석 grant, no message ---
-	var mana_before: int = b.mana
-	var victim := Enemy.new()
-	victim.setup(b.data.enemy("e-s1-basic"), b.path_world, 1.0, 1.0)
-	victim.alive = false
-	var grant_def: Dictionary = {"id": "probe", "name": "프로브", "killResourceEvery": 1, "killResourceAmount": 5}
-	b._note_direct_kill(grant_def, victim)
-	_check(b.mana == mana_before + 5, "마력석 still accrues silently (+5: %d -> %d)" % [mana_before, b.mana])
-	_check(not str(b._message_label.text).contains("마력석"), "no 마력석 message after silent grant")
-	victim.queue_free()
+	# --- 4. Full removal (Ch.71): 마력석 grant is gone entirely ---
+	_check(b.get("mana") == null, "mana var removed (Ch.71)")
+	_check(not b.has_method("_note_direct_kill"), "_note_direct_kill deleted (Ch.71)")
+	_check(not b.data.balance.has("startManaStone"), "startManaStone key removed from balance")
 
 	# --- 5. Tooltip: no 마력석 lines ---
 	var h1: Dictionary = b.data.tower("H-1")
@@ -211,13 +206,12 @@ func _run_checks() -> void:
 	h1_wave["resourcePerWave"] = 3
 	_check(not b._tower_stats_text(h1_wave, 0).contains("마력석"), "resourcePerWave tooltip has no 마력석 line")
 
-	# --- 6. Boss kill: 강화석 accrues silently, no message ---
-	b.enhance_stones = 0
+	# --- 6. Boss kill: no 강화석 anymore, only the flag ---
+	_check(b.get("enhance_stones") == null, "enhance_stones var removed (Ch.71)")
 	b._run_gold_earned = 0
 	var boss := Enemy.new()
 	boss.setup(b.data.enemy("e-s1-boss-10"), b.path_world, 1.0, 1.0)
 	b._on_enemy_died(boss)
-	_check(b.enhance_stones == 2, "final boss still grants 2 강화석 silently (got %d)" % b.enhance_stones)
 	_check(b._final_boss_dead, "final-boss flag still set (is_final kept)")
 	_check(not str(b._message_label.text).contains("강화석"), "no 강화석 message after boss kill")
 

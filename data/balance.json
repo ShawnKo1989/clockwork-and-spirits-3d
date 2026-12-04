@@ -1,12 +1,7 @@
 {
   "version": 2,
-  "summonCost": 30,
-  "startManaStone": 105,
   "startLife": 20,
   "prepSeconds": 20,
-  "earlyStartBonusPer5s": 2,
-  "earlyStartBonusCap": 8,
-  "killRewardMultiplier": 1.0,
   "merchant": {
     "dieSides": 6,
     "appearThreshold": 4,
@@ -25,11 +20,8 @@
       50
     ]
   },
-  "exchangeRateManaToEther": 20,
   "enemyHpScalePerWave": 1.09,
   "enemySpeedScalePerWave": 0.045,
-  "clearBonusBase": 18,
-  "clearBonusPerWave": 2,
   "sellRefund": 10,
   "burnDps": 3.0,
   "burnSeconds": 3.0,
@@ -39,12 +31,5 @@
   "stageHpMultiplier": 2.4,
   "waveHpScale": 1.13,
   "merchantPurchaseLimitPerStage": 3,
-  "bossScrollEtherCost": 25,
-  "enhance": {
-    "damagePerLevel": 0.1,
-    "maxLevel": 5,
-    "stoneCost": 1,
-    "midBossStones": 1,
-    "finalBossStones": 2
-  }
+  "bossScrollEtherCost": 25
 }

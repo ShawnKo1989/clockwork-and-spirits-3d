@@ -29,10 +29,8 @@ class_name SkillTreeData
 ##  * Unlock: 1 evolution stone per tower. Stones come from the
 ##    ONE-TIME stage-clear reward only (2026-12-02, user: each
 ##    stage pays 1 stone, once — re-clearing pays nothing; total
-##    from stages 10 + 3 starting = 13). Boss kills NO LONGER
-##    grant evolution stones — a boss kill grants ENHANCE stones
-##    (run-local, for in-battle tower enhancement: final boss 2,
-##    classic mid boss stoneDrop 1) instead.
+##    from stages 10 + 3 starting = 13). Boss kills grant NOTHING
+##    (2026-12-03, Ch.71: 강화석 removed entirely).
 ##  * Starting stones (2026-12-02, user): a NEW save starts with 3
 ##    evolution stones — first decided as 2 (17:28), changed to 3
 ##    (20:11, "시작 진화석 3개 지급으로 해줘"), then REVERTED to 2
@@ -98,12 +96,9 @@ const UNLOCK_COST_EVOLUTION_STONES := 1
 const STARTING_EVOLUTION_STONES := 3
 ## Evolution stones: ONE per stage, paid on its FIRST clear only
 ## (2026-12-02, user — re-clearing pays nothing; total from
-## stages 10 + 3 starting = 13). Boss kills grant no evolution
-## stones anymore — they grant ENHANCE stones (run-local combat
-## currency) instead: final boss 2 in the flood, stoneDrop
-## (mid 1, final 2) in classic stages.
+## stages 10 + 3 starting = 13). Boss kills grant no stones
+## anymore (2026-12-03, Ch.71: 강화석 removed entirely).
 const STAGE_EVOLUTION_STONES := 1
-const ENHANCE_STONES_FINAL_BOSS := 2
 ## Gold per kill (2026-12-02, user rule: ~1 gold per mob).
 ## Every archetype pays 1; the boss pays 2 (SKILL_GOLD_BOSS in
 ## battle.gd — "a bit more" than the 1-gold baseline). Elites pay

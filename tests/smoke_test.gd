@@ -78,7 +78,8 @@ func _process(_delta: float) -> void:
 			_check(_battle.data != null and _battle.data.loaded, "battle data loaded")
 			_check(_battle.path_world.size() == 61, "battle path waypoints 61 (got %d)" % _battle.path_world.size())
 			_check(_battle.field.is_empty(), "field starts empty")
-			_check(_battle.mana == 105, "start mana 105 (got %d)" % _battle.mana)
+			_check(_battle.get("mana") == null, "mana var removed (Ch.71)")
+			_check(_battle.get("enhance_stones") == null, "enhance_stones var removed (Ch.71)")
 			_check(_battle.lives == 20, "start lives 20 (got %d)" % _battle.lives)
 			# Build phase (Lucky Defense): the list shows unlocked
 			# towers only. On a fresh save nothing is unlocked, so the
@@ -236,12 +237,11 @@ func _process(_delta: float) -> void:
 			_check(e_tank != null, "tank spawns for gold test")
 			e_tank.take_direct_damage(999999.0)
 			_check(b.gold == gold0 + 2, "tank kill gold +1 (gold=%d)" % b.gold)
-			# Boss stones (2026-12-02 rule: boss kills grant ENHANCE
-			# stones only — NO evolution stones; evo comes only from
-			# the one-time stage-clear reward. S1 final boss +2
-			# enhance stones).
+			# Boss kills grant NOTHING (2026-12-03, Ch.71: 강화석
+			# removed entirely — no evolution stones either; evo
+			# comes only from the one-time stage-clear reward.
+			# Only the _final_boss_dead star flag survives).
 			var evo0: int = b.evolution_stones
-			var enh0: int = int(b.enhance_stones)
 			b._spawn_enemy("e-s1-boss-5")
 			var e_mid: Enemy = null
 			for e in b.enemies:
@@ -260,7 +260,7 @@ func _process(_delta: float) -> void:
 			_check(e_fin != null, "final boss spawns for evo test")
 			e_fin.take_direct_damage(999999.0)
 			_check(b.evolution_stones == evo0, "final boss evo stone +0 (evo is clear-only, evo=%d)" % b.evolution_stones)
-			_check(int(b.enhance_stones) == enh0 + 2, "final boss enhance stone +2 (enh=%d)" % int(b.enhance_stones))
+			_check(b._final_boss_dead, "final boss kill sets _final_boss_dead (no 강화석 anymore)")
 			# Skill multipliers: power +10%/level, middle +10%/level.
 			# 1-A is an attack_speed middle lane; 1-C is attack_range.
 			if gs != null:
@@ -306,8 +306,10 @@ func _process(_delta: float) -> void:
 			# --- Balance pass 2026-11-25: boss every 5 waves, weaker
 			# bosses, 강화석 reinforcement, loosened Stage-1 economy ---
 			# Economy numbers (loosened, not back to pre-rebalance).
-			_check(int(b.data.balance.get("startManaStone", 0)) == 105, "start mana 105 in balance")
-			_check(int(b.data.balance.get("clearBonusBase", 0)) == 18, "clear bonus base 18 in balance")
+			# (2026-12-03, Ch.71: 마력석 economy removed — the
+			# startManaStone / clearBonus keys are gone from balance.)
+			_check(not b.data.balance.has("startManaStone"), "startManaStone key removed from balance")
+			_check(not b.data.balance.has("clearBonusBase"), "clearBonusBase key removed from balance")
 			_check(int(b.data.enemy("e-s1-basic").get("reward", 0)) == 2, "basic kill reward 2 (was 1)")
 			_check(int(b.data.enemy("e-s1-tank").get("reward", 0)) == 3, "tank kill reward 3 (was 2)")
 			# Boss every 5 waves: stage-1 wave 5 is a boss wave now.
@@ -406,10 +408,10 @@ func _process(_delta: float) -> void:
 			_check(ttk_s10w30 < walk_s10w30, "S10W30 final killable by 6x tier-6 raw DPS (TTK %.1fs < %.0fs walk)" % [ttk_s10w30, walk_s10w30])
 			# Economy untouched by the tuning: boss reward and stone drops.
 			_check(int(b.data.enemy("e-s4-boss-20").get("reward", 0)) == 80, "S4 final boss reward still 80")
-			_check(int(b.data.enemy("e-s10-boss-30").get("stoneDrop", 0)) == 2, "S10 final boss still drops 2 강화석")
-			# Boss kill drops 강화석 — flood stage: the mid boss
-			# grants 0 (only the final boss grants stones on S1).
-			b.enhance_stones = 0
+			_check(int(b.data.enemy("e-s10-boss-30").get("stoneDrop", 0)) == 2, "S10 final boss stoneDrop still 2 in data (dead field, Ch.71)")
+			# Boss kill grants nothing — flood stage: the mid boss
+			# does not set the final-boss flag (only the final boss does).
+			b._final_boss_dead = false
 			b._spawn_enemy("e-s1-boss-5")
 			var boss_enemy: Enemy = null
 			for e in b.enemies:
@@ -418,18 +420,19 @@ func _process(_delta: float) -> void:
 					break
 			_check(boss_enemy != null, "mid boss spawns for stone test")
 			boss_enemy.take_direct_damage(999999.0)
-			_check(b.enhance_stones == 0, "mid boss grants 0 강화석 on the flood stage (got %d)" % b.enhance_stones)
-			# Reinforcement REMOVED (2026-12-03 currency cleanup):
-			# in-battle 강화 is gone — upgrades live in the lobby
-			# skill tree now, and the tower panel is info-only.
-			# enhance_level stays 0 (multiplier x1.0) and the panel
-			# shows no 강화 suffix and no 강화/판매 buttons.
+			_check(not b._final_boss_dead, "mid boss does not set _final_boss_dead on the flood stage")
+			# Enhance-level system REMOVED (2026-12-03, Ch.72, user
+			# decision "삭제해줘"): enhance_level var, the
+			# _enhance_damage_mult multiplier, the panel 강화 +N
+			# suffix and the balance enhance section are all gone.
+			# Tower damage now comes only from its def + the lobby
+			# skill-tree power track.
 			var cell_e: Vector2i = _place_direct(b, "1-A")
 			_check(cell_e != Vector2i(-1, -1), "1-A placed for info-panel test")
 			var tower_e: Tower = b.field[cell_e]
 			b._select_tower(tower_e)
-			_check(tower_e.enhance_level == 0, "no in-battle enhance: level stays 0 (got %d)" % tower_e.enhance_level)
-			_check(absf(b._enhance_damage_mult(tower_e) - 1.0) < 0.001, "enhance mult x1.0 with no enhance (got %.2f)" % b._enhance_damage_mult(tower_e))
+			_check(tower_e.get("enhance_level") == null, "enhance_level var removed (Ch.72)")
+			_check(not b.has_method("_enhance_damage_mult"), "enhance mult func removed (Ch.72)")
 			_check(not str(b._select_name.text).contains("강화"), "panel name has no 강화 suffix (got '%s')" % str(b._select_name.text))
 			var panel_btns: Array = []
 			for btn in b._select_panel.find_children("*", "Button", true, false):

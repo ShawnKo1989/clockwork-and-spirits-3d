@@ -33,11 +33,10 @@ func _process(_delta: float) -> void:
 		0:
 			_step = 1
 		1:
-			_battle.mana = 600
 			for i in range(6):
 				_battle._on_summon_pressed()
 				_place_one()
-			print("[FREEZE_PROBE] field=%d mana=%d bench=%d" % [_battle.field.size(), _battle.mana, _battle.bench.size()])
+			print("[FREEZE_PROBE] field=%d bench=%d" % [_battle.field.size(), _battle.bench.size()])
 			_battle.start_wave(0)
 			Engine.time_scale = 4.0
 			_frames = 0

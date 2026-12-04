@@ -47,8 +47,8 @@ var tier_upgrades: Dictionary = {"attack": [0, 0, 0, 0, 0, 0], "speed": [0, 0, 0
 ## stage, first clear only — re-clearing pays nothing; total from
 ## stages 10) — plus 3 starting stones (2026-12-02: first 2, then
 ## 3, reverted to 2, raised back to 3 on 2026-12-03 Round 48).
-## Boss kills grant enhance stones (run-local)
-## only, never evolution stones (2026-12-02 rule change).
+## Boss kills grant nothing — evolution stones come only from the
+## one-time stage-clear reward (2026-12-03, Ch.71: 강화석 removed).
 ## (2026-12-02, user decision: a new save with 0 stones could
 ## never unlock a tower or reach a boss — deadlock). A save that
 ## loads with 0 unlocks AND 0 stones gets the starting stones too
@@ -334,7 +334,7 @@ func record_stage_stars(id: String, stars: int) -> void:
 
 
 ## Record a stage clear (sequential unlock only). Called by battle
-## when the final boss dies. No field/mana/ether is recorded —
+## when the final boss dies. No field/ether is recorded —
 ## nothing carries to the next stage.
 ## Stars (2026-12-03, Ch.59): 1 = failed (lives 0) — records the
 ## star but does NOT unlock; 2/3 = clear — unlocks the next stage.
@@ -351,9 +351,10 @@ func mark_stage_cleared(cleared_stage_id: String, stars: int = 2) -> void:
 
 ## DEPRECATED (carryover removed 2026-12-02): kept only so old
 ## callers/tests keep compiling. It now records the clear and
-## DISCARDS the field/bench/currency arguments — nothing is
-## carried to the next stage. New code calls mark_stage_cleared.
-func set_checkpoint(cleared_stage_id: String, field_ids: Array = [], bench_ids: Array = [], mana: int = 0, ether: int = 0, recipes: Dictionary = {}, field_enhance: Array = [], enhance_stones: int = 0, bench_enhance: Array = []) -> void:
+## DISCARDS the field/bench arguments — nothing is carried to the
+## next stage. New code calls mark_stage_cleared. (2026-12-03,
+## Ch.71: the 마력석/강화석 params are gone with the currencies.)
+func set_checkpoint(cleared_stage_id: String, field_ids: Array = [], bench_ids: Array = [], ether: int = 0, recipes: Dictionary = {}) -> void:
 	mark_stage_cleared(cleared_stage_id)
 
 
@@ -502,6 +503,19 @@ func unlock_tower(tower_id: String) -> bool:
 		return false
 	evolution_stones -= SkillTreeData.UNLOCK_COST_EVOLUTION_STONES
 	skill_unlocked[tower_id] = true
+	save_game()
+	return true
+
+
+## Spend N evolution stones (S6 sealed-slot unlock, 2026-12-03,
+## Ch.71 — same currency as tower unlocks). Returns false when
+## there are not enough stones; nothing is spent.
+func spend_evolution_stones(amount: int) -> bool:
+	if amount <= 0:
+		return true
+	if evolution_stones < amount:
+		return false
+	evolution_stones -= amount
 	save_game()
 	return true
 

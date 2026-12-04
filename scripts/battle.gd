@@ -53,7 +53,7 @@ var altar_cells: Dictionary = {} # S3: Vector2i -> true; towers here deal +20% d
 var high_ground_cells: Dictionary = {} # S5: Vector2i -> true; towers here keep full range
 var locked_cells: Dictionary = {} # S6: Vector2i -> true while still sealed (rockfall)
 var locked_cells_order: Array = [] # Array[Vector2i], fixed MultiMesh instance order for locked rocks
-var locked_unlock_cost: int = 30 # S6: mana stones per sealed slot (GDD gives no number; = old summon cost)
+var locked_unlock_cost: int = 2 # S6: evolution stones per sealed slot (2026-12-03, Ch.71, user: was 마력석 30)
 var _locked_rocks_mm: MultiMeshInstance3D = null
 var frosted_cells: Dictionary = {} # S8: Vector2i -> true while the frost debuff is active
 var _frost_markers: Array = [] # Array[MeshInstance3D], ice discs over frosted slots
@@ -62,9 +62,7 @@ const FLAT_RANGE_MULT: float = 0.85 # S5 평지: range -15% off high ground
 const ALTAR_DAMAGE_MULT: float = 1.2 # S3 제단: +20% damage
 const SECONDARY_SPAWN_DELAY: float = 2.5 # GDD 9.6: secondary entrances start 2-3s late
 
-var mana: int = 105 # startManaStone (balance.json; loosened 90 -> 105 on 2026-11-25)
 var ether: int = 0
-var enhance_stones: int = 0 # 강화석: final-boss kill only, +2 (mid bosses are gone)
 var lives: int = 20
 var max_lives: int = 20 # P-HP passives raise the cap (20 -> 25 -> 30 -> 40); lives starts at max_lives
 var wave_index: int = 0 # RETIRED counter, kept for test compat: 0 = not started, 1 = flood running. There are no waves anymore.
@@ -191,7 +189,6 @@ var _zones: Array = [] # Array[Dictionary] {node, center, radius, whole_field, d
 var _chasers: Array = [] # Array[Dictionary] {node, tower_key, tower_def, target, time_left, attack_cd}
 var _summon_cooldowns: Dictionary = {} # tower instance_id -> wave_time when the next summon is allowed
 var _self_accel: Dictionary = {} # tower instance_id -> self-accel stacks (4-D; reset at flood start)
-var _kill_resource: Dictionary = {} # tower id -> direct-kill count toward killResourceEvery (H-1)
 var _curse_pulse: Dictionary = {} # tower instance_id -> next aura-curse pulse wave_time (2-K)
 # --- Lucky Defense (2026-12-02): skill-tree build phase ---
 ## Only towers unlocked in the skill tree can be built, only
@@ -207,7 +204,9 @@ var _curse_pulse: Dictionary = {} # tower instance_id -> next aura-curse pulse w
 ## (GameState.add_gold). Evolution stones come ONLY from the
 ## one-time stage-clear reward (+1 per stage, first clear only —
 ## GameState.grant_stage_evolution_stone); boss kills grant
-## enhance stones (run-local, for in-battle enhancement) only.
+## nothing — evolution stones come only from the one-time
+## stage-clear reward (2026-12-03, Ch.71 full removal: 마력석 and
+## 강화석 are gone entirely).
 ## NO-WAVE FLOOD (2026-12-02, combat
 ## worker B): there are no waves anymore — mobs pour in
 ## continuously from stage start to the final boss, which spawns
@@ -226,16 +225,15 @@ const SKILL_TREE_JSON_PATH := "res://data/skill_tree.json"
 const SKILL_GOLD_BOSS := 2 # boss archetype is not in GOLD_PER_KILL; boss pays 2 (2026-12-02, user: ~1 gold per mob, boss "a bit more")
 var gold: int = 0 # mirror of GameState.gold (single source: GameState)
 ## Run rewards (2026-12-02, gold-on-death): gold / evolution
-## stones / enhance stones EARNED THIS RUN. Kill gold and boss
-## stones are banked into GameState (saved) the moment they are
-## earned, so these counters only feed the game-over result
-## screen — they are NOT a second source of truth. `gold` above
-## is the TOTAL (all runs); _run_gold_earned is this run only.
+## stones EARNED THIS RUN. Kill gold is banked into GameState
+## (saved) the moment it is earned, so these counters only feed
+## the game-over result screen — they are NOT a second source of
+## truth. `gold` above is the TOTAL (all runs); _run_gold_earned
+## is this run only.
 var _run_gold_earned: int = 0
 var _run_evo_stones_earned: int = 0
-# (2026-12-03 currency cleanup: _run_enhance_stones_earned deleted —
-# the game-over screen no longer shows 강화석; enhance_stones itself
-# still accrues silently on boss kills.)
+# (2026-12-03 currency cleanup + Ch.71 full removal: 마력석 and
+# 강화석 are gone entirely — no variables, no accrual, no display.)
 var evolution_stones: int = SkillTreeData.STARTING_EVOLUTION_STONES # mirror of GameState.evolution_stones
 var _build_closed: bool = false # true once the start button is pressed; build never reopens
 var _skill_nodes: Dictionary = {} # tower id -> {name, tier, line, side, middle_track}
@@ -243,7 +241,7 @@ var _build_list: Array = [] # Array[Dictionary] {node_id, tower_id, def, capacit
 var _build_selected_id: String = "" # tower id currently armed for placing
 var _build_placing: bool = false # placing_def came from the build list (not a direct/test set)
 ## Campaign carryover REMOVED (2026-12-02, Lucky Defense §8):
-## every stage is a standalone run — field towers / mana / ether
+## every stage is a standalone run — field towers / ether
 ## never carry to the next stage. Only the skill tree (lobby
 ## unlocks/upgrades) and gold persist. Old saves still load (their
 ## checkpoint dict is read and then ignored, never restored).
@@ -483,7 +481,6 @@ func _ready() -> void:
 	var stage_id: String = "stage-1"
 	if _gs != null:
 		stage_id = str(_gs.get("selected_stage") if _gs.get("selected_stage") != null else "stage-1")
-	mana = int(data.balance.get("startManaStone", 90))
 	# Passive HP chain (2026-12-03): the highest unlocked P-HP node
 	# raises max core lives (default = balance startLife 20).
 	max_lives = _max_lives_from_passives()
@@ -506,7 +503,7 @@ func _ready() -> void:
 	for c in stage.get("roadbedCells", []):
 		roadbed_cells[Vector2i(int(c[0]), int(c[1]))] = true
 	# No carryover (2026-12-02, Lucky Defense §8): every stage
-	# starts with an EMPTY field and the standard starting mana —
+	# starts with an EMPTY field —
 	# a checkpoint from an old save is ignored, never restored.
 	# (start_with_carryover is always false now; see
 	# GameState.launch_stage.)
@@ -559,7 +556,7 @@ func _ready() -> void:
 		high_ground_cells[Vector2i(int(c[0]), int(c[1]))] = true
 	var locked_def: Dictionary = stage.get("lockedSlots", {})
 	if locked_def is Dictionary and not locked_def.is_empty():
-		locked_unlock_cost = int(locked_def.get("unlockCostMana", 30))
+		locked_unlock_cost = int(locked_def.get("unlockCostEvo", 2))
 		for c in locked_def.get("cells", []):
 			var lc: Vector2i = Vector2i(int(c[0]), int(c[1]))
 			locked_cells[lc] = true
@@ -630,7 +627,7 @@ func _show_gimmick_intro() -> void:
 	elif mods.has("flatRangePenalty"):
 		note = "사막 평지 타워 사거리 −15% — 고지대 12칸은 정상"
 	elif mods.has("unlockableSlots"):
-		note = "봉인된 바위 %d칸: 클릭해서 마력석 %d개로 해금" % [locked_cells.size(), locked_unlock_cost]
+		note = "봉인된 바위 %d칸: 클릭해서 진화석 %d개로 해금" % [locked_cells.size(), locked_unlock_cost]
 	elif mods.has("frostDebuff"):
 		note = "5웨이브마다 무작위 6칸 혹한: 그 위 타워 공속 −40%"
 	if note != "":
@@ -3062,11 +3059,10 @@ func _build_hud() -> void:
 	gear_clear.custom_minimum_size = Vector2(76, 1)
 	gear_clear.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_left.add_child(gear_clear)
-	# 마력석/강화석 display removed 2026-12-03 (currency cleanup):
-	# neither is spent anywhere in battle anymore — gold and
-	# 진화석 are the only currencies. The variables still
-	# accumulate (mana / enhance_stones) and save, but no longer
-	# show — same precedent as the ether removal 2026-12-02.
+	# 마력석/강화석 removed entirely 2026-12-03 (Ch.71 full removal):
+	# no variables, no accrual, no display — gold and 진화석 are
+	# the only currencies. (Display removal was the Ch.70 currency
+	# cleanup; Ch.71 deleted the variables and grants too.)
 	# Ether display removed 2026-12-02 (Lucky Defense): the merchant is
 	# gone, so ether has nowhere to be spent; the variable still
 	# accumulates (etherReward) and saves, but no longer shows.
@@ -4539,8 +4535,7 @@ func _compute_stars() -> int:
 
 ## Stage clear (no-wave flood): the final
 ## boss is dead and the field is empty. There is NO wave-clear
-## bonus anymore (no waves, no clearBonusBase/PerWave mana) and NO
-## campaign checkpoint — the stage is a standalone run. What
+## bonus anymore (no waves) and NO campaign checkpoint — the stage is a standalone run. What
 ## persists is the skill tree (gold was banked per kill) + the
 ## cleared-stage unlock. The overlay reports the run's kills and gold.
 func _stage_cleared() -> void:
@@ -4553,7 +4548,7 @@ func _stage_cleared() -> void:
 	var clear_title: String = "완벽한 클리어!" if stars >= 3 else "스테이지 클리어!"
 	_show_overlay(true, clear_title, "모든 몹을 처치했습니다. 처치 %d · 금화 %d%s" % [kills, gold, stone_txt], stars)
 	# Sequential unlock stays: clearing records the stage so the
-	# next one opens. No field/mana/ether is carried anywhere.
+	# next one opens. No field/ether is carried anywhere.
 	# (Ch.59: the star count rides along — 2/3 stars unlock, a
 	# 1-star record never reaches here.)
 	if _gs != null and _gs.has_method("mark_stage_cleared"):
@@ -4561,9 +4556,8 @@ func _stage_cleared() -> void:
 	_update_hud()
 
 
-## Wave clear (stages 3-10, classic flow from 0078fde): per-wave
-## mana bonus, back to prep between waves; on the final wave the
-## stage is won. The ONLY change from 0078fde is the checkpoint:
+## Wave clear (stages 3-10, classic flow from 0078fde): back to prep
+## between waves; on the final wave the stage is won. The ONLY change from 0078fde is the checkpoint:
 ## carryover is removed globally, so a final-wave clear records
 ## the unlock (mark_stage_cleared) and carries NOTHING.
 ## On a flood stage this just forwards to _stage_cleared
@@ -4573,21 +4567,9 @@ func _wave_cleared() -> void:
 		_final_boss_dead = true
 		_stage_cleared()
 		return
-	# Phase 2: zones and chasers are wave-scoped; per-wave resource
-	# (resourcePerWave on field towers — 5-D's was deleted per 결-12,
-	# so this is a no-op until a tower carries the field again).
+	# Phase 2: zones and chasers are wave-scoped.
 	_clear_zones()
 	_clear_chasers()
-	var res_mana: int = 0
-	for cell in field.keys():
-		var t: Tower = field[cell]
-		if is_instance_valid(t):
-			res_mana += int(t.def.get("resourcePerWave", 0))
-	if res_mana > 0:
-		mana += res_mana
-		# 2026-12-03 currency cleanup: 마력석 still accrues, no message.
-	var bonus: int = int(data.balance.get("clearBonusBase", 14)) + int(data.balance.get("clearBonusPerWave", 2)) * wave_index
-	mana += bonus
 	sound.play("wave_clear")
 	if wave_index >= int(stage.get("totalWaves", 10)):
 		phase = "won"
@@ -4600,7 +4582,7 @@ func _wave_cleared() -> void:
 		var clear_title2: String = "완벽한 클리어!" if stars2 >= 3 else "스테이지 클리어!"
 		_show_overlay(true, clear_title2, "%d웨이브를 모두 막아냈습니다.%s" % [int(stage.get("totalWaves", 10)), stone_txt2], stars2)
 		# Carryover REMOVED (2026-12-02, global): the clear only
-		# records the unlock — no field/mana/ether is carried.
+		# records the unlock — no field/ether is carried.
 		# (Ch.59: the star count rides along — 2/3 stars unlock.)
 		if _gs != null and _gs.has_method("mark_stage_cleared"):
 			_gs.call("mark_stage_cleared", str(stage.get("id", "stage-1")), stars2)
@@ -4657,9 +4639,7 @@ func _on_enemy_died(enemy: Enemy) -> void:
 	if enemy == _selected_enemy:
 		_deselect_enemy()
 	kills += 1
-	var reward: int = int(enemy.def.get("reward", 1))
 	var ether_reward: int = int(enemy.def.get("etherReward", 0))
-	mana += reward
 	ether += ether_reward
 	# Lucky Defense (2026-12-02): kill gold — the enemy def's
 	# goldReward wins when present (2026-12-03: slime 1, mushroom
@@ -4676,34 +4656,22 @@ func _on_enemy_died(enemy: Enemy) -> void:
 		gold = int(_gs.get("gold"))
 	else:
 		gold += gold_gain
-	# 강화석 — FLOOD vs CLASSIC (2026-12-02 rule change:
-	# boss kills grant ENHANCE stones only, never evolution
-	# stones — evolution stones come from the one-time
-	# stage-clear reward, see _grant_stage_evo_stone):
-	# * Flood (S1-2): ONLY the final boss grants stones — +2
-	#   (SkillTreeData.ENHANCE_STONES_FINAL_BOSS). Mid bosses
-	#   never spawn, so a mid-boss kill (e.g. a direct test kill)
-	#   grants NOTHING.
-	# * Classic (S3-10): boss kills grant stoneDrop (mid 1, final 2).
+	# Boss kills grant NOTHING anymore (2026-12-03, Ch.71 full
+	# removal: 강화석 are gone — no grant, no variable). Only the
+	# star-system flag survives: a final-boss kill marks the stage
+	# for 3-star purposes. Evolution stones come only from the
+	# one-time stage-clear reward, see _grant_stage_evo_stone.
 	if bool(enemy.def.get("isBoss", false)):
-		var stones: int = 0
 		if _is_flood_stage:
-			var is_final: bool = str(enemy.def.get("id", "")) == _final_boss_id or (int(enemy.def.get("stoneDrop", 0)) == SkillTreeData.ENHANCE_STONES_FINAL_BOSS and _final_boss_id.is_empty())
+			var is_final: bool = str(enemy.def.get("id", "")) == _final_boss_id or (int(enemy.def.get("stoneDrop", 0)) == 2 and _final_boss_id.is_empty())
 			if is_final:
 				_final_boss_dead = true
-				stones = SkillTreeData.ENHANCE_STONES_FINAL_BOSS
 		else:
-			stones = int(enemy.def.get("stoneDrop", 1))
 			# Classic stages (Ch.59): a boss dying on the final
 			# wave is the final boss for star purposes — a full-
 			# lives final-wave boss kill is a 3-star clear.
 			if wave_index >= int(stage.get("totalWaves", 10)):
 				_final_boss_dead = true
-		if stones > 0:
-			# 2026-12-03 currency cleanup: 강화석 still accrues
-			# silently on boss kills (variable + save kept), but
-			# is never displayed — no message, no game-over line.
-			enhance_stones += stones
 	sound.play_death(bool(enemy.def.get("isBoss", false)), bool(enemy.def.get("flying", false)), str(enemy.def.get("archetype", "basic")))
 	_spawn_hit_effect(enemy.global_position + Vector3(0, 0.6, 0), DesignTokens.BRASS_LIGHT, 1.0 if not bool(enemy.def.get("isBoss", false)) else 2.2)
 	# Split trait: spawn 2 basic slimes at the same path position.
@@ -4740,9 +4708,8 @@ func _on_enemy_died(enemy: Enemy) -> void:
 ## + "얻은 금화: N" + "얻은 진화석: N". The
 ## numbers come from the run counters, which count exactly what
 ## was banked — the screen and the lobby save agree by
-## construction. (2026-12-03 currency cleanup: the old
-## "얻은 강화석: N" line is gone — 강화석 still accrues silently
-## on boss kills but is never displayed.)
+## construction. (2026-12-03 currency cleanup + Ch.71: the old
+## "얻은 강화석: N" line is gone — 강화석 no longer exist at all.)
 func _show_game_over(reason: String) -> void:
 	phase = "lost"
 	sound.play("stage_fail")
@@ -4874,17 +4841,28 @@ func _roll_frost_debuff() -> void:
 	_update_hud()
 
 
-## S6: click a sealed slot to break the rockfall open for mana
+## S6: click a sealed slot to break the rockfall open for evolution
 ## stones. Returns true if the slot was unlocked.
-## (GDD 11장: 16칸 해금 가능, 마력석으로 바위를 부순다 — 비용은
-## 기획서에 없어 마력석 30개(= 소환 1회)로 정했다.)
+## (GDD 11장: 16칸 해금 가능. Cost was 마력석 30 (no GDD number —
+## = old summon cost); 2026-12-03, Ch.71, user: 진화석 2개 per slot.
+## NOTE: 16 slots x 2 = 32 stones, but only 13 evolution stones exist
+## in the whole game (3 starting + 10 stage clears) and towers compete
+## for the same stones — all 16 slots can never be unlocked. Recorded
+## honestly in GDD Ch.71; user may retune later.)
 func try_unlock_locked_slot(cell: Vector2i) -> bool:
 	if not locked_cells.has(cell):
 		return false
-	if mana < locked_unlock_cost:
-		_show_message("봉인 해금에 마력석 %d개가 필요합니다 (보유 %d개)" % [locked_unlock_cost, mana])
+	if evolution_stones < locked_unlock_cost:
+		_show_message("봉인 해금에 진화석 %d개가 필요합니다 (보유 %d개)" % [locked_unlock_cost, evolution_stones])
 		return false
-	mana -= locked_unlock_cost
+	# Spend through GameState (persisted) when present; mirror only
+	# in bare headless runs without the autoload.
+	if _gs != null and _gs.has_method("spend_evolution_stones"):
+		if not bool(_gs.call("spend_evolution_stones", locked_unlock_cost)):
+			return false
+		evolution_stones = int(_gs.get("evolution_stones"))
+	else:
+		evolution_stones -= locked_unlock_cost
 	locked_cells.erase(cell)
 	# locked_cells_order stays fixed (MultiMesh instance indices
 	# must not shift); hide this instance below the ground.
@@ -5013,19 +4991,9 @@ func _chain_targets(muzzle_pos: Vector3, target: Enemy, range_tiles: float, tags
 func _fire_tower(tower: Tower, target: Enemy, damage_mult: float) -> void:
 	tower.flash()
 	sound.play_attack(str(tower.def.get("damageType", "physical")))
-	# Reinforcement: +10% damage per enhance level (max +5 = +50%).
 	# Lucky Defense skill tree: +10% per power-track level of the
-	# tower (GameState.tower_damage_mult), multiplicative with
-	# the enhance bonus.
-	_fire_at(tower.muzzle_world_position(), target, tower.def, damage_mult * _enhance_damage_mult(tower) * _skill_damage_mult(tower))
-
-
-## Reinforcement damage multiplier for one tower instance
-## (balance.enhance.damagePerLevel, default 0.10/level).
-func _enhance_damage_mult(tower: Tower) -> float:
-	var enh: Dictionary = data.balance.get("enhance", {})
-	var per_level: float = float(enh.get("damagePerLevel", 0.10))
-	return 1.0 + per_level * float(tower.enhance_level)
+	# tower (GameState.tower_damage_mult).
+	_fire_at(tower.muzzle_world_position(), target, tower.def, damage_mult * _skill_damage_mult(tower))
 
 
 ## ---- Upgrade Merchant: tier bonus multipliers (2026-11-26) ----
@@ -5059,7 +5027,6 @@ func _apply_hit(enemy: Enemy, tower_def: Dictionary, damage_mult: float, chained
 	if chained:
 		base *= 0.5
 	enemy.take_damage(base, str(tower_def.get("damageType", "physical")), tower_def)
-	_note_direct_kill(tower_def, enemy)
 
 
 func _on_projectile_hit(proj: Projectile, target: Enemy) -> void:
@@ -5069,7 +5036,6 @@ func _on_projectile_hit(proj: Projectile, target: Enemy) -> void:
 	var dmg: float = proj.damage
 	# Recompute with the projectile's stored damage (already includes mult).
 	target.take_damage(dmg, proj.damage_type, tower_def)
-	_note_direct_kill(tower_def, target)
 	var color: Color = DesignTokens.projectile_color(proj.damage_type)
 	_spawn_hit_effect(target.global_position + Vector3(0, 0.7, 0), color, 0.55, proj.damage_type, int(proj.attacker_def.get("tier", 1)))
 	# Phase 2: splash + zone from the impact point.
@@ -5097,7 +5063,6 @@ func _fire_splash(center: Vector3, tower_def: Dictionary, base_damage: float, ex
 			continue
 		var falloff: float = 1.0 - 0.5 * (d / radius)
 		e.take_damage(base_damage * falloff, str(tower_def.get("damageType", "physical")), tower_def)
-		_note_direct_kill(tower_def, e)
 
 
 ## ---- Zones: ground DoT at the impact point, ticked in _tick_combat.
@@ -5270,7 +5235,6 @@ func _tick_chasers(delta: float) -> void:
 				# No summonDamage in the data (4-F) = the tower's own damage.
 				var dmg: float = float(tdef.get("summonDamage", tdef.get("damage", 0)))
 				target.take_damage(dmg, str(tdef.get("damageType", "physical")), tdef)
-				_note_direct_kill(tdef, target)
 
 
 func _clear_chasers() -> void:
@@ -5305,26 +5269,6 @@ func _note_self_accel(tower: Tower) -> void:
 	if pct > 0.0 and cap > 0.0:
 		max_stacks = int(ceil(cap / pct))
 	_self_accel[tower.instance_id] = mini(stacks + 1, max_stacks)
-
-
-## ---- H-1 kill resource: every killResourceEvery direct-tower kills
-## (hit sites only — zone kills do not count) grant
-## killResourceAmount mana stones. Counter is shared per tower id.
-func _note_direct_kill(tower_def: Dictionary, victim: Enemy) -> void:
-	if victim == null or not is_instance_valid(victim) or victim.alive:
-		return
-	var every: int = int(tower_def.get("killResourceEvery", 0))
-	var amount: int = int(tower_def.get("killResourceAmount", 0))
-	if every <= 0 or amount <= 0:
-		return
-	var tid: String = str(tower_def.get("id", ""))
-	var n: int = int(_kill_resource.get(tid, 0)) + 1
-	if n >= every:
-		mana += amount
-		# 2026-12-03 currency cleanup: 마력석 still accrues, no message.
-		n -= every
-		_update_hud()
-	_kill_resource[tid] = n
 
 
 ## ---- Aura pulses (tick): 2-K curse aura + 6-E slow aura. Both are
@@ -5492,7 +5436,7 @@ func _fmt_num(v: float) -> String:
 	return str(snappedf(v, 0.01))
 
 
-func _tower_stats_text(tdef: Dictionary, enh_lv: int) -> String:
+func _tower_stats_text(tdef: Dictionary) -> String:
 	var lines: Array = []
 	var dmg: float = float(tdef.get("damage", 0))
 	var aspd: float = float(tdef.get("attackSpeed", 0.0))
@@ -5505,8 +5449,6 @@ func _tower_stats_text(tdef: Dictionary, enh_lv: int) -> String:
 	var dt: String = str(LobbyScript.DAMAGE_TYPE_KR.get(str(tdef.get("damageType", "none")), "보조"))
 	var role: String = str(LobbyScript.ROLE_KR.get(str(tdef.get("role", "dealer")), "공격"))
 	var sub: String = "속성 %s · 역할 %s" % [dt, role]
-	if enh_lv > 0:
-		sub += " · 강화 +%d (공격력 +%d%%)" % [enh_lv, enh_lv * 10]
 	lines.append(sub)
 	var chain: int = int(tdef.get("chainTargets", 0))
 	if chain > 0:
@@ -5551,11 +5493,12 @@ func _tower_stats_text(tdef: Dictionary, enh_lv: int) -> String:
 	if float(tdef.get("executeHpPct", 0.0)) > 0.0:
 		lines.append("체력 %s%% 이하 일반몹 즉사" % _fmt_num(float(tdef.get("executeHpPct", 0.0))))
 	# 2026-12-03 currency cleanup: the "처치 N기당 마력석 +N" tooltip
-	# line is gone (the grant in _note_direct_kill is untouched).
+	# line is gone (the grant is gone too — _note_direct_kill deleted
+	# in Ch.71; H-1's kill resource granted 마력석, which no longer exist).
 	if float(tdef.get("selfAccelPct", 0.0)) > 0.0:
 		lines.append("타격당 공속 +%s%% (최대 +%s%%)" % [_fmt_num(float(tdef.get("selfAccelPct", 0.0))), _fmt_num(float(tdef.get("selfAccelMax", 0.0)))])
 	# 2026-12-03 currency cleanup: the "웨이브당 마력석 +N" tooltip
-	# line is gone (the grant in _wave_cleared is untouched).
+	# line is gone (the grant in _wave_cleared is gone too — Ch.71).
 	if float(tdef.get("slowAuraPct", 0.0)) > 0.0:
 		lines.append("상시 적 이속 -%d%% 오라 (반경 %s칸)" % [int(round(float(tdef.get("slowAuraPct", 0.0)))), aura_r])
 	var skill_note2: String = _skill_bonus_text(tdef)
@@ -5619,7 +5562,7 @@ func _place_tower_at(cell: Vector2i) -> bool:
 		_show_message("건설이 종료되었습니다 — 시작 버튼을 누른 뒤에는 지을 수 없습니다")
 		return false
 	if locked_cells.has(cell):
-		_show_message("봉인된 칸입니다 — 먼저 클릭해서 마력석 %d개로 해금하세요" % locked_unlock_cost)
+		_show_message("봉인된 칸입니다 — 먼저 클릭해서 진화석 %d개로 해금하세요" % locked_unlock_cost)
 		return false
 	if not is_slot_cell(cell) or field.has(cell):
 		_show_message("여기에는 지을 수 없습니다")
@@ -6156,9 +6099,10 @@ func _refresh_enemy_info() -> void:
 	var traits: Array = _enemy_trait_labels(enemy)
 	if not traits.is_empty():
 		lines.append("특성: " + " · ".join(traits))
-	# Rewards: gold only (2026-12-03 currency cleanup — the old
-	# "· 마력석 N · 강화석 N" tail is gone; reward/stoneDrop data
-	# fields are untouched, the values just aren't displayed).
+	# Rewards: gold only (2026-12-03 currency cleanup + Ch.71:
+	# the old "· 마력석 N · 강화석 N" tail is gone; reward/stoneDrop
+	# data fields are dead now — nothing reads them — but left in
+	# enemies.json; see GDD Ch.71.)
 	var reward_line: String = "처치 보상: 골드 %d" % _enemy_gold(enemy)
 	lines.append(reward_line)
 	if bool(def.get("isBoss", false)):
@@ -6168,10 +6112,9 @@ func _refresh_selection() -> void:
 	if selected_tower == null or _select_name == null:
 		return
 	var tdef: Dictionary = selected_tower.def
-	var enh_lv: int = int(selected_tower.enhance_level)
 	_select_name.text = "%s (%s)" % [str(tdef.get("name", "?")), DesignTokens.grade_name(tdef)]
 	_select_name.add_theme_color_override("font_color", DesignTokens.grade_color_for(tdef))
-	_select_stats.text = _tower_stats_text(tdef, enh_lv)
+	_select_stats.text = _tower_stats_text(tdef)
 	# M4 gimmick note for the selected tower's cell.
 	var sel_cell: Vector2i = _field_cell_of(selected_tower)
 	var gimmick_note: String = ""
@@ -6455,7 +6398,7 @@ func _on_click(screen_pos: Vector2) -> void:
 	# clicks here only ever touch slots and towers now.)
 	var cell: Vector2i = world_to_cell(ground)
 	# S6 sealed slot: clicking it (while not placing a tower) spends
-	# mana to break the rockfall open. Placing on it stays blocked.
+	# evolution stones to break the rockfall open. Placing on it stays blocked.
 	if locked_cells.has(cell) and placing_def.is_empty():
 		try_unlock_locked_slot(cell)
 		return
@@ -6632,4 +6575,4 @@ func debug_simulate() -> Dictionary:
 		if cell != Vector2i(-1, -1) and _place_tower_at(cell):
 			placed_n += 1
 	_cancel_placing()
-	return {"mana": mana, "bench": 0, "field": field.size(), "wave": wave_index, "phase": phase, "gold": gold, "evolution_stones": evolution_stones}
+	return {"bench": 0, "field": field.size(), "wave": wave_index, "phase": phase, "gold": gold, "evolution_stones": evolution_stones}

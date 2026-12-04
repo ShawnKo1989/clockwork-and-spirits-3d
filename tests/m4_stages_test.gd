@@ -17,13 +17,13 @@ extends Node
 ##    multiplied), secondary entrances start >=2.5s late, the boss
 ##    spawns only on the main entrance.
 ##  * gimmicks: S3 altar +20% dmg, S5 flat range -15%, S6 locked
-##    slots unlock for mana (click path included), S8 frost 6 slots
+##    slots unlock for evolution stones (click path included), S8 frost 6 slots
 ##    / -40% attack speed.
 ##  * panning: S10 camera clamp + tap-to-place raycast round-trip
 ##    at every field corner while panned, at three zoom levels.
 ##  * unlock / no-carryover: scripted clear of stage N unlocks
 ##    N+1; clearing stage 1 then launching stage 2 starts EMPTY
-##    (no field towers, start mana 105, no checkpoint, no bench)
+##    (no field towers, no checkpoint, no bench)
 ##    — only the skill tree + gold persist across stages.
 ##  * live wave: S5 wave 1 spawns from BOTH entrances and every
 ##    enemy stays on its own route (no drift).
@@ -71,6 +71,7 @@ func _finish() -> void:
 		_gs.discovered_recipes = (_snap["recipes"] as Dictionary).duplicate()
 		_gs.obtained_towers = (_snap["obtained"] as Dictionary).duplicate()
 		_gs.selected_stage = str(_snap["selected"])
+		_gs.evolution_stones = int(_snap["stones"])
 		_gs.start_with_carryover = false
 		_gs.save_game()
 	print("--- M4 per-stage summary ---")
@@ -99,6 +100,7 @@ func _ready() -> void:
 		"recipes": _gs.discovered_recipes.duplicate(),
 		"obtained": _gs.obtained_towers.duplicate(),
 		"selected": _gs.selected_stage,
+		"stones": _gs.evolution_stones,
 	}
 	# Clean slate in memory only (restored in _finish).
 	_gs.cleared_stages = []
@@ -168,10 +170,7 @@ func _process(_delta: float) -> void:
 						break
 				b._cancel_placing()
 			_check(b.field.size() == 2, "no-carryover setup: 2 towers on the field")
-			b.field[b.field.keys()[0]].enhance_level = 2
-			b.mana = 150
 			b.ether = 7
-			b.enhance_stones = 3
 			b.wave_index = 10
 			b._wave_cleared()
 			_check(b.phase == "won", "stage-1 scripted flood clear wins (phase=%s)" % b.phase)
@@ -187,9 +186,9 @@ func _process(_delta: float) -> void:
 		10:
 			var b2: Battle = _battle
 			_check(b2.field.is_empty(), "no-carryover: field starts empty in stage 2")
-			_check(b2.mana == 105, "no-carryover: start mana 105 in stage 2 (got %d)" % b2.mana)
+			_check(b2.get("mana") == null, "no-carryover: mana var removed (Ch.71)")
 			_check(b2.ether == 0, "no-carryover: ether 0 in stage 2 (got %d)" % b2.ether)
-			_check(b2.enhance_stones == 0, "no-carryover: enhance stones 0 in stage 2 (got %d)" % b2.enhance_stones)
+			_check(b2.get("enhance_stones") == null, "no-carryover: enhance_stones var removed (Ch.71)")
 			_check(not b2.has_method("_take_carried_enhance"), "no carried-enhance hook left")
 			_check(_gs.checkpoint.is_empty(), "no-carryover: checkpoint still empty in stage 2")
 			_free_battle()
@@ -340,7 +339,7 @@ func _check_data() -> void:
 			_check((s.get("highGround", []) as Array).size() == 12, "S5 highGround 12")
 		if n == 6:
 			var lk: Dictionary = s.get("lockedSlots", {})
-			_check((lk.get("cells", []) as Array).size() == 16 and int(lk.get("unlockCostMana", 0)) == 30, "S6 lockedSlots 16 @ 30 mana")
+			_check((lk.get("cells", []) as Array).size() == 16 and int(lk.get("unlockCostEvo", 0)) == 2, "S6 lockedSlots 16 @ 2 evo")
 		if n == 8:
 			_check((s.get("paths", []) as Array).size() == 3, "S8 has 3rd entrance (GDD 9.6)")
 
@@ -447,14 +446,20 @@ func _check_gimmicks(b: Battle, n: int) -> void:
 		b.placing_def = b.data.tower("1-A")
 		_check(not b._place_tower_at(locked_cell), "S6 cannot place on locked cell")
 		b._cancel_placing()
-		b.mana = 10
-		_check(not b.try_unlock_locked_slot(locked_cell), "S6 unlock fails without mana")
-		_check(b.locked_cells.has(locked_cell), "S6 cell stays locked without mana")
-		b.mana = 100
+		# S6 unlock now costs evolution stones (2026-12-03, Ch.71):
+		# 1 stone fails, 3 stones unlocks one slot for 2 (mirror +
+		# GameState both deducted).
+		_gs.evolution_stones = 1
+		b.evolution_stones = 1
+		_check(not b.try_unlock_locked_slot(locked_cell), "S6 unlock fails without enough evo stones")
+		_check(b.locked_cells.has(locked_cell), "S6 cell stays locked without enough evo stones")
+		_gs.evolution_stones = 3
+		b.evolution_stones = 3
 		var scr: Vector2 = b.camera.unproject_position(b.cell_to_world(locked_cell))
 		b._on_click(scr)
 		_check(not b.locked_cells.has(locked_cell), "S6 click unlocks the sealed slot")
-		_check(b.mana == 70, "S6 unlock costs 30 mana (mana=%d)" % b.mana)
+		_check(b.evolution_stones == 1, "S6 unlock costs 2 evo stones (evo=%d)" % b.evolution_stones)
+		_check(_gs.evolution_stones == 1, "S6 unlock deducts 2 evo stones from GameState (gs evo=%d)" % _gs.evolution_stones)
 		_check(b.is_slot_cell(locked_cell), "S6 unlocked cell is a slot now")
 		_check(b.locked_cells.size() == 15, "S6 15 sealed slots remain")
 

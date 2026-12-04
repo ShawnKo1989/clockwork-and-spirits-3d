@@ -5159,7 +5159,7 @@
         ]
       ],
       "lockedSlots": {
-        "unlockCostMana": 30,
+        "unlockCostEvo": 2,
         "cells": [
           [
             15,

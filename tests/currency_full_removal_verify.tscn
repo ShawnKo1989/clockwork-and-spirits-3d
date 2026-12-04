@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://tests/currency_full_removal_verify.gd" id="1"]
+
+[node name="CurrencyFullRemovalVerify" type="Node"]
+script = ExtResource("1")

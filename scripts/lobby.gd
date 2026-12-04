@@ -243,8 +243,8 @@ const STAGE_DIFFICULTY: Dictionary = {
 
 ## One-line gimmick summary for the preview overlay, from the stage's
 ## own modifiers in data/stages.json (numbers match battle.gd:
-## ALTAR_DAMAGE_MULT 1.2, FLAT_RANGE_MULT 0.85, 16 locked slots at 30
-## mana, frost re-roll of 6 slots every 5 waves at x0.6). Stages with
+## ALTAR_DAMAGE_MULT 1.2, FLAT_RANGE_MULT 0.85, 16 locked slots at 2
+## evolution stones, frost re-roll of 6 slots every 5 waves at x0.6). Stages with
 ## no gimmick modifier say so — no gimmick is ever invented here.
 static func stage_gimmick_text(s: Dictionary) -> String:
 	var mods: Array = s.get("modifiers", [])
@@ -253,7 +253,7 @@ static func stage_gimmick_text(s: Dictionary) -> String:
 	if mods.has("flatRangePenalty"):
 		return "기믹: 고지대 — 언덕 밖 타워 사거리 −15%"
 	if mods.has("unlockableSlots"):
-		return "기믹: 봉인된 슬롯 16개 (마력석 30에 해제)"
+		return "기믹: 봉인된 슬롯 16개 (진화석 2개에 해제)"
 	if mods.has("frostDebuff"):
 		return "기믹: 서리 — 5웨이브마다 6개 슬롯 공속 ×0.6"
 	return "기믹 없음"
@@ -1693,7 +1693,7 @@ func _build_ui() -> void:
 	# sides) and centered; its content is centered too (stars +
 	# difficulty row centered, info lines centered), and the info
 	# label autowraps so the longest gimmick line (stage 6,
-	# "봉인된 슬롯 16개 (마력석 30에 해제)") fits inside 296px
+	# "봉인된 슬롯 16개 (진화석 2개에 해제)") fits inside 296px
 	# instead of overflowing. It ignores the mouse so it never
 	# blocks clicks on the panel.
 	var chip_margin := MarginContainer.new()
