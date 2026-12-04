@@ -103,7 +103,7 @@ func _build_ui() -> void:
 	vbox.add_theme_constant_override("separation", 0)
 	center.add_child(vbox)
 	# Title: the game logo (it already carries "태엽과 정령 /
-	# 융합 타워 디펜스" as image text — no duplicate text title).
+	# 슬라임 홍수 디펜스" as image text — no duplicate text title).
 	var logo := TextureRect.new()
 	logo.texture = _load_texture(LOGO_PATH)
 	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE

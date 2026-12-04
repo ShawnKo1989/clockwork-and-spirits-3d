@@ -20,7 +20,8 @@ extends Node
 ##     once (second start is a no-op), boss speedScale 1.2x flood
 ##   * cores are RED (material albedo == DesignTokens.DANGER)
 ##   * boss HP x2 (e-s1-boss-10 1800, e-s2-boss-15 2430), non-boss kept
-##   * regression: S1 still flood + flat pads; S3 still classic
+##   * regression: S1 still flood + flat pads (28x13 U-map, Ch.61);
+##     S3 now flood too (Ch.55, 24x17, 230 slots, 5 cores)
 ##     (wave mode) with its data untouched (15x11, 125 slots)
 ## Prints STAGE2_VERIFY_OK on success. The GameState save is
 ## snapshotted and restored on exit.
@@ -190,11 +191,15 @@ func _process(_delta: float) -> void:
 				var mat: Material = (cn as MeshInstance3D).material_override
 				_check(mat is StandardMaterial3D and (mat as StandardMaterial3D).albedo_color == DesignTokens.DANGER, "S2 core material is DANGER red")
 			# Boss HP x2 (data check).
-			_check(int(b.data.enemy("e-s1-boss-10").get("hp", 0)) == 1800, "boss e-s1-boss-10 hp 1800 (x2)")
-			_check(int(b.data.enemy("e-s2-boss-15").get("hp", 0)) == 2430, "boss e-s2-boss-15 hp 2430 (x2)")
-			_check(int(b.data.enemy("e-s10-boss-30").get("hp", 0)) == 16200, "boss e-s10-boss-30 hp 16200 (x2)")
-			_check(int(b.data.enemy("e-s1-basic").get("hp", 0)) == 20, "non-boss e-s1-basic hp still 20")
-			_check(int(b.data.enemy("e-s2-fast-elite").get("hp", 0)) == 38, "elite e-s2-fast-elite hp still 38")
+			# Boss / mob HP (Ch.59 x0.8 boss + x1.1 mob, then Ch.67 a
+			# further x0.8 boss = x0.64 cumulative): expectations
+			# updated for Ch.67 by the fluid-movement round — the old
+			# x2-era values (1800/2430/16200/20/38) went stale in Ch.59.
+			_check(int(b.data.enemy("e-s1-boss-10").get("hp", 0)) == 768, "boss e-s1-boss-10 hp 768 (x0.64)")
+			_check(int(b.data.enemy("e-s2-boss-15").get("hp", 0)) == 1555, "boss e-s2-boss-15 hp 1555 (x0.64)")
+			_check(int(b.data.enemy("e-s10-boss-30").get("hp", 0)) == 10368, "boss e-s10-boss-30 hp 10368 (x0.64)")
+			_check(int(b.data.enemy("e-s1-basic").get("hp", 0)) == 22, "non-boss e-s1-basic hp 22 (x1.1)")
+			_check(int(b.data.enemy("e-s2-fast-elite").get("hp", 0)) == 42, "elite e-s2-fast-elite hp 42 (x1.1)")
 			# Demo towers: block hill, normal pad, near core. Wall must refuse.
 			var td: Dictionary = b.data.tower("1-A")
 			b.placing_def = td
@@ -319,7 +324,8 @@ func _process(_delta: float) -> void:
 			_busy = true
 			var s1: Battle = _battle
 			_check(s1._is_flood_stage and s1._flat_pads, "S1 still flood + flat pads")
-			_check(s1.cols == 16 and s1.rows == 17, "S1 grid still 16x17")
+			# S1 grid 28x13 (Ch.61 central U-map; was 16x17).
+			_check(s1.cols == 28 and s1.rows == 13, "S1 grid 28x13 (Ch.61)")
 			_check(is_equal_approx(s1.pad_top_y(Vector2i(1, 1)), 0.0), "S1 pad top y 0.0")
 			_free_battle()
 			for i in range(3):
@@ -328,8 +334,8 @@ func _process(_delta: float) -> void:
 			_step_t0 = Time.get_ticks_msec()
 			_busy = false
 		9:
-			# Regression: S3 still classic wave mode, data untouched,
-			# and its cores are red too.
+			# Regression: S3 is flood now (Ch.55), data matches the
+			# flood build, and its cores are red too.
 			_battle = _load_battle("stage-3")
 			_step = 10
 			_step_t0 = Time.get_ticks_msec()
@@ -337,12 +343,12 @@ func _process(_delta: float) -> void:
 			if Time.get_ticks_msec() - _step_t0 < 1200:
 				return
 			var s3: Battle = _battle
-			_check(not s3._is_flood_stage, "S3 still classic (not flood)")
-			_check(s3.cols == 15 and s3.rows == 11, "S3 grid still 15x11")
-			_check(int(s3.stage.get("slotCount", 0)) == 125, "S3 slotCount still 125")
-			_check((s3.stage.get("obstacles", []) as Array).is_empty(), "S3 obstacles still 0")
+			_check(s3._is_flood_stage, "S3 is flood (Ch.55)")
+			_check(s3.cols == 24 and s3.rows == 17, "S3 grid 24x17")
+			_check(int(s3.stage.get("slotCount", 0)) == 230, "S3 slotCount 230")
+			_check((s3.stage.get("obstacles", []) as Array).size() == 185, "S3 obstacles 185")
 			var cores3: Array = _core_nodes(s3)
-			_check(cores3.size() == 3, "S3 core crystal nodes 3 (got %d)" % cores3.size())
+			_check(cores3.size() == 5, "S3 core crystal nodes 5 (got %d)" % cores3.size())
 			for cn in cores3:
 				var mat3: Material = (cn as MeshInstance3D).material_override
 				_check(mat3 is StandardMaterial3D and (mat3 as StandardMaterial3D).albedo_color == DesignTokens.DANGER, "S3 core material is DANGER red")

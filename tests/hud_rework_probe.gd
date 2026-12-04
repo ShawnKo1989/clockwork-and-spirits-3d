@@ -99,7 +99,7 @@ func _run_checks() -> void:
 	_check(b._settings_button.custom_minimum_size == Vector2(94, 32), "settings button is 94x32 (got %s)" % str(b._settings_button.custom_minimum_size))
 	_check(b._settings_button.get_theme_font_size("font_size") == 14, "settings label is 14px")
 	_check(b._quit_button.get_theme_font_size("font_size") == 14, "quit button is 14px")
-	_check(b._mana_label.get_theme_font_size("font_size") == 14, "top-bar readout is 14px")
+	_check(b._gold_label.get_theme_font_size("font_size") == 14, "top-bar readout is 14px")
 	_check(b._bench_bottom_panel.offset_top == -148.0, "bottom bar is 148px (got %.0f)" % b._bench_bottom_panel.offset_top)
 	_check(b._npc_shortcut_box.offset_top == -234.0 and b._npc_shortcut_box.offset_bottom == -156.0,
 		"NPC box sits just above the 148px bar (got %.0f/%.0f)" % [b._npc_shortcut_box.offset_top, b._npc_shortcut_box.offset_bottom])

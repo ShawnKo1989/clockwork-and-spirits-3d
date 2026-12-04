@@ -43,6 +43,18 @@ var choke_taper: float = 0.25 # lane-offset multiplier inside the choke
 var lane_max: float = 1.2 # hard cap on |lateral offset| past the flare (flood 1.2, classic 0.85; set at spawn in battle.gd)
 var flare_to_frac: float = 0.0 # 0 = no flare; stage-2: lanes widen to flare_lane_max at the mouth, tapering to lane_max here
 var flare_lane_max: float = 1.2 # lateral max at the mouth when the flare is on
+## Individual fluid motion (2026-12-03, Ch.69, user: no more
+## clumps at bends — each slime finds its own way instead of
+## marching single-file): per-mob lateral drift (a distance-based
+## sine weave), per-mob speed jitter, and a lateral separation
+## push written by Battle's spatial hash. All three fold into the
+## SAME hard lateral clamp as the lane, so a mob can never leave
+## the road however it weaves.
+var speed_jitter: float = 1.0 # per-mob speed multiplier, 0.9-1.1 (boss: 1.0)
+var drift_amp: float = 0.0 # lateral weave amplitude, world units (boss: 0)
+var drift_freq: float = 0.2 # weave cycles per world unit of travel
+var drift_phase: float = 0.0 # per-mob weave phase (radians)
+var sep_push: Vector2 = Vector2.ZERO # world-XZ separation push from neighbours (Battle writes it)
 var path_points: Array = [] # Array[Vector3]
 var path_lengths: Array = [] # cumulative distances per waypoint
 var path_total: float = 0.0
@@ -168,6 +180,20 @@ func setup(enemy_def: Dictionary, waypoints: Array, hp_scale: float, p_speed_sca
 	shield_pool = float(def.get("shield", 0)) * hp_scale
 	base_speed = float(def.get("moveSpeed", 1.0))
 	speed_scale = p_speed_scale
+	# Per-mob individuality (2026-12-03, Ch.69): the boss walks
+	# alone at exact speed with no weave; every other mob gets its
+	# own speed jitter and weave so no two mobs trace the same line.
+	if bool(def.get("isBoss", false)):
+		speed_jitter = 1.0
+		drift_amp = 0.0
+		drift_freq = 0.2
+		drift_phase = 0.0
+	else:
+		speed_jitter = randf_range(0.9, 1.1)
+		drift_amp = randf_range(0.25, 0.45)
+		drift_freq = randf_range(0.12, 0.28)
+		drift_phase = randf_range(0.0, TAU)
+	sep_push = Vector2.ZERO
 	# Cumulative path distances.
 	path_lengths.clear()
 	var total: float = 0.0
@@ -535,7 +561,23 @@ func set_hp_bar_visible(v: bool) -> void:
 func speed_now() -> float:
 	# Flutter WaveService.scaledSpeed + CombatService.slowFactorAfterResist:
 	# slow resist moves the slow factor toward 1.0 (never to 0 speed).
-	var s: float = base_speed * TILE * speed_scale
+	# Ch.69: per-mob speed jitter multiplies on top (0.9-1.1), so a
+	# burst spreads out along the path instead of marching in lockstep.
+	var s: float = base_speed * TILE * speed_scale * speed_jitter
+	# Ch.69: longitudinal separation — a mob pushed back by the crowd
+	# slows, one pushed forward speeds up, so a follower cannot ride
+	# on the leader's tail forever. Lateral-only separation could not
+	# split two mobs in the same lane one behind the other. Bounded
+	# to ±30% so the flood pace stays readable. Bosses never get a
+	# push (Battle skips them), so boss speed is untouched.
+	if sep_push.length_squared() > 0.0001 and path_total > 0.0:
+		var ahead: Vector3 = _pos_at(minf(distance + 0.6, path_total))
+		var behind: Vector3 = _pos_at(maxf(distance - 0.6, 0.0))
+		var d: Vector3 = ahead - behind
+		if d.length() > 0.01:
+			var dn: Vector3 = d.normalized()
+			var sep_long: float = sep_push.dot(Vector2(dn.x, dn.z))
+			s *= clampf(1.0 + sep_long * 0.6, 0.7, 1.3)
 	if _slow_time > 0.0:
 		s *= 1.0 - _slow_pct * (1.0 - float(def.get("slowResist", 0.0)))
 	if _stun_time > 0.0:
@@ -706,8 +748,18 @@ func _process(delta: float) -> void:
 	if _jolt_time > 0.0:
 		_jolt_time -= delta
 		jolt_lat = _jolt.dot(perp) * clampf(_jolt_time / 0.12, 0.0, 1.0) if perp != Vector3.ZERO else 0.0
+	# Individual fluid motion (2026-12-03, Ch.69): the drift weaves
+	# each mob side-to-side — distance-based, so it is frame-rate
+	# independent and survives slows/stuns — and sep_push shoves it
+	# laterally away from close neighbours. Both fold into the SAME
+	# hard lateral clamp as the lane and the hit jolt, so a mob can
+	# never leave the road however it weaves. At a bend the inner
+	# mobs cut tight and the outer ones swing wide, like a flowing
+	# crowd instead of a single file.
+	var drift: float = drift_amp * sin(distance * drift_freq + drift_phase)
+	var sep_lat: float = sep_push.dot(Vector2(perp.x, perp.z)) if perp != Vector3.ZERO else 0.0
 	if perp != Vector3.ZERO:
-		pos += perp * clampf(lane + jolt_lat, -eff_max, eff_max)
+		pos += perp * clampf(lane + drift + sep_lat + jolt_lat, -eff_max, eff_max)
 	# Walking bob + squash (ground mobs); flying mobs hover.
 	var hover: float = 1.1 if bool(def.get("flying", false)) else 0.0
 	_bob_phase += delta * (6.0 + base_speed * 3.0)

@@ -153,9 +153,14 @@ func _run_checks() -> void:
 		if str((lbl as Label).text).begins_with("생명"):
 			lives_found = true
 	_check(not lives_found, "no 생명 label left in the top bar")
-	# Mana readout starts clear of the left corner tile (tile ends x=88).
-	_check(b._mana_label.position.x >= 96.0 or b._mana_label.global_position.x >= 96.0,
-		"mana readout starts at x>=96, clear of the left tile (pos %.0f / global %.0f)" % [b._mana_label.position.x, b._mana_label.global_position.x])
+	# Gold readout is the first top-bar readout now (2026-12-03
+	# currency cleanup: 마력석/강화석 labels removed, 금화·진화석 only).
+	_check(b._gold_label != null and str(b._gold_label.text).begins_with("금화"), "gold readout present in top bar (got '%s')" % ("" if b._gold_label == null else str(b._gold_label.text)))
+	var stray_currency: bool = false
+	for lbl in b._hud_top_bar.find_children("*", "Label", true, false):
+		if str((lbl as Label).text).contains("마력석") or str((lbl as Label).text).contains("강화석"):
+			stray_currency = true
+	_check(not stray_currency, "no 마력석/강화석 label left in the top bar")
 	# 4. Corner tiles: 2 per bar, top_level, mouse-ignore, textures loaded.
 	# (Use the arrays battle.gd keeps — find_children would also
 	# catch the bench art and the round buttons' gear icons.)

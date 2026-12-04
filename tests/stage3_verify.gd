@@ -34,7 +34,8 @@ extends Node
 ##     split 540/360 over the 2 paths (60:40), lanes +-2.4 whole
 ##     route (lane_max 2.4, flare_to_frac 0.0), final boss
 ##     e-s3-boss-15 queued LAST with flood-pace speedScale,
-##     boss hp 3280; start button once (second press no-op)
+##     boss hp 2099 (Ch.59 x0.8, Ch.67 a further x0.8); start button
+##     once (second press no-op)
 ##   * ENTRANCES: both pouring at once; mobs with distance < 6
 ##     span >= 3 distinct lateral cells at EACH entrance
 ##     (spawn 3-across, live-measured)
@@ -314,8 +315,12 @@ func _process(_delta: float) -> void:
 				var mat: Material = (cn as MeshInstance3D).material_override
 				_check(mat is StandardMaterial3D and (mat as StandardMaterial3D).albedo_color == DesignTokens.DANGER, "S3 core material is DANGER red")
 			# --- boss HP x2 already applied (data check, untouched) ---
-			_check(int(b.data.enemy("e-s3-boss-15").get("hp", 0)) == 3280, "boss e-s3-boss-15 hp 3280 (x2)")
-			_check(int(b.data.enemy("e-s3-basic").get("hp", 0)) == 36, "non-boss e-s3-basic hp still 36")
+			# Boss / mob HP (Ch.59 x0.8 boss + x1.1 mob, then Ch.67 a
+			# further x0.8 boss = x0.64 cumulative): expectations
+			# updated for Ch.67 by the fluid-movement round — the old
+			# x2-era values (3280/36) went stale in Ch.59.
+			_check(int(b.data.enemy("e-s3-boss-15").get("hp", 0)) == 2099, "boss e-s3-boss-15 hp 2099 (x0.64)")
+			_check(int(b.data.enemy("e-s3-basic").get("hp", 0)) == 40, "non-boss e-s3-basic hp 40 (x1.1)")
 			# --- width >= 3 at EVERY centerline cell ---
 			var band: Dictionary = {}
 			for k in center.keys():
@@ -425,7 +430,9 @@ func _process(_delta: float) -> void:
 				var expect: float = _battle._flood_scale_at(1.0).y * Battle.FLOOD_BOSS_SPEED_MULT
 				_check(is_equal_approx(float(boss_ev.get("speedScale", 0.0)), expect), "boss speedScale %.3f == flood x FLOOD_BOSS_SPEED_MULT" % float(boss_ev.get("speedScale", 0.0)))
 				_check(float(boss_ev.get("speedScale", 0.0)) > mob_max_sc, "boss speedScale %.3f > mob max %.3f" % [float(boss_ev.get("speedScale", 0.0)), mob_max_sc])
-			_check(is_equal_approx(max_lane, 2.4), "flood queue max |lane| 2.4 (got %.2f)" % max_lane)
+			# Ch.65: lanes are random continuous in [-2.4, 2.4] now (no fixed
+			# 5-lane cycle), so the max is near 2.4 but not exactly 2.4.
+			_check(max_lane > 2.3 and max_lane <= 2.4, "flood queue max |lane| near 2.4 (got %.2f)" % max_lane)
 			_check(wide_n > 0, "flood queue uses wide lanes (%d events |lane|>1.2)" % wide_n)
 			# Second press must be a no-op.
 			var ev_n: int = _battle.spawn_events.size()
@@ -519,9 +526,10 @@ func _process(_delta: float) -> void:
 				return
 			var s1: Battle = _battle
 			_check(s1._is_flood_stage and s1._flat_pads, "S1 still flood + flat pads")
-			_check(not s1._is_stage2 and not s1._wide_road_stage, "S1 is not a wide-road stage")
-			_check(s1.roadbed_cells.is_empty(), "S1 roadbed empty")
-			_check(s1.cols == 16 and s1.rows == 17, "S1 grid still 16x17")
+			# S1 joined wide-road in Ch.61 (28x13 U-map, roadbed 118).
+			_check(not s1._is_stage2 and s1._wide_road_stage, "S1 is a wide-road stage (Ch.61)")
+			_check(s1.roadbed_cells.size() == 118, "S1 roadbed 118 cells (got %d)" % s1.roadbed_cells.size())
+			_check(s1.cols == 28 and s1.rows == 13, "S1 grid 28x13 (Ch.61)")
 			s1.lives = 9999
 			s1.start_wave()
 			_step = 8
@@ -537,9 +545,10 @@ func _process(_delta: float) -> void:
 				if not is_instance_valid(e) or not e.alive:
 					continue
 				checked += 1
-				if not is_equal_approx(e.lane_max, 1.2) or not is_equal_approx(e.flare_to_frac, 0.0) or absf(e.lane_offset) > 1.2:
+				# S1 is wide-road since Ch.61: lane_max 2.4, no flare.
+				if not is_equal_approx(e.lane_max, 2.4) or not is_equal_approx(e.flare_to_frac, 0.0) or absf(e.lane_offset) > 2.4:
 					s1_ok = false
-			_check(checked > 0 and s1_ok, "S1 mobs: lane_max 1.2, no flare, |lane|<=1.2 (%d checked)" % checked)
+			_check(checked > 0 and s1_ok, "S1 mobs: lane_max 2.4, no flare, |lane|<=2.4 (%d checked)" % checked)
 			_busy = true
 			_free_battle()
 			for i in range(3):

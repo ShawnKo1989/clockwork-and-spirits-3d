@@ -295,8 +295,11 @@ func _process(_delta: float) -> void:
 			for cn in core_nodes:
 				var mat: Material = (cn as MeshInstance3D).material_override
 				_check(mat is StandardMaterial3D and (mat as StandardMaterial3D).albedo_color == DesignTokens.DANGER, "S1 core material is DANGER red")
-			# --- boss HP untouched (Ch.59 x0.8 already applied) ---
-			_check(int(b.data.enemy("e-s1-boss-10").get("hp", 0)) == 960, "boss e-s1-boss-10 hp 960")
+			# --- boss HP (Ch.59 x0.8, then Ch.67 a further x0.8 = x0.64
+			# cumulative: 1200 -> 960 -> 768). Updated for Ch.67 by the
+			# fluid-movement round (this probe's old 960 expectation
+			# went stale when Ch.67 landed mid-round).
+			_check(int(b.data.enemy("e-s1-boss-10").get("hp", 0)) == 768, "boss e-s1-boss-10 hp 768")
 			_check(int(b.data.enemy("e-s1-basic").get("hp", 0)) == 22, "non-boss e-s1-basic hp still 22")
 			# --- pilot decor: 6 props, repositioned for the U-shape ---
 			_check(b._pilot_decor_count == 6, "S1 pilot decor 6 props (got %d)" % b._pilot_decor_count)
@@ -430,7 +433,9 @@ func _process(_delta: float) -> void:
 				var expect: float = _battle._flood_scale_at(1.0).y * Battle.FLOOD_BOSS_SPEED_MULT
 				_check(is_equal_approx(float(boss_ev.get("speedScale", 0.0)), expect), "boss speedScale %.3f == flood x FLOOD_BOSS_SPEED_MULT" % float(boss_ev.get("speedScale", 0.0)))
 				_check(float(boss_ev.get("speedScale", 0.0)) > mob_max_sc, "boss speedScale %.3f > mob max %.3f" % [float(boss_ev.get("speedScale", 0.0)), mob_max_sc])
-			_check(is_equal_approx(max_lane, 2.4), "flood queue max |lane| 2.4 (got %.2f)" % max_lane)
+			# Ch.65: lanes are random continuous in [-2.4, 2.4] now (no fixed
+			# 5-lane cycle), so the max is near 2.4 but not exactly 2.4.
+			_check(max_lane > 2.3 and max_lane <= 2.4, "flood queue max |lane| near 2.4 (got %.2f)" % max_lane)
 			_check(wide_n > 0, "flood queue uses wide lanes (%d events |lane|>1.2)" % wide_n)
 			# Second press must be a no-op.
 			var ev_n: int = _battle.spawn_events.size()

@@ -419,20 +419,22 @@ func _process(_delta: float) -> void:
 			_check(boss_enemy != null, "mid boss spawns for stone test")
 			boss_enemy.take_direct_damage(999999.0)
 			_check(b.enhance_stones == 0, "mid boss grants 0 강화석 on the flood stage (got %d)" % b.enhance_stones)
-			# Reinforcement: 1 stone = +1 level (+10% damage, max +5).
+			# Reinforcement REMOVED (2026-12-03 currency cleanup):
+			# in-battle 강화 is gone — upgrades live in the lobby
+			# skill tree now, and the tower panel is info-only.
+			# enhance_level stays 0 (multiplier x1.0) and the panel
+			# shows no 강화 suffix and no 강화/판매 buttons.
 			var cell_e: Vector2i = _place_direct(b, "1-A")
-			_check(cell_e != Vector2i(-1, -1), "1-A placed for enhance test")
+			_check(cell_e != Vector2i(-1, -1), "1-A placed for info-panel test")
 			var tower_e: Tower = b.field[cell_e]
 			b._select_tower(tower_e)
-			b.enhance_stones = 2
-			b._on_enhance_pressed()
-			_check(tower_e.enhance_level == 1 and b.enhance_stones == 1, "enhance +1 costs 1 stone (lv=%d stones=%d)" % [tower_e.enhance_level, b.enhance_stones])
-			b._on_enhance_pressed()
-			_check(tower_e.enhance_level == 2 and b.enhance_stones == 0, "enhance +2, stones spent (lv=%d stones=%d)" % [tower_e.enhance_level, b.enhance_stones])
-			b._on_enhance_pressed()
-			_check(tower_e.enhance_level == 2, "no enhance without a stone (lv=%d)" % tower_e.enhance_level)
-			_check(absf(b._enhance_damage_mult(tower_e) - 1.2) < 0.001, "enhance +2 = x1.2 damage (got %.2f)" % b._enhance_damage_mult(tower_e))
-			_check(str(b._select_name.text).contains("강화 +2"), "panel shows 강화 +2 (got '%s')" % str(b._select_name.text))
+			_check(tower_e.enhance_level == 0, "no in-battle enhance: level stays 0 (got %d)" % tower_e.enhance_level)
+			_check(absf(b._enhance_damage_mult(tower_e) - 1.0) < 0.001, "enhance mult x1.0 with no enhance (got %.2f)" % b._enhance_damage_mult(tower_e))
+			_check(not str(b._select_name.text).contains("강화"), "panel name has no 강화 suffix (got '%s')" % str(b._select_name.text))
+			var panel_btns: Array = []
+			for btn in b._select_panel.find_children("*", "Button", true, false):
+				panel_btns.append(str((btn as Button).text))
+			_check(panel_btns == ["닫기"], "tower panel has only 닫기 (got %s)" % str(panel_btns))
 			# Restore the skill state snapshotted at the start of
 			# step 5 (gold was persisted per kill by add_gold, so
 			# save the restored values back).

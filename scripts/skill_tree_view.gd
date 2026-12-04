@@ -10,9 +10,27 @@ extends Control
 ## fills the tree host and the map is bigger, so nodes are readable
 ## as icons. The old "whole tree fits one screen, NO scrolling"
 ## rule (2026-12-02) is SUPERSEDED by this round: the grid is
-## 1800x600 design units at a minimum zoom of 0.70 (icons stay
+## 2400x960 design units at a minimum zoom of 0.70 (icons stay
 ## >= ~45px), and the player pans with RIGHT-CLICK + DRAG when
 ## the map is larger than the host.
+##
+## REDESIGN (2026-12-03, user: "지금 스킬트리가 설명글을 방해하고
+## 가려버려 가리지 않게 확장형으로 공간 크게 써서 만들고, 마우스
+## 우클릭 후 화면 상하좌우 움직일수 있게 만들어야되" + "너무
+## 한눈에 보일 필요없어. 공간을 크고 넓게 써" + "너무 크게 넓은
+## 감이 있으니까 조금만 줄여서 구현해"): canvas 1800x660 ->
+## 2400x960 (preview 2700x1080 x 0.889, user-approved preview
+## scaled down slightly). All design positions are the old ones
+## scaled around the old canvas center (900,330) to the new center
+## (1200,480) by (4/3, 16/11); node sizes stay 64/48px, only the
+## whitespace grows. clip_contents = true on this view, so tree
+## content can never paint outside its host rect — the hint line,
+## info/detail lines and buttons live OUTSIDE the host in the
+## lobby's vbox, so with clipping they are structurally unreachable
+## at any pan offset. Verified by tests/skill_tree_redesign_shot.gd
+## (SKILL_TREE_REDESIGN_SHOT_OK): overlap checks at center + all
+## four pan extremes, drag-to-extreme pan, tooltip, recenter,
+## close.
 ##
 ## ICONS (2026-12-03): nodes are ICONS, not text — each node button
 ## shows its tower illustration (assets/art/towers/<stem>.webp,
@@ -70,19 +88,20 @@ signal node_chosen(node: Dictionary)
 signal node_hovered(node: Dictionary)
 
 ## Design grid (design units — see _relayout for the zoom + pan).
-## 1800x660: 64px icon nodes, magic pitch 180 / eng pitch 150,
-## row pitch 92. The top band (y 20-170) is a dedicated passive
-## zone: 13 spawn nodes in one row at y=70 feeding a "패시브"
-## hub at (880,140), HP chain down the center spine to 유저.
-## Tower rows start at TOP_Y=200 so the passive fan never
-## collides with lane nodes or upgrade boxes (redesign 2026-12-03:
-## the old 2-row passive band above 유저 made 13 lines converge
-## into a spiderweb). Spacing widened 2026-12-03 (user: nodes too
-## cramped): row pitch 80 -> 92, passive pitch 125 -> 135, canvas
-## 600 -> 660 tall. At 1280x720 the fullscreen host is
-## ~1168x396, so the fit zoom is ~0.60 — MIN_ZOOM 0.70 keeps
-## icons >= 45px on screen and the rest is reached by panning.
-const BASE_SIZE := Vector2(1800, 660)
+## 2400x960: 64px icon nodes, magic pitch 240 / eng pitch 200,
+## row pitch 133.8. The top band is a dedicated passive zone: 13
+## spawn nodes in one row at y=101.8 feeding a "패시브" hub at
+## (1173.3,203.6), HP chain down the center spine to 유저. Tower
+## rows start at TOP_Y=290.9 so the passive fan never collides
+## with lane nodes or upgrade boxes (redesign 2026-12-03: the old
+## 2-row passive band above 유저 made 13 lines converge into a
+## spiderweb). Spacing widened 2026-12-03 (user: nodes too
+## cramped): row pitch 80 -> 92 -> 133.8, passive pitch 125 ->
+## 135 -> 180, canvas 600 -> 660 -> 960 tall. At 1280x720 the
+## fullscreen host is ~1168x396, so the fit zoom is ~0.41 —
+## MIN_ZOOM 0.70 keeps icons >= 45px on screen and the rest is
+## reached by panning.
+const BASE_SIZE := Vector2(2400, 960)
 const MIN_ZOOM := 0.70
 const NODE_SIZE := 64.0
 const NODE_R := NODE_SIZE * 0.5
@@ -92,29 +111,29 @@ const LINE_COLOR := Color(0.62, 0.62, 0.62)
 const BLIND_LINE_COLOR := Color(0.32, 0.32, 0.34) # edges touching a blinded (locked) node
 const HUB_SIZE := 56.0
 const USER_SIZE := 72.0
-const MAGIC_PITCH := 180.0
-const ENG_PITCH := 150.0
-const ROW_PITCH := 92.0
-const TOP_Y := 200.0
-const ENG_ROW_OFFSET := 48.0
-const CENTER_X := 880.0
-const CENTER_Y := 430.0
-const MAGIC_HUB_X := 800.0
-const ENG_HUB_X := 960.0
-const MAGIC_COL0_X := 730.0
-const ENG_COL0_X := 1030.0
-## Eng lanes fan out: each lane's first node sits 20px further
+const MAGIC_PITCH := 240.0
+const ENG_PITCH := 200.0
+const ROW_PITCH := 133.8
+const TOP_Y := 290.9
+const ENG_ROW_OFFSET := 69.8
+const CENTER_X := 1173.3
+const CENTER_Y := 625.5
+const MAGIC_HUB_X := 1066.7
+const ENG_HUB_X := 1280.0
+const MAGIC_COL0_X := 973.3
+const ENG_COL0_X := 1373.3
+## Eng lanes fan out: each lane's first node sits 26.7px further
 ## right than the one above it. Without the fan, the hub -> first
 ## node lines to the lower eng lanes would be nearly vertical and
 ## cross the first nodes of the lanes above (all eng first nodes
-## share one column, only ~38px from the hub).
-const ENG_LANE_DX := 20.0
+## share one column, only ~33px from the hub).
+const ENG_LANE_DX := 26.7
 ## Lane-name labels: magic names sit left of the leftmost node,
 ## eng names right of the rightmost node (clockwork-5's right edge
-## is 1662, so the eng labels start at 1680).
-const MAGIC_LABEL_RECT := Rect2(8, 0, 142, 18)
-const ENG_LABEL_X := 1680.0
-const ENG_LABEL_W := 112.0
+## is 2205.3, so the eng labels start at 2240).
+const MAGIC_LABEL_RECT := Rect2(10.7, 0, 189.3, 18)
+const ENG_LABEL_X := 2240.0
+const ENG_LABEL_W := 149.3
 
 ## Tower id -> illustration stem (mirrors the lobby gallery's
 ## TOWER_ART for the 34 tree towers; keep in sync when art is
@@ -165,6 +184,11 @@ var _tooltip_node: Dictionary = {}
 
 func _ready() -> void:
 	custom_minimum_size = Vector2(200, 100)
+	# REDESIGN 2026-12-03: clip tree content to this view's rect —
+	# nodes, lines, labels and upgrade boxes can never paint
+	# outside the host onto the lobby's hint/info/detail lines or
+	# buttons (those live outside the host in the lobby's vbox).
+	clip_contents = true
 	_nodes = SkillTreeData.nodes_by_id()
 	_build()
 	_build_tooltip()
@@ -493,37 +517,51 @@ func _build() -> void:
 	# --- Footer line (the merge note is folded into it: FOOTER_LINE_1
 	# already says "합류한 트리는 다시 갈라지지 않는다", so the separate
 	# "합류 후 분기 없음" label is gone — it collided with the eng lanes).
-	# Footer: y=610 keeps the label inside the host — the canvas
-	# is 660 tall but the host shows only ~424px, so at 0.70 the
-	# bottom of the content sits ~19px below the host and a footer
-	# at 640 would spill onto the lobby's info label below the
-	# host (found 2026-12-03 after the spacing widening).
-	_add_footer_label(SkillTreeData.FOOTER_LINE_1 + " " + SkillTreeData.FOOTER_LINE_2, 610)
+	# Footer: y=887.3 sits inside the 960-tall canvas, and
+	# clip_contents = true keeps it inside the host — it can never
+	# spill onto the lobby's info label below the host.
+	_add_footer_label(SkillTreeData.FOOTER_LINE_1 + " " + SkillTreeData.FOOTER_LINE_2, 887.3)
 
 
 ## Passive branches (redesign 2026-12-03): a dedicated top band.
-## 13 spawn nodes in ONE row at y=70 (125px pitch, no overlap)
-## fan down to a "패시브" hub at (880,140); the HP chain hangs
+## 13 spawn nodes in ONE row at y=101.8 (180px pitch, no overlap)
+## fan down to a "패시브" hub at (1173.3,203.6); the HP chain hangs
 ## down the center spine (25 -> 30 -> 40 -> 유저). The hub links
 ## straight down to 유저's top edge. Lines are clipped at every
 ## icon/label edge (see LINE CLEANUP above _draw) so no line ever
 ## crosses an icon or a status label — the old 2-row band above
 ## 유저 made 13 lines converge into a spiderweb.
-const PASSIVE_HUB_POS := Vector2(880, 140)
+##
+## Passive positions in SkillTreeData are still written on the
+## OLD 1800x660 grid (the data file is untouched — only layout
+## moves). They are mapped to the 2400x960 grid here with
+## _map_design_pos(), the same scale the lane constants use:
+## old center (900,330) -> new center (1200,480) by (4/3, 16/11).
+## Sizes (48px nodes) are NOT scaled, only positions.
+const OLD_CENTER := Vector2(900, 330)
+const NEW_CENTER := Vector2(1200, 480)
+const LAYOUT_FACTOR := Vector2(4.0 / 3.0, 16.0 / 11.0)
+const PASSIVE_HUB_POS := Vector2(1173.3, 203.6)
+
+
+func _map_design_pos(p: Vector2) -> Vector2:
+	return NEW_CENTER + (p - OLD_CENTER) * LAYOUT_FACTOR
+
+
 func _build_passives() -> void:
-	_add_branch_label("몹 출현", Vector2(835, 25), Color(0.910, 0.737, 0.416))
-	_add_branch_label("생명력 강화", Vector2(915, 230), Color(1.000, 0.365, 0.478))
+	_add_branch_label("몹 출현", Vector2(1113.3, 36.4), Color(0.910, 0.737, 0.416))
+	_add_branch_label("생명력 강화", Vector2(1220.0, 334.5), Color(1.000, 0.365, 0.478))
 	_add_hub(PASSIVE_HUB_POS, "패시브", Color(0.910, 0.737, 0.416))
 	_lines.append({"a": PASSIVE_HUB_POS + Vector2(0, HUB_SIZE * 0.5), "b": Vector2(CENTER_X, CENTER_Y - USER_SIZE * 0.5), "from_tower": "", "to_tower": "", "visible": true})
 	for n in SkillTreeData.passive_nodes():
 		var d: Dictionary = n as Dictionary
 		var pid: String = str(d["id"])
-		var pos: Vector2 = d["pos"]
+		var pos: Vector2 = _map_design_pos(d["pos"])
 		_passive_pos[pid] = pos
 		_passive_statuses[pid] = _passive_default_status(pid)
 		var link_to: String = str(d.get("link_to", ""))
 		if link_to == "user":
-			_lines.append({"a": pos, "b": d["user_point"], "from_tower": pid, "to_tower": "user", "visible": true})
+			_lines.append({"a": pos, "b": _map_design_pos(d["user_point"]), "from_tower": pid, "to_tower": "user", "visible": true})
 		elif not link_to.is_empty():
 			_lines.append({"a": pos, "b": _passive_pos.get(link_to, pos), "from_tower": pid, "to_tower": link_to, "visible": true})
 		_add_passive_node(d, pos)

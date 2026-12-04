@@ -3,17 +3,20 @@ extends Node
 ## Run: ~/godot/godot --headless --path <project> res://tests/lobby_probe.tscn
 ## Checks:
 ##  * scenes/lobby.tscn instantiates headless with no script error, data loads.
-##  * 10 stage nodes exist with the correct names/waves from data/stages.json
-##    (1 푸른 초원 10W, 2 바람의 계곡 15W, 3 이끼 고대 유적 15W,
-##     4 안개 낀 늪지대 20W, 5 황금빛 사막 20W, 6 메마른 협곡 25W,
-##     7 잿빛 전장 25W, 8 얼어붙은 설원 30W, 9 불타는 마을 30W,
-##     10 군주의 심연 30W).
+##  * 10 stage nodes exist with the correct names/mob counts from
+##    data/stages.json (1 푸른 초원 500개체, 2 바람의 계곡 700개체,
+##    3 이끼 고대 유적 900개체, 4 안개 낀 늪지대 1100개체,
+##    5 황금빛 사막 1300개체, 6 메마른 협곡 1500개체,
+##    7 잿빛 전장 1700개체, 8 얼어붙은 설원 1900개체,
+##    9 불타는 마을 2100개체, 10 군주의 심연 2300개체).
+##    Mob count = flood target 500 + 200*(n-1) (2026-12-03, user:
+##    preview shows mob count, not waves — the game is flood).
 ##  * Unlock state on a fresh save: only stage 1 unlocked (GameState +
 ##    node state text "잠김" on stages 2-10, not on stage 1); selecting a
 ##    locked stage SHOWS its preview (dimmed art, "잠김") but keeps
 ##    the launch disabled (2026-12-03); selecting stage 1 works.
 ##  * Top buttons (recipe / gallery / settings), preview panel
-##    (stage-1 art + name + waves), and the golden launch button
+##    (stage-1 art + name + mob count), and the golden launch button
 ##    ("출전") all exist. NOTE (2026-11-30, Steam): the Soul Bead
 ##    label and the ad button are gone with the beads/ads removal.
 ##  * World-map extras (ONLY when the new lobby is present — skipped,
@@ -30,26 +33,29 @@ extends Node
 ## The GameState save is snapshotted at start and restored on exit.
 
 const EXPECT: Array = [
-	["stage-1", "푸른 초원", 10],
-	["stage-2", "바람의 계곡", 15],
-	["stage-3", "이끼 고대 유적", 15],
-	["stage-4", "안개 낀 늪지대", 20],
-	["stage-5", "황금빛 사막", 20],
-	["stage-6", "메마른 협곡", 25],
-	["stage-7", "잿빛 전장", 25],
-	["stage-8", "얼어붙은 설원", 30],
-	["stage-9", "불타는 마을", 30],
-	["stage-10", "군주의 심연", 30],
+	["stage-1", "푸른 초원", 500],
+	["stage-2", "바람의 계곡", 700],
+	["stage-3", "이끼 고대 유적", 900],
+	["stage-4", "안개 낀 늪지대", 1100],
+	["stage-5", "황금빛 사막", 1300],
+	["stage-6", "메마른 협곡", 1500],
+	["stage-7", "잿빛 전장", 1700],
+	["stage-8", "얼어붙은 설원", 1900],
+	["stage-9", "불타는 마을", 2100],
+	["stage-10", "군주의 심연", 2300],
 ]
 
 ## Preview-panel overlay expectations (redesign 2026-11-26): per stage,
 ## [stage id, entrance count (from paths in stages.json), gimmick keyword].
+## Entrance counts updated 2026-12-03 (Ch.63): paths changed in the
+## Stage 2/3 flood rounds — S2 3, S3 2, S4 6, S5 3, S6 5, S9 4, S10 4.
+## S3 gimmick is "기믹 없음" — the old altar was removed in Round 55.
 const EXPECT_OVERLAY: Array = [
-	["stage-1", 1, "기믹 없음"], ["stage-2", 1, "기믹 없음"],
-	["stage-3", 1, "제단"], ["stage-4", 1, "기믹 없음"],
-	["stage-5", 2, "고지대"], ["stage-6", 2, "봉인"],
+	["stage-1", 1, "기믹 없음"], ["stage-2", 3, "기믹 없음"],
+	["stage-3", 2, "기믹 없음"], ["stage-4", 6, "기믹 없음"],
+	["stage-5", 3, "고지대"], ["stage-6", 5, "봉인"],
 	["stage-7", 2, "기믹 없음"], ["stage-8", 3, "서리"],
-	["stage-9", 3, "기믹 없음"], ["stage-10", 3, "기믹 없음"],
+	["stage-9", 4, "기믹 없음"], ["stage-10", 4, "기믹 없음"],
 ]
 
 ## Difficulty ratings (PROPOSAL — must match Lobby.STAGE_DIFFICULTY).
@@ -130,7 +136,10 @@ func _ready() -> void:
 		if s.is_empty():
 			continue
 		_check(str(s.get("name", "")) == str(e[1]), "%s name '%s' (got '%s')" % [str(e[0]), str(e[1]), str(s.get("name", ""))])
-		_check(int(s.get("totalWaves", 0)) == int(e[2]), "%s waves %d (got %d)" % [str(e[0]), int(e[2]), int(s.get("totalWaves", 0))])
+		# Mob count (2026-12-03): EXPECT's third column is the flood
+		# target 500 + 200*(n-1) — the count the preview shows.
+		var n: int = int(str(e[0]).trim_prefix("stage-"))
+		_check(500 + 200 * maxi(0, n - 1) == int(e[2]), "%s mob count %d matches flood target 500+200*(n-1)" % [str(e[0]), int(e[2])])
 
 	var packed: PackedScene = load("res://scenes/lobby.tscn")
 	_check(packed != null, "lobby scene loads")
@@ -164,18 +173,18 @@ func _run_checks() -> void:
 			continue
 		var text: String = _subtree_text(node)
 		_check(text.contains(str(e[1])), "%s node shows name '%s'" % [sid, str(e[1])])
-		# Island nodes show name + state badge only — no wave count on
-		# the island itself (same as the reference image: waves live in
-		# the preview panel, checked per-stage below).
+		# Island nodes show name + state badge only — no mob count on
+		# the island itself (same as the reference image: the mob
+		# count lives in the preview panel, checked per-stage below).
 		if sid == "stage-1":
 			_check(not text.contains("잠김"), "stage-1 node is NOT locked")
 		else:
 			_check(text.contains("잠김"), "%s node shows locked (잠김)" % sid)
 
-	# --- Waves per stage, via the preview panel: unlock everything
-	# temporarily, select each stage, check preview name + waves.
+	# --- Mob counts per stage, via the preview panel: unlock everything
+	# temporarily, select each stage, check preview name + mob count.
 	# Also checks the redesigned preview overlay (2026-11-26): drawn
-	# stars + difficulty label, waves / entrances / gimmick lines.
+	# stars + difficulty label, mob count / entrances / gimmick lines.
 	if lobby.has_method("_select_stage"):
 		_gs.cleared_stages = ["stage-1", "stage-2", "stage-3", "stage-4", "stage-5", "stage-6", "stage-7", "stage-8", "stage-9"]
 		var pv_n: Label = lobby.get("_preview_name")
@@ -193,10 +202,17 @@ func _run_checks() -> void:
 			# the ~0.31s fade before asserting the new content.
 			await get_tree().create_timer(0.45).timeout
 			_check(pv_n != null and str(pv_n.text).contains(str(e[1])), "preview name for %s is '%s'" % [str(e[0]), str(e[1])])
-			# No-wave pilot (2026-12-02, Ch.47): Stage 1 shows "~100기"
-			# instead of a wave count; other stages keep "%d웨이브".
-			var _want: String = "~100기" if str(e[0]) == "stage-1" else "%d웨이브" % int(e[2])
+			# Mob count (2026-12-03, user): the preview shows
+			# "%d개체" (flood target 500 + 200*(n-1)), not waves.
+			var _want: String = "%d개체" % int(e[2])
 			_check(pv_i != null and str(pv_i.text).contains(_want), "preview info for %s shows '%s'" % [str(e[0]), _want])
+			_check(pv_i != null and not str(pv_i.text).contains("웨이브"), "preview info for %s has no wave text" % str(e[0]))
+			# Overlay count line (first line) must not say waves either.
+			# The gimmick line below it may still mention waves (S8
+			# frost "5웨이브마다" is a mechanic description, accurate
+			# while S8 is classic — see GDD Ch.63).
+			var _ov_first: String = str(pv_ov.text).split("\n")[0] if pv_ov != null else ""
+			_check(not _ov_first.contains("웨이브"), "preview overlay count line for %s has no wave text" % str(e[0]))
 			_check(pv_ov != null and str(pv_ov.text).contains("입구 %d개" % int(eo[1])), "preview overlay for %s shows '입구 %d개'" % [str(e[0]), int(eo[1])])
 			_check(pv_ov != null and str(pv_ov.text).contains(str(eo[2])), "preview overlay for %s shows gimmick '%s'" % [str(e[0]), str(eo[2])])
 			_check(pv_stars != null and int(pv_stars.get("stars")) == int(ed[0]), "preview stars for %s is %d" % [str(e[0]), int(ed[0])])
@@ -276,7 +292,7 @@ func _run_checks() -> void:
 	var pv_info: Label = lobby.get("_preview_info")
 	var pv_art: TextureRect = lobby.get("_preview_art")
 	_check(pv_name != null and str(pv_name.text).contains("푸른 초원"), "preview name shows stage 1 (푸른 초원)")
-	_check(pv_info != null and str(pv_info.text).contains("~100기"), "preview info shows ~100기 (no-wave stage 1)")
+	_check(pv_info != null and str(pv_info.text).contains("500개체"), "preview info shows 500개체 (mob count, stage 1)")
 	_check(pv_art != null, "preview art node exists")
 	_check(pv_art != null and pv_art.texture != null, "preview art texture loads (stage-1 concept or bg art)")
 	var pv_path: String = str(pv_art.texture.resource_path) if pv_art != null and pv_art.texture != null else "none"
@@ -285,7 +301,7 @@ func _run_checks() -> void:
 	_check(pv_path.contains("bg-stage1.webp") or pv_path.contains("concept-stage1.webp"), "preview art is concept- or bg-stage1.webp (got %s)" % pv_path)
 	_check(pv_art != null and pv_art.stretch_mode == TextureRect.STRETCH_KEEP_ASPECT_COVERED, "preview art is cover-fit (no letterboxing)")
 	var pv_ov2: Label = lobby.get("_preview_overlay_info")
-	_check(pv_ov2 != null and str(pv_ov2.text).contains("~100기") and str(pv_ov2.text).contains("입구 1개"), "preview overlay shows mob count + entrances (got '%s')" % str(pv_ov2.text if pv_ov2 != null else "none"))
+	_check(pv_ov2 != null and str(pv_ov2.text).contains("500개체") and str(pv_ov2.text).contains("입구 1개"), "preview overlay shows mob count + entrances (got '%s')" % str(pv_ov2.text if pv_ov2 != null else "none"))
 
 	# --- Island + UI art textures all load.
 	var card_art: Dictionary = lobby.get("_card_art")
@@ -581,7 +597,7 @@ func _run_frame_checks(lobby: Control) -> void:
 		_check(psb is StyleBoxTexture, "frame: panel background is a gradient StyleBoxTexture, not the navy flat stylebox")
 		var pv_info: Label = lobby.get("_preview_info")
 		if pv_info != null:
-			_check(pv_info.get_theme_color("font_color") == DesignTokens.TEXT_PRIMARY, "frame: waves line is cream (readable on the warm brown)")
+			_check(pv_info.get_theme_color("font_color") == DesignTokens.TEXT_PRIMARY, "frame: mob-count line is cream (readable on the warm brown)")
 	if launch_btn != null and launch_frame != null:
 		_check(launch_btn.get_index() > launch_frame.get_index(), "frame: launch button is above the plaque (text never covered)")
 
@@ -695,7 +711,7 @@ func _run_frame_checks(lobby: Control) -> void:
 
 
 ## Info chip position (final lobby change 2026-11-26): the chip
-## (stars + difficulty + waves/entrances/gimmick) is centered in
+## (stars + difficulty + mob count/entrances/gimmick) is centered in
 ## the 320px preview panel DIRECTLY ABOVE the stage name banner,
 ## between the art and the banner — never overlaying the art. The
 ## art is fully uncovered; the chip fits the panel width; nothing

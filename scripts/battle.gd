@@ -81,8 +81,7 @@ var wave_time: float = 0.0 # combat clock since the flood started (Flutter _wave
 ## dropped, final boss appended last). Stage totals (2026-12-03,
 ## user: +200 mobs per stage): S1 500, S2 700, ... S10 2300
 ## (see _flood_target_total).
-const FLOOD_BURST_SIZE := 10 # PREVIEW ONLY (2026-12-02, user feedback): mobs per burst — was 4; the flood pours in groups, never single-file
-const FLOOD_LANES: Array[float] = [-1.7, -0.85, 0.0, 0.85, 1.7] # lateral lanes across the WIDER pilot ribbon (half-width 1.9)
+const FLOOD_SPAWN_INTERVAL := 0.05 # (2026-12-03, Ch.69, user): one mob every 0.05s, individually — no bursts, no lines. 500 mobs take 25s to pour in at 20/s (same inflow as the old 10/0.5s bursts, but 1-by-1). Kept as ONE constant so the interval is easy to tune later — the user will try 0.05s first and may lower it further. Entrance is wide, so each mob spawns at a random lateral position across the full entrance width.
 ## STAGE-2 WIDE ROAD (2026-12-03, user: every mob road must be
 ## 3+ cells wide — was: only the first 5 cells of each entrance
 ## flared, then the road narrowed back to 1 cell). The 1.9 ribbon
@@ -104,7 +103,6 @@ const FLOOD_LANES: Array[float] = [-1.7, -0.85, 0.0, 0.85, 1.7] # lateral lanes 
 ## constant names are kept so the stage-2 probes keep passing.
 const S2_LANE_FLARE_MAX := 2.4 # mob-center lateral max on S2 (whole route, was: mouth only)
 const S2_RIBBON_FLARE_HALF_W := 2.9 # S2 ribbon half-width (whole route, was: mouth only)
-const S2_FLOOD_LANES: Array[float] = [-2.4, -1.2, 0.0, 1.2, 2.4]
 ## STAGE-1 PILOT size/width tuning (2026-12-02, user final spec):
 ##  * map 16x17 (2026-12-02, user: "too long, shorten by ~1/3 and
 ##    make the whole map a bit bigger/wider" — was 10x26; length
@@ -129,9 +127,16 @@ const FLOOD_RIBBON_HALF_W := 1.9 # PREVIEW ONLY (2026-12-02, user feedback): pat
 ## flat pads (pad_top_y returns 0 there).
 const PAD_HILL_TOP_Y := 0.5
 const PAD_TALL_TOP_Y := 0.85
-const FLOOD_BOSS_DELAY := 3.0 # seconds after the last mob burst before the final boss walks in
+const FLOOD_BOSS_DELAY := 3.0 # seconds after the last mob before the final boss walks in
 const CHOKE_FROM_FRAC := 0.55 # choke window along the main path (ribbon narrows + lanes converge here)
 const CHOKE_TO_FRAC := 0.70
+## Separation (2026-12-03, Ch.69, user: fluid individual movement):
+## neighbours closer than SEP_DIST push apart laterally. Spatial
+## hash cell size + max lateral push (world units). O(n) via the
+## grid — safe at 500-2300 mobs.
+const SEP_DIST: float = 0.9
+const SEP_CELL: float = 2.0
+const SEP_MAX_PUSH: float = 0.9
 ## Flood stages (2026-12-02 pilot, 2026-12-03 round 50: stage-2
 ## joins, Ch.55: stage-3 joins): the no-wave flood runs on
 ## stages 1-3. Stages 4-10 keep the old wave combat and their
@@ -150,8 +155,13 @@ var _flat_pads: bool = true
 ## S1 pilot flood tuning — PREVIEW ONLY (2026-12-02, user feedback):
 ##  * 500 mobs (was ~100): the queue cycles the wave-def mix to
 ##    reach the target (S1 defs hold 185 non-boss).
-##  * bursts every 0.5s (was 3.0s), 10 mobs each — 50 bursts, the
-##    whole flood is out in ~25s; inflow 20/s, "pouring in like crazy".
+##  * Ch.69 (2026-12-03, user): ONE mob every 0.05s, individually
+##    (was bursts of 10 every 0.5s — 50 bursts, the whole flood out
+##    in ~25s at 20/s). Now still ~25s at 20/s, but 1-by-1 — the
+##    user tried 0.2s, then 0.1s, and settled on 0.05s first to keep
+##    the flood feeling, and may lower it further. Each spawn picks
+##    a random lateral position across the full entrance width and
+##    the mob order is shuffled, so nothing arrives in a line.
 ##  * S1 flood speed x1.2 (was x0.7 tutorial pace) — the whole field
 ##    moves faster; boss x0.5 (was x0.35).
 ##  * progress HP scale caps at wave 3 (x1.19), boss included
@@ -160,7 +170,6 @@ var _flat_pads: bool = true
 ##    walk speed, because towers cover only ~58% of the path).
 ##    At cap 4 the upgraded test field still leaked out at t=79
 ##    (70 kills).
-var _flood_burst_interval: float = 0.5
 const FLOOD_SCALE_CAP_WAVE := 3.0
 const FLOOD_SPEED_MULT := 1.2 # PREVIEW ONLY: flood mobs move x1.2 (was x0.7 tutorial pace)
 const FLOOD_BOSS_SPEED_MULT := 1.2 # = FLOOD_SPEED_MULT (2026-12-03, user: "보스 이동속도 일반몹이랑 동일하게 하라고 했는데, 왜 이렇게 느려?" — the boss spawned last and alone at 1.0 while the flood ran at 1.2, so it trailed behind by itself; at 1.2 it runs at the flood pace and catches the flood tail instead of trailing alone. Was 1.0, and 0.5 before that on top of the boss def's own 0.5 moveSpeed, so the boss crawled at ~1/4 flood speed; def moveSpeed is 1.0 now)
@@ -224,7 +233,9 @@ var gold: int = 0 # mirror of GameState.gold (single source: GameState)
 ## is the TOTAL (all runs); _run_gold_earned is this run only.
 var _run_gold_earned: int = 0
 var _run_evo_stones_earned: int = 0
-var _run_enhance_stones_earned: int = 0
+# (2026-12-03 currency cleanup: _run_enhance_stones_earned deleted —
+# the game-over screen no longer shows 강화석; enhance_stones itself
+# still accrues silently on boss kills.)
 var evolution_stones: int = SkillTreeData.STARTING_EVOLUTION_STONES # mirror of GameState.evolution_stones
 var _build_closed: bool = false # true once the start button is pressed; build never reopens
 var _skill_nodes: Dictionary = {} # tower id -> {name, tier, line, side, middle_track}
@@ -316,9 +327,8 @@ var _stream_sparkles: Array = [] # {t, offset, speed, phase} along the stream sp
 var _stream_mm: MultiMesh = null
 var _stream_pts: Array = [] # sampled Catmull-Rom stream centerline (Vector3)
 
-# HUD refs
-var _mana_label: Label = null
-var _enhance_label: Label = null # 강화석 count (boss-kill currency)
+# HUD refs (2026-12-03 currency cleanup: _mana_label/_enhance_label
+# deleted — HUD shows 금화·진화석 only; see _make_hud_label block)
 var _gold_label: Label = null # 금화 (skill-tree meta currency)
 var _evo_label: Label = null # 진화석 (skill-tree unlock currency)
 var _wave_label: Label = null
@@ -398,8 +408,8 @@ var _build_hover_id: String = "" # tower id under the mouse (hover brighten)
 var _select_panel: PanelContainer = null
 var _select_name: Label = null
 var _select_stats: Label = null
-var _enhance_button: Button = null # 강화: +10% damage per level, max +5, costs 1 강화석
-var _sell_button: Button = null # field sell button (label carries the refund)
+# (2026-12-03 currency cleanup: _enhance_button/_sell_button deleted —
+# the tower panel is info-only now; upgrades live in the lobby tree.)
 var _enemy_panel: PanelContainer = null # mob info panel (2026-12-03): right side, same spot as _select_panel — the two are mutually exclusive
 var _enemy_name: Label = null
 var _enemy_stats: Label = null
@@ -3052,20 +3062,19 @@ func _build_hud() -> void:
 	gear_clear.custom_minimum_size = Vector2(76, 1)
 	gear_clear.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_left.add_child(gear_clear)
-	_mana_label = _make_hud_label()
-	_mana_label.add_theme_color_override("font_color", DesignTokens.MANA)
+	# 마력석/강화석 display removed 2026-12-03 (currency cleanup):
+	# neither is spent anywhere in battle anymore — gold and
+	# 진화석 are the only currencies. The variables still
+	# accumulate (mana / enhance_stones) and save, but no longer
+	# show — same precedent as the ether removal 2026-12-02.
 	# Ether display removed 2026-12-02 (Lucky Defense): the merchant is
 	# gone, so ether has nowhere to be spent; the variable still
 	# accumulates (etherReward) and saves, but no longer shows.
-	_enhance_label = _make_hud_label()
-	_enhance_label.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
 	_gold_label = _make_hud_label()
 	_gold_label.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
 	_evo_label = _make_hud_label()
 	_evo_label.add_theme_color_override("font_color", DesignTokens.ETHER)
 	_wave_label = _make_hud_label()
-	top_left.add_child(_mana_label)
-	top_left.add_child(_enhance_label)
 	top_left.add_child(_gold_label)
 	top_left.add_child(_evo_label)
 	top_left.add_child(_wave_label)
@@ -3274,17 +3283,11 @@ func _build_hud() -> void:
 	_select_stats.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
 	_select_stats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sel_box.add_child(_select_stats)
-	# (Lucky Defense, 2026-12-02) No fusion anymore — the panel goes
-	# straight from the stats to 강화 / 판매. (Actives removed
+	# (Lucky Defense, 2026-12-02) No fusion anymore — the panel is
+	# info-only now (2026-12-03 currency cleanup): tower upgrades
+	# live in the lobby skill tree, and selling is gone, so the
+	# panel shows name + stats and nothing else. (Actives removed
 	# 2026-12-03, user: "이젠 필요없어".)
-	# 강화 button — 1 강화석 for +1 level (+10% damage, max +5).
-	# Label/disabled state refresh in _refresh_selection.
-	_enhance_button = _make_button("강화", true)
-	_enhance_button.pressed.connect(_on_enhance_pressed)
-	sel_box.add_child(_enhance_button)
-	_sell_button = _make_button("판매 (+%d 마력석)" % _sell_refund())
-	_sell_button.pressed.connect(_on_sell_pressed)
-	sel_box.add_child(_sell_button)
 	var close_btn: Button = _make_button("닫기")
 	close_btn.pressed.connect(_deselect)
 	sel_box.add_child(close_btn)
@@ -3605,18 +3608,6 @@ func _apply_hp_bar_setting() -> void:
 			e.set_hp_bar_visible(show)
 
 
-## Field-sell refund rule (balance.json "sellRefund": 10) — FLAT +10
-## 마력석 per tower, NO tier/level scaling: _on_sell_pressed adds
-## exactly sellRefund whatever the tower is. Selling a tower frees
-## its capacity slot (capacity counts field towers).
-## (balance.json itself is owned by the difficulty worker — this only
-## reads the value, and the sell-button label follows it.)
-func _sell_refund() -> int:
-	if data == null:
-		return 10
-	return int(data.balance.get("sellRefund", 10))
-
-
 ## Selection-panel geometry: width 30% of the viewport (clamped
 ## 320-460px), height 66% (clamped 300-620px), anchored to the right
 ## edge with a 12px margin — fully inside the viewport at any size.
@@ -3647,11 +3638,8 @@ func _layout_enemy_panel() -> void:
 
 
 func _update_hud() -> void:
-	if _mana_label == null:
+	if _gold_label == null:
 		return
-	_mana_label.text = "마력석 %d" % mana
-	if _enhance_label != null:
-		_enhance_label.text = "강화석 %d" % enhance_stones
 	if _gold_label != null:
 		_gold_label.text = "금화 %d" % gold
 	if _evo_label != null:
@@ -3779,6 +3767,7 @@ func _process(delta: float) -> void:
 		_update_hud()
 	elif phase == "fighting":
 		_tick_spawns(delta)
+		_tick_separation(delta)
 		_tick_combat(delta)
 		_update_hud()
 		if spawn_events.is_empty() and enemies.is_empty():
@@ -3950,6 +3939,56 @@ func _tick_spawns(delta: float) -> void:
 	if _is_flood_stage and stage.get("modifiers", []).has("frostDebuff") and not _frost_rerolled and _flood_total > 0 and _flood_spawned * 2 >= _flood_total:
 		_frost_rerolled = true
 		_roll_frost_debuff()
+
+
+## Separation (2026-12-03, Ch.69, user: fluid individual movement):
+## a spatial hash over live enemies; each mob is pushed laterally
+## away from neighbours closer than SEP_DIST. Battle writes the
+## smoothed world-XZ push into enemy.sep_push; Enemy projects it
+## onto its travel perpendicular inside the road clamp, so the push
+## can never shove a mob off the road. O(n) via the grid — safe at
+## 500-2300 mobs. Bosses are skipped (they walk alone). Runs for
+## flood AND classic stages (shared movement code).
+func _tick_separation(delta: float) -> void:
+	var grid: Dictionary = {}
+	for e in enemies:
+		if e == null or not is_instance_valid(e) or not e.alive:
+			continue
+		if bool(e.def.get("isBoss", false)):
+			continue
+		var p: Vector3 = e.global_position
+		var key: Vector2i = Vector2i(int(floor(p.x / SEP_CELL)), int(floor(p.z / SEP_CELL)))
+		if not grid.has(key):
+			grid[key] = []
+		(grid[key] as Array).append(e)
+	if grid.is_empty():
+		return
+	var smooth: float = clampf(delta * 5.0, 0.0, 1.0)
+	for e in enemies:
+		if e == null or not is_instance_valid(e) or not e.alive:
+			continue
+		if bool(e.def.get("isBoss", false)):
+			e.sep_push = e.sep_push.lerp(Vector2.ZERO, smooth)
+			continue
+		var p: Vector3 = e.global_position
+		var cx: int = int(floor(p.x / SEP_CELL))
+		var cz: int = int(floor(p.z / SEP_CELL))
+		var push: Vector2 = Vector2.ZERO
+		for ox in range(-1, 2):
+			for oz in range(-1, 2):
+				var cell: Array = grid.get(Vector2i(cx + ox, cz + oz), [])
+				for nb in cell:
+					if nb == e:
+						continue
+					var d: Vector2 = Vector2(p.x - nb.global_position.x, p.z - nb.global_position.z)
+					var dist: float = d.length()
+					if dist <= 0.01 or dist >= SEP_DIST:
+						continue
+					push += d / dist * (1.0 - dist / SEP_DIST)
+		if push.length() > 1.0:
+			push = push.normalized()
+		push *= SEP_MAX_PUSH
+		e.sep_push = e.sep_push.lerp(push, smooth)
 
 
 ## Flood spawn: lane + hp/speed scales come from the flood event
@@ -4360,10 +4399,15 @@ func _flood_target_total(stage_n: int, nonboss_total: int) -> int:
 ##  * mid bosses are DROPPED (never spawned, never grant stones).
 ##  * the final boss (highest waveIndex boss def) is appended
 ##    LAST, alone, after a short delay.
-##  * spawns are scheduled in bursts of FLOOD_BURST_SIZE every
-##    FLOOD_BURST_INTERVAL seconds, spread over FLOOD_LANES and
-##    split across entrances (same 60:40 / 50:30:20 shares as the
-##    old wave split; secondary entrances start 2.5s late).
+##  * Ch.69 (2026-12-03, user): spawns are ONE mob every 0.05s,
+##    individually — no bursts, because a burst IS a line. The mob
+##    order is shuffled (no weak-first runs of one type), each spawn
+##    picks a random lateral position across the full entrance
+##    width, and entrances take exact shares (same 60:40 / 50:30:20
+##    shares as the old wave split; secondary entrances start 2.5s
+##    late). 500 mobs take ~25s at 20/s (same inflow as the old
+##    bursts, but 1-by-1). Interval is one constant
+##    (FLOOD_SPAWN_INTERVAL) so it is easy to tune later.
 func _build_flood_queue() -> void:
 	spawn_events.clear()
 	var stage_id: String = str(stage.get("id", "stage-1"))
@@ -4417,29 +4461,39 @@ func _build_flood_queue() -> void:
 			sampled.append(base[sampled.size() % base.size()])
 	_flood_total = sampled.size()
 	var n_paths: int = maxi(1, path_worlds.size())
-	var burst_n: int = 0
-	for j in range(sampled.size()):
-		if j % FLOOD_BURST_SIZE == 0:
-			burst_n += 1
-	var bi: int = 0
-	var idx: int = 0
-	while idx < sampled.size():
-		var group_ids: Array = sampled.slice(idx, mini(idx + FLOOD_BURST_SIZE, sampled.size()))
-		var t_base: float = float(bi) * _flood_burst_interval
-		var shares: Array = _split_spawn_count(group_ids.size(), n_paths) if n_paths > 1 else [group_ids.size()]
-		var gi: int = 0
-		for pi in range(n_paths):
-			var share: int = int(shares[pi]) if pi < shares.size() else 0
-			var pdelay: float = 0.0 if pi == 0 else SECONDARY_SPAWN_DELAY
-			for k in range(share):
-				var eid2: String = str(group_ids[gi])
-				gi += 1
-				var prog: float = float(idx + gi - 1) / float(maxi(1, sampled.size()))
-				var sc: Vector2 = _flood_scale_at(prog)
-				var lanes: Array = S2_FLOOD_LANES if _wide_road_stage else FLOOD_LANES
-				spawn_events.append({"time": t_base + pdelay, "enemyId": eid2, "pathIdx": pi, "lane": float(lanes[(idx + gi - 1) % lanes.size()]), "hpScale": sc.x, "speedScale": sc.y})
-		idx += group_ids.size()
-		bi += 1
+	# Individual spawns (2026-12-03, Ch.69, user: "한줄씩 나오는거
+	# 자체가 문제" — a burst IS a line, so bursts are gone): the
+	# mob order is shuffled (no more weak-first runs of one type),
+	# entrances are assigned in exact shares then shuffled too, and
+	# each mob spawns ALONE every FLOOD_SPAWN_INTERVAL (0.05s) at a
+	# random lateral position across the full entrance width.
+	# 500 mobs take ~25s at 20/s (same inflow as the old bursts).
+	for i in range(sampled.size() - 1, 0, -1):
+		var j: int = randi_range(0, i)
+		var tmp = sampled[i]
+		sampled[i] = sampled[j]
+		sampled[j] = tmp
+	var shares_total: Array = _split_spawn_count(sampled.size(), n_paths) if n_paths > 1 else [sampled.size()]
+	var path_list: Array = []
+	for pi in range(n_paths):
+		var share: int = int(shares_total[pi]) if pi < shares_total.size() else 0
+		for k in range(share):
+			path_list.append(pi)
+	for i in range(path_list.size() - 1, 0, -1):
+		var j2: int = randi_range(0, i)
+		var tmp2 = path_list[i]
+		path_list[i] = path_list[j2]
+		path_list[j2] = tmp2
+	var max_lane: float = S2_LANE_FLARE_MAX if _wide_road_stage else 1.2
+	var last_t: float = 0.0
+	for i in range(sampled.size()):
+		var pi: int = int(path_list[i]) if i < path_list.size() else 0
+		var pdelay: float = 0.0 if pi == 0 else SECONDARY_SPAWN_DELAY
+		var t_spawn: float = float(i) * FLOOD_SPAWN_INTERVAL + pdelay
+		last_t = maxf(last_t, t_spawn)
+		var prog: float = float(i) / float(maxi(1, sampled.size()))
+		var sc: Vector2 = _flood_scale_at(prog)
+		spawn_events.append({"time": t_spawn, "enemyId": str(sampled[i]), "pathIdx": pi, "lane": randf_range(-max_lane, max_lane), "hpScale": sc.x, "speedScale": sc.y})
 	# Final boss: LAST, alone, on the main entrance — kept as the
 	# stage finale (2026-12-02 decision: the user asked captains/
 	# bosses to come mixed in AND at the same speed, but the final
@@ -4450,7 +4504,6 @@ func _build_flood_queue() -> void:
 	# Elites (대장) ARE mixed into the flood on every stage now.
 	if not _final_boss_id.is_empty():
 		var boss_sc: Vector2 = _flood_scale_at(1.0) # capped like the flood (x1.19): a T1 field cannot kill the full-scale boss (x2.17, ~1955 HP) inside one walk
-		var last_t: float = float(maxi(0, burst_n - 1)) * _flood_burst_interval
 		spawn_events.append({"time": last_t + FLOOD_BOSS_DELAY, "enemyId": _final_boss_id, "pathIdx": 0, "lane": 0.0, "hpScale": boss_sc.x, "speedScale": boss_sc.y * FLOOD_BOSS_SPEED_MULT})
 	spawn_events.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["time"]) < float(b["time"]))
 
@@ -4532,7 +4585,7 @@ func _wave_cleared() -> void:
 			res_mana += int(t.def.get("resourcePerWave", 0))
 	if res_mana > 0:
 		mana += res_mana
-		_show_message("웨이브 자원 +%d 마력석" % res_mana)
+		# 2026-12-03 currency cleanup: 마력석 still accrues, no message.
 	var bonus: int = int(data.balance.get("clearBonusBase", 14)) + int(data.balance.get("clearBonusPerWave", 2)) * wave_index
 	mana += bonus
 	sound.play("wave_clear")
@@ -4545,7 +4598,7 @@ func _wave_cleared() -> void:
 		var stone_txt2: String = " · 진화석 +1" if _grant_stage_evo_stone() else ""
 		var stars2: int = _compute_stars()
 		var clear_title2: String = "완벽한 클리어!" if stars2 >= 3 else "스테이지 클리어!"
-		_show_overlay(true, clear_title2, "%d웨이브를 모두 막아냈습니다. 보너스 +%d 마력석%s" % [int(stage.get("totalWaves", 10)), bonus, stone_txt2], stars2)
+		_show_overlay(true, clear_title2, "%d웨이브를 모두 막아냈습니다.%s" % [int(stage.get("totalWaves", 10)), stone_txt2], stars2)
 		# Carryover REMOVED (2026-12-02, global): the clear only
 		# records the unlock — no field/mana/ether is carried.
 		# (Ch.59: the star count rides along — 2/3 stars unlock.)
@@ -4554,7 +4607,7 @@ func _wave_cleared() -> void:
 	else:
 		phase = "prep"
 		prep_time_left = 0.0 # ready between waves (no timer)
-		_show_message("웨이브 %d 클리어! 보너스 +%d 마력석" % [wave_index, bonus])
+		_show_message("웨이브 %d 클리어!" % wave_index)
 	_update_hud()
 
 
@@ -4647,13 +4700,10 @@ func _on_enemy_died(enemy: Enemy) -> void:
 			if wave_index >= int(stage.get("totalWaves", 10)):
 				_final_boss_dead = true
 		if stones > 0:
+			# 2026-12-03 currency cleanup: 강화석 still accrues
+			# silently on boss kills (variable + save kept), but
+			# is never displayed — no message, no game-over line.
 			enhance_stones += stones
-			# Run counter (game-over screen): 강화석 earned this
-			# run. 강화석 is the run-local combat currency (spent
-			# on in-battle enhancements, NOT saved); 진화석 is the
-			# saved lobby currency and comes from the clear only.
-			_run_enhance_stones_earned += stones
-			_show_message("보스 처치! 강화석 +%d" % stones)
 	sound.play_death(bool(enemy.def.get("isBoss", false)), bool(enemy.def.get("flying", false)), str(enemy.def.get("archetype", "basic")))
 	_spawn_hit_effect(enemy.global_position + Vector3(0, 0.6, 0), DesignTokens.BRASS_LIGHT, 1.0 if not bool(enemy.def.get("isBoss", false)) else 2.2)
 	# Split trait: spawn 2 basic slimes at the same path position.
@@ -4687,11 +4737,12 @@ func _on_enemy_died(enemy: Enemy) -> void:
 ## explicit save_game() call as a belt-and-braces (e.g. if a
 ## future change batches saves), then shows the result screen with
 ## THIS RUN's rewards only (non-zero lines only): "게임결과 실패"
-## + "얻은 금화: N" + "얻은 진화석: N" + "얻은 강화석: N". The
+## + "얻은 금화: N" + "얻은 진화석: N". The
 ## numbers come from the run counters, which count exactly what
 ## was banked — the screen and the lobby save agree by
-## construction. 강화석 is the run-local combat currency (not
-## saved); it is shown as "earned this run" only.
+## construction. (2026-12-03 currency cleanup: the old
+## "얻은 강화석: N" line is gone — 강화석 still accrues silently
+## on boss kills but is never displayed.)
 func _show_game_over(reason: String) -> void:
 	phase = "lost"
 	sound.play("stage_fail")
@@ -4706,8 +4757,6 @@ func _show_game_over(reason: String) -> void:
 		lines.append("얻은 금화: %d" % _run_gold_earned)
 	if _run_evo_stones_earned > 0:
 		lines.append("얻은 진화석: %d" % _run_evo_stones_earned)
-	if _run_enhance_stones_earned > 0:
-		lines.append("얻은 강화석: %d" % _run_enhance_stones_earned)
 	_show_overlay(false, "게임결과 실패", "\n".join(lines), 1)
 
 
@@ -5272,7 +5321,7 @@ func _note_direct_kill(tower_def: Dictionary, victim: Enemy) -> void:
 	var n: int = int(_kill_resource.get(tid, 0)) + 1
 	if n >= every:
 		mana += amount
-		_show_message("%s: 처치 보상 +%d 마력석" % [str(tower_def.get("name", tid)), amount])
+		# 2026-12-03 currency cleanup: 마력석 still accrues, no message.
 		n -= every
 		_update_hud()
 	_kill_resource[tid] = n
@@ -5501,12 +5550,12 @@ func _tower_stats_text(tdef: Dictionary, enh_lv: int) -> String:
 		lines.append(mline)
 	if float(tdef.get("executeHpPct", 0.0)) > 0.0:
 		lines.append("체력 %s%% 이하 일반몹 즉사" % _fmt_num(float(tdef.get("executeHpPct", 0.0))))
-	if int(tdef.get("killResourceEvery", 0)) > 0:
-		lines.append("처치 %d기당 마력석 +%d" % [int(tdef.get("killResourceEvery", 0)), int(tdef.get("killResourceAmount", 0))])
+	# 2026-12-03 currency cleanup: the "처치 N기당 마력석 +N" tooltip
+	# line is gone (the grant in _note_direct_kill is untouched).
 	if float(tdef.get("selfAccelPct", 0.0)) > 0.0:
 		lines.append("타격당 공속 +%s%% (최대 +%s%%)" % [_fmt_num(float(tdef.get("selfAccelPct", 0.0))), _fmt_num(float(tdef.get("selfAccelMax", 0.0)))])
-	if int(tdef.get("resourcePerWave", 0)) > 0:
-		lines.append("웨이브당 마력석 +%d" % int(tdef.get("resourcePerWave", 0)))
+	# 2026-12-03 currency cleanup: the "웨이브당 마력석 +N" tooltip
+	# line is gone (the grant in _wave_cleared is untouched).
 	if float(tdef.get("slowAuraPct", 0.0)) > 0.0:
 		lines.append("상시 적 이속 -%d%% 오라 (반경 %s칸)" % [int(round(float(tdef.get("slowAuraPct", 0.0)))), aura_r])
 	var skill_note2: String = _skill_bonus_text(tdef)
@@ -5817,8 +5866,9 @@ func _build_card_stylebox(selected: bool, exhausted: bool) -> StyleBoxFlat:
 
 
 ## Render the build list into the bottom bar (same mini gallery card
-## format as the old bench: gold frame + illustration + name + a
-## "남은 N기" / "최대 도달" line). Hidden once build closes.
+## format as the old bench: gold frame + illustration + name + an
+## "X<n>" remaining-count line, X = max units minus built units.
+## Hidden once build closes.
 func _refresh_build_list() -> void:
 	if _build_box == null:
 		return
@@ -5873,23 +5923,11 @@ func _refresh_build_list() -> void:
 			preview.set_anchors_preset(Control.PRESET_CENTER)
 			preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			img_box.add_child(preview)
-		# Hotkey hint (1-0, same as the old bench hotkeys).
-		if i < 10:
-			var hint := Label.new()
-			hint.text = str(i + 1) if i < 9 else "0"
-			hint.add_theme_font_override("font", FONT_KR_BOLD)
-			hint.add_theme_font_size_override("font_size", 12)
-			hint.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
-			hint.add_theme_constant_override("outline_size", 4)
-			hint.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
-			hint.anchor_left = 0.0
-			hint.anchor_right = 0.0
-			hint.offset_left = 5.0
-			hint.offset_right = 25.0
-			hint.offset_top = 1.0
-			hint.offset_bottom = 18.0
-			hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			img_box.add_child(hint)
+		# Hotkey hint REMOVED (2026-12-03, user — the 1-0 number on the
+		# card looked meaningless). The 1-0 keys still select cards
+		# (_unhandled_key_input / _hotkey_place); only the on-card
+		# number is gone. Remaining buildable count is shown as
+		# "X<n>" on the count line below the name instead.
 		var name_l := _make_label()
 		name_l.add_theme_font_override("font", FONT_KR_BOLD)
 		name_l.add_theme_font_size_override("font_size", _fit_card_font_size(FONT_KR_BOLD, str(tdef.get("name", "?")), 12, 10, 84.0))
@@ -5899,12 +5937,16 @@ func _refresh_build_list() -> void:
 		name_l.text = str(tdef.get("name", "?"))
 		vbox.add_child(name_l)
 		var count_l := _make_label()
-		count_l.add_theme_font_override("font", FONT_KR)
-		count_l.add_theme_font_size_override("font_size", 10)
+		count_l.add_theme_font_override("font", FONT_KR_BOLD)
+		count_l.add_theme_font_size_override("font_size", 12)
 		count_l.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT if remaining > 0 else DesignTokens.TEXT_SECONDARY)
 		count_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		count_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		count_l.text = "남은 %d기" % remaining if remaining > 0 else "최대 도달"
+		# Remaining buildable count as "X<n>" (2026-12-03, user):
+		# max units (개체수) minus already-built units. "X0" at
+		# capacity — the card is dimmed (exhausted stylebox) and
+		# pressing it refuses with "최대 수량에 도달했습니다".
+		count_l.text = "X%d" % remaining
 		vbox.add_child(count_l)
 		_build_box.add_child(item)
 	if _build_list.is_empty():
@@ -6114,14 +6156,10 @@ func _refresh_enemy_info() -> void:
 	var traits: Array = _enemy_trait_labels(enemy)
 	if not traits.is_empty():
 		lines.append("특성: " + " · ".join(traits))
-	# Rewards: gold (same rule as _on_enemy_died) + mana stones.
+	# Rewards: gold only (2026-12-03 currency cleanup — the old
+	# "· 마력석 N · 강화석 N" tail is gone; reward/stoneDrop data
+	# fields are untouched, the values just aren't displayed).
 	var reward_line: String = "처치 보상: 골드 %d" % _enemy_gold(enemy)
-	var mana: int = int(def.get("reward", 0))
-	if mana > 0:
-		reward_line += " · 마력석 %d" % mana
-	var stones: int = int(def.get("stoneDrop", 0))
-	if stones > 0:
-		reward_line += " · 강화석 %d" % stones
 	lines.append(reward_line)
 	if bool(def.get("isBoss", false)):
 		lines.append("보스 — 핵에 도달하면 생명 -1, 보스가 도망가면 2성 클리어")
@@ -6129,13 +6167,9 @@ func _refresh_enemy_info() -> void:
 func _refresh_selection() -> void:
 	if selected_tower == null or _select_name == null:
 		return
-	# Field mode: no 배치하기 button, and the sell label carries the
-	# live refund (follows balance.json if it ever changes).
-	if _sell_button != null:
-		_sell_button.text = "판매 (+%d 마력석)" % _sell_refund()
 	var tdef: Dictionary = selected_tower.def
 	var enh_lv: int = int(selected_tower.enhance_level)
-	_select_name.text = "%s (%s)%s" % [str(tdef.get("name", "?")), DesignTokens.grade_name(tdef), (" 강화 +%d" % enh_lv) if enh_lv > 0 else ""]
+	_select_name.text = "%s (%s)" % [str(tdef.get("name", "?")), DesignTokens.grade_name(tdef)]
 	_select_name.add_theme_color_override("font_color", DesignTokens.grade_color_for(tdef))
 	_select_stats.text = _tower_stats_text(tdef, enh_lv)
 	# M4 gimmick note for the selected tower's cell.
@@ -6151,73 +6185,11 @@ func _refresh_selection() -> void:
 		gimmick_note += "\n혹한: 공격속도 −40%"
 	if gimmick_note != "":
 		_select_stats.text += gimmick_note
-	# 강화 button: attack towers only (support towers deal no damage,
-	# so +10% damage would do nothing); disabled without a stone or
-	# at max level.
-	if _enhance_button != null:
-		var enh: Dictionary = data.balance.get("enhance", {})
-		var max_level: int = int(enh.get("maxLevel", 5))
-		var is_support: bool = str(tdef.get("damageType", "")) == "none"
-		_enhance_button.visible = not is_support
-		if is_support:
-			pass
-		elif enh_lv >= max_level:
-			_enhance_button.text = "강화 MAX (+%d)" % enh_lv
-			_enhance_button.disabled = true
-		else:
-			_enhance_button.text = "강화 +%d → +%d (강화석 1)" % [enh_lv, enh_lv + 1]
-			_enhance_button.disabled = enhance_stones < int(enh.get("stoneCost", 1))
 	# Lucky Defense: no fusion anymore. Show the skill-tree upgrade
 	# bonus for this tower instead (power / middle, +10%/level).
 	var skill_note: String = _skill_bonus_text(tdef)
 	if skill_note != "":
 		_select_stats.text += "\n" + skill_note
-
-
-## Reinforcement (2026-11-25): 1 강화석 raises the selected tower
-## +1 level (+10% damage, max +5). Stones come only from boss kills
-## (mid 1, final 2) — the merchant's boss scroll is how you get more.
-func _on_enhance_pressed() -> void:
-	if selected_tower == null or not is_instance_valid(selected_tower):
-		return
-	# NOTE: no is_temporary guard — Tower has no such property, and
-	# a selected tower is always a real tower. (The old sell guard had
-	# the same latent crash; removed there too.)
-	var enh: Dictionary = data.balance.get("enhance", {})
-	var max_level: int = int(enh.get("maxLevel", 5))
-	var cost: int = int(enh.get("stoneCost", 1))
-	if str(selected_tower.def.get("damageType", "")) == "none":
-		_show_message("지원 타워는 강화할 수 없습니다")
-		return
-	if selected_tower.enhance_level >= max_level:
-		_show_message("이미 최대 강화입니다")
-		return
-	if enhance_stones < cost:
-		_show_message("강화석이 부족합니다 (보스를 처치하세요)")
-		return
-	enhance_stones -= cost
-	selected_tower.enhance_level += 1
-	sound.play("fusion")
-	_show_message("%s 강화 +%d!" % [str(selected_tower.def.get("name", "?")), selected_tower.enhance_level])
-	_refresh_selection()
-	_update_hud()
-
-
-func _on_sell_pressed() -> void:
-	if selected_tower == null:
-		return
-	# NOTE: 6-A Asgard dummies live in the MultiMesh, never in the
-	# field dict, so a selected tower is always a real tower. (The old
-	# `is_temporary` guard was removed: Tower has no such property and
-	# selling any tower crashed on it.)
-	var cell: Vector2i = selected_tower.slot
-	field.erase(cell)
-	selected_tower.queue_free()
-	mana += _sell_refund()
-	_deselect()
-	sound.play("click")
-	_show_message("판매 완료 (+%d 마력석)" % _sell_refund())
-	_update_hud()
 
 
 # ---------------------------------------------------------------- input

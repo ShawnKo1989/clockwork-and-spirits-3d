@@ -1576,7 +1576,7 @@ func _build_ui() -> void:
 	top.add_theme_constant_override("separation", 16)
 	root.add_child(top)
 	# Game logo (user-supplied bg-removed art, 2026-11-26): the
-	# golden clockwork "태엽과 정령 / 융합 타워 디펜스" logo
+	# golden clockwork "태엽과 정령 / 슬라임 홍수 디펜스" logo
 	# replaces the old text title — no duplicate title text, and
 	# no separate subtitle label (the subtitle is part of the
 	# image). Alpha-cropped to its content bbox (702x229, 3.07:1)
@@ -2175,17 +2175,21 @@ func _refresh_preview() -> void:
 	else:
 		_preview_art.modulate = Color.WHITE
 	_preview_name.text = "%d. %s" % [n, str(s.get("name", _selected_stage))]
-	# No-wave pilot (2026-12-02, Ch.47): Stage 1 has no waves — ~100
-	# mobs flood in — so the preview must not say "10웨이브".
-	# Other stages keep their wave count until their own pilot.
-	var _waves_text: String = "~100기" if _selected_stage == "stage-1" else "%d웨이브" % int(s.get("totalWaves", 10))
-	_preview_info.text = "%s · %s" % [_waves_text, _stage_state_text(_selected_stage, n)]
+	# Mob count (2026-12-03, user): the preview shows how many mobs
+	# come out, not the wave count — the game is flood (no waves).
+	# Flood target: 500 + 200*(n-1) — S1 500, S2 700, S3 900, ...
+	# S10 2300 (see battle.gd _flood_target_total). The waves.json
+	# non-boss sums equal these targets for S2-S10; S1's defs hold
+	# 185 and the flood cycles them up to 500, so the formula is
+	# the count that actually comes out on every stage.
+	var _mobs_text: String = "%d개체" % (500 + 200 * maxi(0, n - 1))
+	_preview_info.text = "%s · %s" % [_mobs_text, _stage_state_text(_selected_stage, n)]
 	# Info chip centered above the name banner (final lobby change
-	# 2026-11-26): drawn stars + difficulty label, then waves /
+	# 2026-11-26): drawn stars + difficulty label, then mob count /
 	# entrances / gimmick. Entrance count comes from the stage's
-	# own paths in data/stages.json (1/3/3/6/3/5/2/3/4/4 after the
-	# Ch.49 stage 2-10 maps); the gimmick line from its modifiers
-	# (see stage_gimmick_text).
+	# own paths in data/stages.json (1/3/2/6/3/5/2/3/4/4 — S3 is 2
+	# after the Round 55 rebuild, not 3 as the Ch.49 maps had it);
+	# the gimmick line from its modifiers (see stage_gimmick_text).
 	# The chip IS in a container now (preview vbox, 296 wide), so
 	# its size is automatic — no manual re-measure here; the info
 	# label autowraps if a gimmick line ever outgrows the chip.
@@ -2195,7 +2199,7 @@ func _refresh_preview() -> void:
 		_preview_diff_label.text = str(diff[1])
 		var paths: Array = s.get("paths", [])
 		var entrances: int = maxi(1, paths.size())
-		_preview_overlay_info.text = "%s · 입구 %d개\n%s" % [_waves_text, entrances, stage_gimmick_text(s)]
+		_preview_overlay_info.text = "%s · 입구 %d개\n%s" % [_mobs_text, entrances, stage_gimmick_text(s)]
 
 
 # ---------------------------------------------------------------- stage select / launch
@@ -2229,8 +2233,8 @@ func _set_locked_launch(locked: bool) -> void:
 
 
 ## Stage select (2026-12-03, user): a locked click SELECTS the
-## stage — the preview panel shows its (dimmed) art, name, waves
-## and "잠김" state — but the launch stays disabled: the launch
+## stage — the preview panel shows its (dimmed) art, name, mob
+## count and "잠김" state — but the launch stays disabled: the launch
 ## control hides and the locked message shows in its slot
 ## (see _set_locked_launch). Launch itself is still guarded in
 ## _on_launch_pressed and GameState.launch_stage, so a locked

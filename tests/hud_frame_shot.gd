@@ -146,7 +146,7 @@ func _run() -> bool:
 func _print_rects() -> void:
 	var b: Battle = _battle
 	print("[rects] viewport=%s" % str(get_viewport().get_visible_rect().size))
-	var names: Array = ["_hud_top_panel", "_mana_label", "_ether_label", "_enhance_label", "_wave_label", "_pause_btn", "_play_btn", "_ff_btn", "_recipe_button", "_settings_button", "_quit_button", "_bench_bottom_panel", "_summon_button", "_start_button", "_prep_label", "_bench_expand_button", "_bench_scroll", "_rune_bar", "_npc_shortcut_box", "_well_button", "_merchant_button"]
+	var names: Array = ["_hud_top_panel", "_gold_label", "_evo_label", "_wave_label", "_pause_btn", "_play_btn", "_ff_btn", "_recipe_button", "_settings_button", "_quit_button", "_bench_bottom_panel", "_summon_button", "_start_button", "_prep_label", "_bench_expand_button", "_bench_scroll", "_rune_bar", "_npc_shortcut_box", "_well_button", "_merchant_button"]
 	for n in names:
 		var c: Control = b.get(n) as Control
 		if c == null:

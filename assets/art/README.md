@@ -39,7 +39,7 @@ These images come from the 2D design mockup
   conversion): `recipe-flask.png`, `gallery-book.png` (all 500×500),
   `launch-frame.png` (v2 frame — the clean empty plaque, 866×288,
   NOT the v1 frame), `game-logo.png` (the golden clockwork
-  "태엽과 정령 / 융합 타워 디펜스" logo, 1003×249 source
+  "태엽과 정령 / 슬라임 홍수 디펜스" logo, 1003×249 source
   alpha-cropped to its content bbox 702×229, shown 255×83
   top-center as the lobby title since the 2026-11-26 polish round —
   was 300×98 before), plus the 2026-11-26 frame-assembly set (GDD

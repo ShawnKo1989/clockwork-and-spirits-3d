@@ -12,7 +12,8 @@ extends Node
 ##  * kill gold banks per kill (7 basic + 1 boss = 9 gold)
 ##  * a mob reaching the core with lives=1 triggers the real
 ##    _show_game_over: title "게임결과 실패", text
-##    "얻은 금화: 9" + "얻은 강화석: 2", fail buttons 업그레이드/나가기
+##    "얻은 금화: 9" (강화석은 조용히 +2 쌓이지만 화면에 안 보임,
+##    2026-12-03 currency cleanup), fail buttons 업그레이드/나가기
 ##  * the game-over 업그레이드 flag path opens the lobby straight
 ##    into the 업그레이드 (skill-tree) window showing "금화: 109"
 ##    (= 100 baseline + 9 run gold, == saved GameState.gold)
@@ -238,7 +239,7 @@ func _process(_delta: float) -> void:
 			_kill_direct(b, "e-s1-boss-10")
 			_check(b._run_gold_earned == 9, "run gold earned 9 (got %d)" % b._run_gold_earned)
 			_check(int(_gs.gold) == gold_before + 9, "GameState gold banked per kill: %d -> %d" % [gold_before, int(_gs.gold)])
-			_check(b._run_enhance_stones_earned == 2, "run enhance stones 2 from final boss (got %d)" % b._run_enhance_stones_earned)
+			_check(b.enhance_stones == 2, "final boss still grants 2 강화석 silently (got %d)" % b.enhance_stones)
 			_check(b._run_evo_stones_earned == 0, "run evo stones 0 on a failed run (got %d)" % b._run_evo_stones_earned)
 			# --- Death via the real path: a mob reaches the core at lives=1 ---
 			b.lives = 1
@@ -255,7 +256,7 @@ func _process(_delta: float) -> void:
 			_check(b._overlay.visible, "game-over overlay visible")
 			_check(str(b._overlay_title.text) == "게임결과 실패", "game-over title '게임결과 실패' (got '%s')" % str(b._overlay_title.text))
 			_check(str(b._overlay_text.text).contains("얻은 금화: 9"), "game-over text shows 얻은 금화: 9 (got '%s')" % str(b._overlay_text.text).replace("\n", " / "))
-			_check(str(b._overlay_text.text).contains("얻은 강화석: 2"), "game-over text shows 얻은 강화석: 2")
+			_check(not str(b._overlay_text.text).contains("강화석"), "game-over text shows NO 강화석 line (got '%s')" % str(b._overlay_text.text).replace("\n", " / "))
 			_check(not str(b._overlay_text.text).contains("진화석"), "game-over text shows NO 진화석 line (0 earned)")
 			_check(b._overlay_upgrade_btn != null and b._overlay_upgrade_btn.visible and str(b._overlay_upgrade_btn.text) == "업그레이드", "fail button 업그레이드 visible")
 			_check(b._overlay_exit_btn != null and b._overlay_exit_btn.visible and str(b._overlay_exit_btn.text) == "나가기", "fail button 나가기 visible")
