@@ -90,16 +90,17 @@ const FLOOD_LANES: Array[float] = [-1.7, -0.85, 0.0, 0.85, 1.7] # lateral lanes 
 ## so widening the ribbon alone changes nothing — the
 ## roadbed itself must widen. A wide-road stage's data carries
 ## `roadbedCells` (flat, non-buildable ground: the full 3-cell
-## band flanking every route's centerline; S2 75 cells, S3 58);
-## here the ribbon stays at 2.9 half-width (≈3 cells, TILE 2.0)
-## along the WHOLE route — no taper — and the flood lanes stay
-## spread to ±2.4 the whole way, so mobs pour in 5-across and
-## stay spread. The choke ribbon pinch is skipped on wide-road
-## stages (the road never narrows); the lane choke taper in
-## enemy.gd still bunches mobs at the merge — the bottleneck is
-## the merge, not a narrow road. Stage-1 keeps the 1.9 ribbon
-## and ±1.2 lanes. Stage-3 joined the wide road in Ch.55
-## (2026-12-03): _wide_road_stage covers stages 2-3; the S2_*
+## band flanking every route's centerline; S2 75 cells, S3 60,
+## S1 115); here the ribbon stays at 2.9 half-width (≈3 cells,
+## TILE 2.0) along the WHOLE route — no taper — and the flood
+## lanes stay spread to ±2.4 the whole way, so mobs pour in
+## 5-across and stay spread. The choke ribbon pinch is skipped
+## on wide-road stages (the road never narrows); the lane choke
+## taper in enemy.gd still bunches mobs at the merge — the
+## bottleneck is the merge, not a narrow road. Stage-3 joined
+## the wide road in Ch.55 (2026-12-03); stage-1 joins it in
+## Ch.61 (2026-12-03, user: simple U-shape, every road 3+
+## cells): _wide_road_stage covers stages 1-3; the S2_*
 ## constant names are kept so the stage-2 probes keep passing.
 const S2_LANE_FLARE_MAX := 2.4 # mob-center lateral max on S2 (whole route, was: mouth only)
 const S2_RIBBON_FLARE_HALF_W := 2.9 # S2 ribbon half-width (whole route, was: mouth only)
@@ -111,6 +112,11 @@ const S2_FLOOD_LANES: Array[float] = [-2.4, -1.2, 0.0, 1.2, 2.4]
 ##    cells (3 legs now, 5 bends), so mob travel time — and
 ##    difficulty — is unchanged; slots 199 -> 211. Entrance +
 ##    ribbon wider so the flood fills the path side-to-side.
+##  * Ch.61 (2026-12-03, user: simple U-shape, every road 3+
+##    cells): map 28x13, legs rows 3/9 (6 apart, so a mid tower
+##    covers both legs — the serpentine's double-dip), path 58
+##    cells, 2 bends, slots 191, roadbed 115. Stage-1 joins the
+##    wide road (2.9 ribbon, ±2.4 lanes); flat pads stay.
 ##  * mobs x0.7 and towers x0.8 — flood stages ONLY (other stages
 ##    keep their sizes; both scales are applied in _spawn_enemy /
 ##    _place_tower_at, gated on _is_flood_stage).
@@ -138,7 +144,7 @@ const CHOKE_TO_FRAC := 0.70
 ## (0.5, blocks 0.85) and the classic procedural scenery.
 var _is_flood_stage: bool = false
 var _is_stage2: bool = false # stage-2 only: kept for the stage-2 probes
-var _wide_road_stage: bool = false # stages 2-3: wide-road flare + roadbed (S2_* constants)
+var _wide_road_stage: bool = false # stages 1-3: wide-road flare + roadbed (S2_* constants)
 var roadbed_cells: Dictionary = {} # wide-road stage roadbed (flat, non-buildable)
 var _flat_pads: bool = true
 ## S1 pilot flood tuning — PREVIEW ONLY (2026-12-02, user feedback):
@@ -163,6 +169,10 @@ var _flood_spawned: int = 0 # non-boss mobs actually spawned
 var _final_boss_id: String = "" # the stage's last-wave boss (the ONLY boss now)
 var _final_boss_spawned: bool = false
 var _final_boss_dead: bool = false
+## Ch.59: the final boss ESCAPED (reached the core) instead of
+## dying — it costs 1 life like any mob now, and the stage can
+## still clear at 2 stars when the field empties (see _process).
+var _final_boss_escaped: bool = false
 var _frost_rerolled: bool = false # S8: frost re-rolls once at 50% flood progress
 var kills: int = 0
 var _next_instance_id: int = 1
@@ -177,7 +187,11 @@ var _curse_pulse: Dictionary = {} # tower instance_id -> next aura-curse pulse w
 # --- Lucky Defense (2026-12-02): skill-tree build phase ---
 ## Only towers unlocked in the skill tree can be built, only
 ## before the start button is pressed, directly from a list
-## (no summon, no bench, no random). Skill upgrades apply at
+## (no summon, no bench, no random). LOWER-TOWER BAN (2026-12-03,
+## user — Ch.60): only the highest unlocked tower per chain is in
+## that list — a lower tower is hidden once a higher tier of its
+## chain is unlocked (SkillTreeData.is_buildable_tower; already-built
+## field towers stay). Skill upgrades apply at
 ## fire time through the GameState helpers. Kill gold
 ## (basic/fast/tank/special 1, boss 2 — 2026-12-02, user: ~1 gold
 ## per mob) is banked per kill
@@ -401,7 +415,44 @@ var _overlay_restart_btn: Button = null
 var _overlay_lobby_btn: Button = null
 var _overlay_upgrade_btn: Button = null
 var _overlay_exit_btn: Button = null
+var _overlay_stars: Control = null # stage-end star row (Ch.59): 3 polygon stars, shown on win/fail, hidden otherwise
 var _celebration_tween: Tween = null # gentle gold pulse on the celebration label; killed when the overlay hides
+
+
+## Stage-end star row (2026-12-03, Ch.59): 3 five-pointed polygon
+## stars drawn like lobby.gd's StarRow — NOT the ★ text glyph
+## (NotoSansKR coverage is unreliable). Gold up to `stars`, dim
+## for the rest. Bigger than the lobby row (outer 20) so it reads
+## on the result screen. `stars` -1 hides the row entirely.
+class ResultStars:
+	extends Control
+	var stars: int = -1:
+		set(v):
+			stars = clampi(v, -1, 3)
+			visible = stars >= 0
+			queue_redraw()
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(148, 44)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		visible = false
+
+	func _draw() -> void:
+		if stars < 0:
+			return
+		var gold := Color(0.98, 0.83, 0.45)
+		var dim := Color(0.55, 0.55, 0.58, 0.6)
+		for i in range(3):
+			var c := Vector2(22.0 + float(i) * 52.0, 22.0)
+			_draw_star(c, 20.0, 8.5, gold if i < stars else dim)
+
+	func _draw_star(center: Vector2, outer_r: float, inner_r: float, col: Color) -> void:
+		var pts := PackedVector2Array()
+		for i in range(10):
+			var r: float = outer_r if i % 2 == 0 else inner_r
+			var a: float = -PI / 2.0 + float(i) * PI / 5.0
+			pts.append(center + Vector2(cos(a), sin(a)) * r)
+		draw_colored_polygon(pts, col)
 
 
 func _ready() -> void:
@@ -437,7 +488,7 @@ func _ready() -> void:
 	# the classic procedural scenery.
 	_is_flood_stage = str(stage.get("id", "stage-1")) in ["stage-1", "stage-2", "stage-3"]
 	_is_stage2 = str(stage.get("id", "stage-1")) == "stage-2"
-	_wide_road_stage = str(stage.get("id", "stage-1")) in ["stage-2", "stage-3"]
+	_wide_road_stage = str(stage.get("id", "stage-1")) in ["stage-1", "stage-2", "stage-3"]
 	_flat_pads = str(stage.get("id", "stage-1")) == "stage-1"
 	# Wide-road stage roadbed (2026-12-03): flat non-buildable ground
 	# flanking the entrance mouths (see S2_FLARE constants).
@@ -1436,15 +1487,15 @@ func _build_scenery() -> void:
 ## Stage-1 pilot minimal decor (2026-12-02, user: <=10 objects).
 ## Six props under one "PilotDecor" node (one child Node3D per
 ## prop, so the count is auditable — see the flood test):
-##   * 2 pines flanking the WIDE entrance, on the west skirt clear
-##     of the path (entrance cell (0,1) -> world (-15,-14) on the
-##     16x17 map).
-##   * 2 rocks flanking the CHOKE (leg 2, row 6, around cell (2,6),
-##     world (-11,-4); choke window 55-70% of the 61-cell path
-##     lands on leg 2 / the bend after it), 1.5 units off the
-##     centerline so the ribbon stays clear and the bottleneck
-##     reads as a gate.
-##   * 2 torches flanking the CORE (cell (15,16) -> world (15,16)).
+##   * 2 pines flanking the WIDE entrance, on the east skirt clear
+##     of the path (entrance cell (27,3) -> world (27,-6) on the
+##     28x13 map, Ch.61 U-shape).
+##   * 2 rocks flanking the CHOKE (bottom leg around cell (5,9),
+##     world (-17,6); choke window 55-70% of the 58-cell path
+##     runs from the (1,9) bend along the bottom leg), at the
+##     ribbon edge (2.9 units off the centerline, the wide-road
+##     half-width) so the bottleneck reads as a gate.
+##   * 2 torches flanking the CORE (cell (27,9) -> world (27,6)).
 ## Everything else is gone for the pilot: no decor scene, no
 ## stream/pond/butterflies/fences/bushes/sprites, no data
 ## obstacles (stages.json S1 obstacles are empty).
@@ -1454,36 +1505,36 @@ func _build_pilot_decor() -> void:
 	container.name = "PilotDecor"
 	add_child(container)
 	_pilot_decor_count = 0
-	# 2 pines at the entrance (west skirt, y = skirt top -0.26).
+	# 2 pines at the entrance (east skirt, y = skirt top -0.26).
 	# Unique names: Godot renames same-name siblings (@Node3D@N),
 	# which would break the pilot-decor count check.
-	# 16x17 map: entrance cell (0,1) -> world (-15,-14).
+	# 28x13 map: entrance cell (27,3) -> world (27,-6).
 	var pi: int = 0
-	for z in [-16.5, -11.5]:
+	for z in [-8.5, -3.5]:
 		pi += 1
 		var tree := Node3D.new()
 		tree.name = "PineEntrance%d" % pi
-		tree.position = Vector3(-18.5, -0.26, z)
+		tree.position = Vector3(30.5, -0.26, z)
 		container.add_child(tree)
 		_build_obstacle("tree", Vector3.ZERO, tree)
 		_pilot_decor_count += 1
-	# 2 rocks flanking the choke (leg 2, row 6, world (-11,-4)).
+	# 2 rocks flanking the choke (bottom leg, world (-17,6)).
 	var ri: int = 0
-	for dz in [-1.5, 1.5]:
+	for dz in [-2.9, 2.9]:
 		ri += 1
 		var rock := Node3D.new()
 		rock.name = "RockChoke%d" % ri
-		rock.position = Vector3(-11.0, 0.0, -4.0 + dz)
+		rock.position = Vector3(-17.0, 0.0, 6.0 + dz)
 		container.add_child(rock)
 		_build_obstacle("rock", Vector3.ZERO, rock)
 		_pilot_decor_count += 1
-	# 2 torches flanking the core (world (15,16) on the 16x17 map).
+	# 2 torches flanking the core (world (27,6) on the 28x13 map).
 	var ti: int = 0
 	for dx in [-2.0, 2.0]:
 		ti += 1
 		var torch := Node3D.new()
 		torch.name = "TorchCore%d" % ti
-		torch.position = Vector3(15.0 + dx, 0.0, 16.0)
+		torch.position = Vector3(27.0 + dx, 0.0, 6.0)
 		container.add_child(torch)
 		var pole := MeshInstance3D.new()
 		var pole_mesh := CylinderMesh.new()
@@ -3301,6 +3352,16 @@ func _build_hud() -> void:
 	_overlay_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_overlay_title.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
 	over_box.add_child(_overlay_title)
+	# Stage-end stars (2026-12-03, Ch.59): 3 polygon stars under
+	# the title, centered by the VBox (a centered HBox wrapper —
+	# the row's own min size is wider than the panel's content,
+	# so it centers itself). Hidden until _show_overlay sets it.
+	var stars_wrap := HBoxContainer.new()
+	stars_wrap.alignment = BoxContainer.ALIGNMENT_CENTER
+	stars_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	over_box.add_child(stars_wrap)
+	_overlay_stars = ResultStars.new()
+	stars_wrap.add_child(_overlay_stars)
 	_overlay_text = _make_label()
 	_overlay_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_overlay_text.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
@@ -3599,7 +3660,7 @@ func _update_hud() -> void:
 	# numbers exist). Stages 3-10 keep the wave label.
 	if _is_flood_stage:
 		if _flood_total > 0:
-			var boss_txt: String = " · 보스 처치" if _final_boss_dead else (" · 보스 등장" if _final_boss_spawned else " · 보스 대기")
+			var boss_txt: String = " · 보스 처치" if _final_boss_dead else (" · 보스 도망" if _final_boss_escaped else (" · 보스 등장" if _final_boss_spawned else " · 보스 대기"))
 			_wave_label.text = "몹 %d / %d%s" % [_flood_spawned, _flood_total, boss_txt]
 		elif phase == "prep":
 			_wave_label.text = "건설 단계"
@@ -3722,11 +3783,13 @@ func _process(delta: float) -> void:
 		_update_hud()
 		if spawn_events.is_empty() and enemies.is_empty():
 			if _is_flood_stage:
-				# Flood over + field empty: the stage clears ONLY when
-				# the final boss is dead. (A leaked boss already ends
-				# the stage as a loss in _on_enemy_reached_core, so
-				# this cannot misfire on a boss that walked through.)
-				if _final_boss_dead:
+				# Flood over + field empty: the stage clears when
+				# the final boss is dead OR escaped (Ch.59: a leaked
+				# boss costs 1 life like any mob now — it no longer
+				# ends the stage as an instant loss in
+				# _on_enemy_reached_core — so the clear is a 2-star
+				# clear unless lives are full AND the boss died).
+				if _final_boss_dead or _final_boss_escaped:
 					_stage_cleared()
 			else:
 				# Classic wave clear (stages 2-10, unchanged).
@@ -4228,6 +4291,7 @@ func _start_flood() -> void:
 	_flood_spawned = 0
 	_final_boss_spawned = false
 	_final_boss_dead = false
+	_final_boss_escaped = false
 	_frost_rerolled = false
 	_build_flood_queue()
 	# S8 frost: roll at flood start (the old wave-5 roll is gone);
@@ -4406,6 +4470,20 @@ func _grant_stage_evo_stone() -> bool:
 	return true
 
 
+## Stage stars (2026-12-03, Ch.59 — user rule):
+##   1 star = failed (lives 0). Next stage stays locked.
+##   3 stars = perfect clear: the final boss died AND lives are
+##   still full (no leak at all).
+##   2 stars = every other clear with lives left (boss died but
+##   something leaked, or the boss escaped with lives to spare).
+func _compute_stars() -> int:
+	if lives <= 0:
+		return 1
+	if _final_boss_dead and lives >= max_lives:
+		return 3
+	return 2
+
+
 ## Stage clear (no-wave flood): the final
 ## boss is dead and the field is empty. There is NO wave-clear
 ## bonus anymore (no waves, no clearBonusBase/PerWave mana) and NO
@@ -4418,11 +4496,15 @@ func _stage_cleared() -> void:
 	phase = "won"
 	sound.play("clear_fanfare")
 	var stone_txt: String = " · 진화석 +1" if _grant_stage_evo_stone() else ""
-	_show_overlay(true, "스테이지 클리어!", "모든 몹을 처치했습니다. 처치 %d · 금화 %d%s" % [kills, gold, stone_txt])
+	var stars: int = _compute_stars()
+	var clear_title: String = "완벽한 클리어!" if stars >= 3 else "스테이지 클리어!"
+	_show_overlay(true, clear_title, "모든 몹을 처치했습니다. 처치 %d · 금화 %d%s" % [kills, gold, stone_txt], stars)
 	# Sequential unlock stays: clearing records the stage so the
 	# next one opens. No field/mana/ether is carried anywhere.
+	# (Ch.59: the star count rides along — 2/3 stars unlock, a
+	# 1-star record never reaches here.)
 	if _gs != null and _gs.has_method("mark_stage_cleared"):
-		_gs.call("mark_stage_cleared", str(stage.get("id", "stage-1")))
+		_gs.call("mark_stage_cleared", str(stage.get("id", "stage-1")), stars)
 	_update_hud()
 
 
@@ -4461,11 +4543,14 @@ func _wave_cleared() -> void:
 		# Stage-clear fanfare.
 		sound.play("clear_fanfare")
 		var stone_txt2: String = " · 진화석 +1" if _grant_stage_evo_stone() else ""
-		_show_overlay(true, "스테이지 클리어!", "%d웨이브를 모두 막아냈습니다. 보너스 +%d 마력석%s" % [int(stage.get("totalWaves", 10)), bonus, stone_txt2])
+		var stars2: int = _compute_stars()
+		var clear_title2: String = "완벽한 클리어!" if stars2 >= 3 else "스테이지 클리어!"
+		_show_overlay(true, clear_title2, "%d웨이브를 모두 막아냈습니다. 보너스 +%d 마력석%s" % [int(stage.get("totalWaves", 10)), bonus, stone_txt2], stars2)
 		# Carryover REMOVED (2026-12-02, global): the clear only
 		# records the unlock — no field/mana/ether is carried.
+		# (Ch.59: the star count rides along — 2/3 stars unlock.)
 		if _gs != null and _gs.has_method("mark_stage_cleared"):
-			_gs.call("mark_stage_cleared", str(stage.get("id", "stage-1")))
+			_gs.call("mark_stage_cleared", str(stage.get("id", "stage-1")), stars2)
 	else:
 		phase = "prep"
 		prep_time_left = 0.0 # ready between waves (no timer)
@@ -4473,9 +4558,14 @@ func _wave_cleared() -> void:
 	_update_hud()
 
 
-func _show_overlay(won: bool, title: String, text: String) -> void:
+func _show_overlay(won: bool, title: String, text: String, stars: int = -1) -> void:
 	_overlay_title.text = title
 	_overlay_text.text = text
+	# Stage-end stars (2026-12-03, Ch.59): the ResultStars row
+	# shows 1-3 stars on a stage result, hidden (-1) for any
+	# overlay that is not a stage result.
+	if _overlay_stars != null:
+		_overlay_stars.stars = stars
 	# Stage-clear celebration (2026-11-26): a glowing gold banner
 	# above the title on wins. Final stage gets the grander message
 	# ("모든 스테이지 클리어!") since it ends the whole campaign;
@@ -4551,6 +4641,11 @@ func _on_enemy_died(enemy: Enemy) -> void:
 				stones = SkillTreeData.ENHANCE_STONES_FINAL_BOSS
 		else:
 			stones = int(enemy.def.get("stoneDrop", 1))
+			# Classic stages (Ch.59): a boss dying on the final
+			# wave is the final boss for star purposes — a full-
+			# lives final-wave boss kill is a 3-star clear.
+			if wave_index >= int(stage.get("totalWaves", 10)):
+				_final_boss_dead = true
 		if stones > 0:
 			enhance_stones += stones
 			# Run counter (game-over screen): 강화석 earned this
@@ -4600,6 +4695,10 @@ func _on_enemy_died(enemy: Enemy) -> void:
 func _show_game_over(reason: String) -> void:
 	phase = "lost"
 	sound.play("stage_fail")
+	# Ch.59: a failure records 1 star (best-record only, so it
+	# never lowers a 2/3-star record) and unlocks nothing.
+	if _gs != null and _gs.has_method("record_stage_stars"):
+		_gs.call("record_stage_stars", str(stage.get("id", "stage-1")), 1)
 	if _gs != null and _gs.has_method("save_game"):
 		_gs.call("save_game")
 	var lines: Array = [reason]
@@ -4609,21 +4708,29 @@ func _show_game_over(reason: String) -> void:
 		lines.append("얻은 진화석: %d" % _run_evo_stones_earned)
 	if _run_enhance_stones_earned > 0:
 		lines.append("얻은 강화석: %d" % _run_enhance_stones_earned)
-	_show_overlay(false, "게임결과 실패", "\n".join(lines))
+	_show_overlay(false, "게임결과 실패", "\n".join(lines), 1)
 
 
 func _on_enemy_reached_core(enemy: Enemy) -> void:
 	enemies.erase(enemy)
 	if enemy == _selected_enemy:
 		_deselect_enemy()
-	# Flood stages: the final boss IS the stage — if it reaches
-	# the core, the stage is lost at once (it cannot "leak" and
-	# still clear). Classic stages keep -1 life for every mob,
+	# Flood stages, final boss (Ch.59 rule change — the old instant
+	# loss is gone): the boss leaks like any mob now — 1 life, and
+	# the escape flag is set. If lives are left, the stage still
+	# ends in a 2-star clear once the field empties (see _process);
+	# if the remaining mobs drain the last life, it is a 1-star
+	# failure instead. Classic stages keep -1 life for every mob,
 	# boss included.
 	if _is_flood_stage and bool(enemy.def.get("isBoss", false)):
-		lives = 0
-		_show_game_over("최종 보스가 핵을 함락시켰습니다")
+		_final_boss_escaped = true
+		lives -= 1
+		sound.play("life_lost")
+		_show_message("최종 보스가 핵을 공격했다! 생명 -1 · 보스가 도망갔다")
 		enemy.queue_free()
+		if lives <= 0:
+			lives = 0
+			_show_game_over("핵이 함락되었습니다")
 		_update_hud()
 		return
 	# Flutter: every enemy that reaches the core costs exactly 1 life
@@ -5655,6 +5762,13 @@ func _build_remaining(tower_id: String) -> int:
 
 
 ## Rebuild the build-list data from the save's unlocked set.
+## LOWER-TOWER BAN (2026-12-03, user — Ch.60): only the highest
+## unlocked tower per chain is buildable — a lower tower whose chain
+## has a higher unlocked tier is HIDDEN from the build list (not
+## shown disabled: the bottom bar stays clean). Skill-tree nodes
+## themselves are untouched, and towers already on the field stay
+## (this only gates new construction). The filter is the pure
+## SkillTreeData rule, derived from the prereq links.
 func _rebuild_build_list() -> void:
 	_build_list.clear()
 	if data == null:
@@ -5662,8 +5776,13 @@ func _rebuild_build_list() -> void:
 	var unlocked: Dictionary = {}
 	if _gs != null and _gs_has("skill_unlocked"):
 		unlocked = _gs.get("skill_unlocked")
+	var buildable: Dictionary = {}
+	for tid in SkillTreeData.buildable_towers(unlocked):
+		buildable[str(tid)] = true
 	for tid in unlocked.keys():
 		var tid_s: String = str(tid)
+		if not buildable.has(tid_s):
+			continue # superseded by a higher unlocked tower in its chain
 		var tdef: Dictionary = data.tower(tid_s)
 		if tdef.is_empty():
 			continue # NEW* nodes and unknown ids have no tower data
@@ -6005,7 +6124,7 @@ func _refresh_enemy_info() -> void:
 		reward_line += " · 강화석 %d" % stones
 	lines.append(reward_line)
 	if bool(def.get("isBoss", false)):
-		lines.append("보스 — 핵에 도달하면 즉시 패배")
+		lines.append("보스 — 핵에 도달하면 생명 -1, 보스가 도망가면 2성 클리어")
 	_enemy_stats.text = "\n".join(lines)
 func _refresh_selection() -> void:
 	if selected_tower == null or _select_name == null:

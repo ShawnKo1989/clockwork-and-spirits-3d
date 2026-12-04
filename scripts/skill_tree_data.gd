@@ -183,6 +183,68 @@ static func prereqs_for(tower_id: String) -> Array:
 	return []
 
 
+## LOWER-TOWER CONSTRUCTION BAN (2026-12-03, user: "업그레이드 되고
+## 나면, 하위타워는 건설에 쓰이지 못하게 해야되" — Ch.60).
+## Once a higher-tier tower in the same chain is unlocked, the lower
+## towers of that chain can no longer be BUILT — only the highest
+## unlocked tower per chain is buildable. Unlock / upgrade state and
+## the skill-tree nodes themselves are untouched; already-built field
+## towers stay as they are. The rule is derived from the prereq
+## links (prereqs_for, which mirrors skill_tree.json), never from a
+## hardcoded table: a tower is superseded iff some OTHER unlocked
+## tower has it among its (transitive) prereqs. The merge is handled
+## by the links themselves — 4-I's prereqs are BOTH 3-A and 3-B, so
+## unlocking 용광로 발리스타 supersedes the 태엽 line (3-A -> 2-A
+## -> 1-A) AND the 화염 기계 line (3-B -> 2-B) at once, and 5-A
+## supersedes 4-I and everything below it in both lines. A tower
+## with no unlocked descendant (chain tip, or a lane whose next
+## node is not unlocked yet) stays buildable.
+static func _all_prereq_ancestors(tower_id: String) -> Dictionary:
+	var out: Dictionary = {}
+	var stack: Array = prereqs_for(tower_id).duplicate()
+	while not stack.is_empty():
+		var cur: String = str(stack.pop_back())
+		if out.has(cur):
+			continue
+		out[cur] = true
+		for p in prereqs_for(cur):
+			stack.append(str(p))
+	return out
+
+
+## Unlocked towers that are superseded (a higher-tier tower of the
+## same chain is also unlocked). Keys are tower ids, values true.
+static func superseded_towers(unlocked: Dictionary) -> Dictionary:
+	var out: Dictionary = {}
+	for uid in unlocked.keys():
+		var uid_s: String = str(uid)
+		for anc in _all_prereq_ancestors(uid_s).keys():
+			var anc_s: String = str(anc)
+			if unlocked.has(anc_s):
+				out[anc_s] = true
+	return out
+
+
+## True when this tower may be built: unlocked AND no higher-tier
+## tower of the same chain is unlocked. Unknown / locked ids are
+## never buildable.
+static func is_buildable_tower(tower_id: String, unlocked: Dictionary) -> bool:
+	if not unlocked.has(tower_id):
+		return false
+	return not superseded_towers(unlocked).has(tower_id)
+
+
+## The unlocked towers that may be built, in unlocked-dict order
+## (battle's _rebuild_build_list keeps that order for its cards).
+static func buildable_towers(unlocked: Dictionary) -> Array:
+	var sup: Dictionary = superseded_towers(unlocked)
+	var out: Array = []
+	for uid in unlocked.keys():
+		if not sup.has(str(uid)):
+			out.append(str(uid))
+	return out
+
+
 ## Middle upgrade track of a node: "attack_speed" (태엽 + 번개
 ## lanes) or "attack_range" (all other lanes). "" when unknown.
 static func middle_track_for(tower_id: String) -> String:

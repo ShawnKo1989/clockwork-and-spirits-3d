@@ -17,6 +17,11 @@ const SAVE_PATH := "user://save.json"
 
 var save_version: int = 1
 var cleared_stages: Array = [] # stage ids like "stage-1"
+## Stage stars (2026-12-03, Ch.59): best star record per stage
+## (stage id -> 0..3; 0 = never recorded, 1 = failed, 2 = clear,
+## 3 = perfect clear). Only the BEST result is kept — a later
+## failure never lowers it. Saved under "stage_stars".
+var stage_stars: Dictionary = {}
 var checkpoint: Dictionary = {} # empty = none; see set_checkpoint() for shape
 var discovered_recipes: Dictionary = {} # resultId -> true
 var obtained_towers: Dictionary = {} # towerId -> true (summoned or fused at least once)
@@ -118,6 +123,7 @@ func load_save() -> void:
 	obtained_towers = {}
 	selected_stage = "stage-1"
 	start_with_carryover = false
+	stage_stars = {}
 	bgm_on = true
 	sfx_on = true
 	show_enemy_hp_bars = true
@@ -143,6 +149,16 @@ func load_save() -> void:
 	cleared_stages = []
 	for s in d.get("cleared_stages", []):
 		cleared_stages.append(str(s))
+	# Stage stars (2026-12-03, Ch.59): old saves lack the key ->
+	# all 0 (never recorded). Keys must look like "stage-N" and
+	# values clamp to 0..3; anything else is dropped, never crash.
+	stage_stars = {}
+	var ss: Variant = d.get("stage_stars", {})
+	if ss is Dictionary:
+		for k in (ss as Dictionary).keys():
+			var key: String = str(k)
+			if key.begins_with("stage-") and stage_number(key) >= 1:
+				stage_stars[key] = clampi(int((ss as Dictionary)[k]), 0, 3)
 	var cp: Variant = d.get("checkpoint", {})
 	checkpoint = cp if cp is Dictionary else {}
 	discovered_recipes = {}
@@ -208,6 +224,7 @@ func save_game() -> void:
 	var d: Dictionary = {
 		"save_version": save_version,
 		"cleared_stages": cleared_stages,
+		"stage_stars": stage_stars,
 		"checkpoint": checkpoint,
 		"discovered_recipes": discovered_recipes,
 		"obtained_towers": obtained_towers,
@@ -246,6 +263,7 @@ func has_save_file() -> bool:
 ## flags are cleared too.
 func reset_save() -> void:
 	cleared_stages = []
+	stage_stars = {}
 	checkpoint = {}
 	discovered_recipes = {}
 	obtained_towers = {}
@@ -298,15 +316,36 @@ func launch_stage(id: String) -> bool:
 	return true
 
 
+## Stage stars (2026-12-03, Ch.59): best record for one stage
+## (0 = never recorded). Unknown ids read as 0.
+func stage_stars_for(id: String) -> int:
+	return clampi(int(stage_stars.get(id, 0)), 0, 3)
+
+
+## Record a stage result's stars, keeping ONLY the best (a later
+## failure never lowers a 2- or 3-star record). Saves at once.
+func record_stage_stars(id: String, stars: int) -> void:
+	if id.is_empty():
+		return
+	var s: int = clampi(stars, 0, 3)
+	if s > stage_stars_for(id):
+		stage_stars[id] = s
+		save_game()
+
+
 ## Record a stage clear (sequential unlock only). Called by battle
 ## when the final boss dies. No field/mana/ether is recorded —
 ## nothing carries to the next stage.
-func mark_stage_cleared(cleared_stage_id: String) -> void:
+## Stars (2026-12-03, Ch.59): 1 = failed (lives 0) — records the
+## star but does NOT unlock; 2/3 = clear — unlocks the next stage.
+## Every call records the best star, whatever the result.
+func mark_stage_cleared(cleared_stage_id: String, stars: int = 2) -> void:
 	if cleared_stage_id.is_empty():
 		return
-	if not cleared_stages.has(cleared_stage_id):
+	if stars >= 2 and not cleared_stages.has(cleared_stage_id):
 		cleared_stages.append(cleared_stage_id)
 	checkpoint = {}
+	record_stage_stars(cleared_stage_id, stars)
 	save_game()
 
 
@@ -390,6 +429,20 @@ func _normalize_skill_upgrades(v: Variant) -> Dictionary:
 
 func is_tower_unlocked(tower_id: String) -> bool:
 	return skill_unlocked.has(tower_id)
+
+
+## LOWER-TOWER CONSTRUCTION BAN (2026-12-03, user — Ch.60):
+## a tower is buildable only when unlocked AND no higher-tier tower
+## of the same chain is unlocked (see SkillTreeData). Unlock /
+## upgrade state is untouched — this only gates construction.
+## Already-built field towers are unaffected.
+func is_tower_buildable(tower_id: String) -> bool:
+	return SkillTreeData.is_buildable_tower(tower_id, skill_unlocked)
+
+
+## The unlocked towers that may be built (chain-maxima only).
+func buildable_tower_ids() -> Array:
+	return SkillTreeData.buildable_towers(skill_unlocked)
 
 
 ## Upgrade level (0..3) of one track of one node; 0 when locked or

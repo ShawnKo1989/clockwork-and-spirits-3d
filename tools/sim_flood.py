@@ -175,9 +175,13 @@ def place_flood_towers(data, field, maxed=True):
     cells = stage["paths"][0]["cells"]
     path_set = {(int(c[0]), int(c[1])) for c in cells}
     core = tuple(stage.get("core", [15, 16]))
+    # Ch.61: roadbedCells are road, not build spots (battle.gd
+    # is_slot_cell) -- without this the sim plants towers on the
+    # 3-wide road flanks and overstates coverage on wide-road stages.
+    roadbed = {(int(c[0]), int(c[1])) for c in stage.get("roadbedCells", [])}
     buildable = [(x, y) for y in range(stage["rows"])
                  for x in range(stage["cols"])
-                 if (x, y) not in path_set and (x, y) != core]
+                 if (x, y) not in path_set and (x, y) != core and (x, y) not in roadbed]
     cell_pos = [_cell_center(stage, int(c[0]), int(c[1])) for c in cells]
 
     def _dps(entry):

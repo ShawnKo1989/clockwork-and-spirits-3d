@@ -486,21 +486,33 @@ class LockBadge:
 ## rest. Fixed 96x18 so the chip sizes deterministically.
 class StarRow:
 	extends Control
+	## Ch.59: the row is reusable for earned stage stars — set
+	## `star_count` to 3 (and a smaller size) for the island cards;
+	## the preview chip keeps the 5-star default. `stars` clamps
+	## to `star_count`, never to 5.
+	var star_count: int = 5
+	var star_outer: float = 8.0
+	var star_inner: float = 3.4
+	var star_spacing: float = 19.0
 	var stars: int = 1:
 		set(v):
-			stars = clampi(v, 0, 5)
+			stars = clampi(v, 0, star_count)
 			queue_redraw()
 
-	func _init() -> void:
-		custom_minimum_size = Vector2(96, 18)
+	func _init(count: int = 5, outer: float = 8.0, spacing: float = 19.0) -> void:
+		star_count = count
+		star_outer = outer
+		star_inner = outer * 0.425
+		star_spacing = spacing
+		custom_minimum_size = Vector2(star_outer + 1.0 + float(maxi(count - 1, 0)) * spacing + star_outer + 3.0, star_outer * 2.0 + 2.0)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
 		var gold := Color(0.98, 0.83, 0.45)
 		var dim := Color(0.55, 0.55, 0.58, 0.6)
-		for i in range(5):
-			var c := Vector2(9.0 + float(i) * 19.0, 9.0)
-			_draw_star(c, 8.0, 3.4, gold if i < stars else dim)
+		for i in range(star_count):
+			var c := Vector2(star_outer + 1.0 + float(i) * star_spacing, star_outer + 1.0)
+			_draw_star(c, star_outer, star_inner, gold if i < stars else dim)
 
 	func _draw_star(center: Vector2, outer_r: float, inner_r: float, col: Color) -> void:
 		var pts := PackedVector2Array()
@@ -562,6 +574,7 @@ var _card_glow: Dictionary = {} # stage id -> TextureRect (selection glow)
 var _card_name_labels: Dictionary = {} # stage id -> Label
 var _card_state_labels: Dictionary = {} # stage id -> Label (badge text)
 var _card_badge_panels: Dictionary = {} # stage id -> PanelContainer (badge bg)
+var _card_stars: Dictionary = {} # stage id -> StarRow (earned stars, Ch.59: 3-star row right of the state badge)
 var _preview_art: TextureRect = null
 var _preview_overlay: PanelContainer = null
 var _preview_stars: StarRow = null
@@ -2002,6 +2015,17 @@ func _build_stage_card(s: Dictionary, parent: Control, pos: Vector2) -> void:
 	state_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	state_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	badge.add_child(state_l)
+	# Earned stars (2026-12-03, Ch.59): a compact 3-star row right
+	# of the state badge, vertically centered on it. Below the badge
+	# does not fit — tall island art (stage 3, aspect 1.09) leaves
+	# only ~2px under the badge inside the 166px island node.
+	# Gold = best record (0 = all dim, never earned). The value is
+	# refreshed in _refresh_island_states from GameState.
+	var stars_row := StarRow.new(3, 6.5, 15.0)
+	stars_row.position = Vector2((ISLAND_SIZE.x - 104.0) * 0.5 + 104.0 + 4.0, art_bottom - 2.0 + 2.5)
+	stars_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	inner.add_child(stars_row)
+	_card_stars[sid] = stars_row
 	panel.gui_input.connect(_on_row_gui_input.bind(sid))
 	# Hover lift before selection (polish round 2026-11-26): a
 	# touch smaller than buttons (1.04) — the islands are already
@@ -2076,6 +2100,11 @@ func _refresh_island_states() -> void:
 			continue
 		var unlocked: bool = _gs.is_stage_unlocked(n)
 		state_l.text = _stage_state_text(sid, n)
+		# Earned stars (Ch.59): best record from GameState (0 when
+		# never recorded — all three stars dim).
+		var stars_row: StarRow = _card_stars.get(sid)
+		if stars_row != null and _gs.has_method("stage_stars_for"):
+			stars_row.stars = int(_gs.call("stage_stars_for", sid))
 		var lb: LockBadge = badge as LockBadge
 		if lb != null:
 			lb.show_lock = not unlocked
