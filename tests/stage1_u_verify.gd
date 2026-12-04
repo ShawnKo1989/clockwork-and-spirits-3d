@@ -301,7 +301,8 @@ func _process(_delta: float) -> void:
 			# fluid-movement round (this probe's old 960 expectation
 			# went stale when Ch.67 landed mid-round).
 			_check(int(b.data.enemy("e-s1-boss-10").get("hp", 0)) == 768, "boss e-s1-boss-10 hp 768")
-			_check(int(b.data.enemy("e-s1-basic").get("hp", 0)) == 22, "non-boss e-s1-basic hp still 22")
+			# --- Ch.86 (2026-12-04): regular mob HP +30% (22 -> 29); bosses unchanged.
+			_check(int(b.data.enemy("e-s1-basic").get("hp", 0)) == 29, "non-boss e-s1-basic hp 29 (Ch.86 +30%)")
 			# --- pilot decor: 6 props, repositioned for the U-shape ---
 			_check(b._pilot_decor_count == 6, "S1 pilot decor 6 props (got %d)" % b._pilot_decor_count)
 			var decor: Node = b.get_node_or_null("PilotDecor")
