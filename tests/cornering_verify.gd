@@ -251,7 +251,7 @@ func _process(_delta: float) -> void:
 						vs += dd * dd
 					_spread_at_bend = sqrt(vs / float(win_dists.size()))
 					print("[probe] along-path spread at bend: std=%.2f n=%d" % [_spread_at_bend, win_dists.size()])
-			if b.spawn_timer >= 26.0 or b._flood_spawned >= 500:
+			if b.spawn_timer >= 26.0 or b._flood_spawned >= 800:
 				_step = 3
 			elif _frames > 60 * 180:
 				_check(false, "sample timeout", "spawn_timer=%.1f" % b.spawn_timer)

@@ -178,7 +178,7 @@ func _ready() -> void:
 		_check(ptip != null and ptip.visible, "passive tooltip visible on hover")
 		var ptip_text: String = str((view.get("_tooltip_label") as Label).text) if ptip != null else ""
 		_check("생명력 강화(25 -> 30)" in ptip_text, "passive tooltip shows node name")
-		_check("1500금화" in ptip_text, "passive tooltip shows gold cost")
+		_check("1800금화" in ptip_text, "passive tooltip shows gold cost")
 		_check("최대 핵 생명 25 → 30" in ptip_text, "passive tooltip shows effect")
 		_check("생명력 강화(20 -> 25)" in ptip_text and "해금 조건" in ptip_text, "passive tooltip shows chain prereq (P-HP-25 by name)")
 		print("[passive tooltip] %s" % ptip_text.replace("\n", " | "))

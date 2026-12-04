@@ -3,11 +3,11 @@ extends Node
 ## Verifies the user's two complaints are fixed:
 ##  (1) individual spawns — 1 mob per FLOOD_SPAWN_INTERVAL (0.05s),
 ##      random lateral position across the full entrance width,
-##      shuffled type order, total 500, boss last alone;
+##      shuffled type order, total 800, boss last alone;
 ##  (2) individual fluid movement — per-mob speed jitter, lateral
 ##      drift, neighbour separation, lateral spread at the first
 ##      bend, no perfect stacking, mobs never leave the road.
-##  (3) S2/S3 queue regression (700/900, boss last, exact shares).
+##  (3) S2/S3 queue regression (1000/1200, boss last, exact shares).
 ## Run headless (numeric checks only):
 ##   FLOOD_TS=4 ~/godot/godot --headless --path <project> \
 ##     res://tests/flood_fluid_probe.tscn
@@ -154,7 +154,7 @@ func _process(_delta: float) -> void:
 			_battle.start_wave(0)
 			Engine.time_scale = float(OS.get_environment("FLOOD_TS")) if not OS.get_environment("FLOOD_TS").is_empty() else 4.0
 			print("[probe] flood started: total=%d queue=%d time_scale=%s" % [_battle._flood_total, _battle.spawn_events.size(), str(Engine.time_scale)])
-			_check_spawn_queue(_battle, 500, "S1")
+			_check_spawn_queue(_battle, 800, "S1")
 			# S1 has ONE entrance: mob times must step by exactly the
 			# spawn interval, one mob per step, no shared times.
 			var evs: Array = _battle.spawn_events
@@ -266,7 +266,7 @@ func _process(_delta: float) -> void:
 					active += 1
 			if total_live > 0:
 				_sep_active_max = maxf(_sep_active_max, float(active) / float(total_live))
-			if b.spawn_timer >= 26.0 or b._flood_spawned >= 500:
+			if b.spawn_timer >= 26.0 or b._flood_spawned >= 800:
 				_step = 3
 			elif _frames > 60 * 120:
 				_check(false, "S1 sample timeout", "spawn_timer=%.1f" % b.spawn_timer)
@@ -339,7 +339,7 @@ func _process(_delta: float) -> void:
 			_step = 5
 		5:
 			_battle.start_wave(0)
-			_check_spawn_queue(_battle, 700, "S2")
+			_check_spawn_queue(_battle, 1000, "S2")
 			_step = 6
 		6:
 			_battle.queue_free()
@@ -351,7 +351,7 @@ func _process(_delta: float) -> void:
 			_step = 7
 		7:
 			_battle.start_wave(0)
-			_check_spawn_queue(_battle, 900, "S3")
+			_check_spawn_queue(_battle, 1200, "S3")
 			_finish()
 
 

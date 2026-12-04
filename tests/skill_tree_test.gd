@@ -6,9 +6,10 @@ extends Node
 ##    mapping, prereqs/tiers/middle tracks match the code rules,
 ##    real tower ids exist in towers.json with matching tier+name.
 ##  * Economy (2026-12-02 rules: ~1 gold per kill; 2026-12-03
-##    prices raised, capacity track 2x): upgrade costs T1
-##    300/360/432, full T1 node 4368 gold; pacing note (Stage 1
-##    full clear ~502 gold vs 4368, ~8.7 runs). Capacity tier caps:
+##    prices raised, capacity track 2x; 2026-12-04 base +300):
+##    upgrade costs T1 600/720/864, full T1 node 8736 gold;
+##    pacing note (Stage 1 full clear ~502 gold vs 8736,
+##    ~17.4 runs). Capacity tier caps:
 ##    T1 max 3 units (cap Lv3), T2+ max 2 units (cap Lv1, Lv2/3
 ##    blocked); node completion counts capacity at its tier cap.
 ##  * GameState helpers: unlock (1 evolution stone, prereq-gated),
@@ -177,25 +178,25 @@ func _ready() -> void:
 	_check(info43.begins_with("이프리트 용암 거신 — 화염 마법 · 4티어"), "info_text enriches lane dict (got first line: '%s')" % info43.split("\n")[0])
 
 	# --- 2. Economy (2026-12-02 rules: ~1 gold/kill; 2026-12-03
-	# prices raised, capacity track 2x) ---
-	_check(SkillTreeData.upgrade_cost(1, 1) == 300, "T1 Lv1 cost 300")
-	_check(SkillTreeData.upgrade_cost(1, 2) == 360, "T1 Lv2 cost 360")
-	_check(SkillTreeData.upgrade_cost(1, 3) == 432, "T1 Lv3 cost 432")
-	_check(SkillTreeData.upgrade_cost(2, 1) == 450, "T2 Lv1 cost 450")
-	_check(SkillTreeData.upgrade_cost(5, 1) == 1300, "T5 Lv1 cost 1300")
-	_check(SkillTreeData.upgrade_cost(1, 1, "capacity") == 600, "T1 capacity Lv1 cost 600 (2x)")
-	_check(SkillTreeData.upgrade_cost(1, 3, "capacity") == 864, "T1 capacity Lv3 cost 864 (2x)")
-	_check(SkillTreeData.upgrade_cost(2, 1, "capacity") == 900, "T2 capacity Lv1 cost 900 (2x)")
-	_check(SkillTreeData.upgrade_cost(5, 1, "capacity") == 2600, "T5 capacity Lv1 cost 2600 (2x)")
-	_check(SkillTreeData.upgrade_cost(1, 1, "power") == 300, "T1 power Lv1 cost 300 (no multiplier)")
-	_check(SkillTreeData.total_upgrade_cost(1) == 4368, "T1 full node 4368 gold (got %d)" % SkillTreeData.total_upgrade_cost(1))
-	_check(SkillTreeData.total_upgrade_cost(2) == 4176, "T2 full node 4176 gold (capacity capped at Lv1, got %d)" % SkillTreeData.total_upgrade_cost(2))
-	_check(SkillTreeData.total_upgrade_cost(5) == 12064, "T5 full node 12064 gold (got %d)" % SkillTreeData.total_upgrade_cost(5))
+	# prices raised, capacity track 2x; 2026-12-04 base costs +300) ---
+	_check(SkillTreeData.upgrade_cost(1, 1) == 600, "T1 Lv1 cost 600")
+	_check(SkillTreeData.upgrade_cost(1, 2) == 720, "T1 Lv2 cost 720")
+	_check(SkillTreeData.upgrade_cost(1, 3) == 864, "T1 Lv3 cost 864")
+	_check(SkillTreeData.upgrade_cost(2, 1) == 750, "T2 Lv1 cost 750")
+	_check(SkillTreeData.upgrade_cost(5, 1) == 1600, "T5 Lv1 cost 1600")
+	_check(SkillTreeData.upgrade_cost(1, 1, "capacity") == 1200, "T1 capacity Lv1 cost 1200 (2x)")
+	_check(SkillTreeData.upgrade_cost(1, 3, "capacity") == 1728, "T1 capacity Lv3 cost 1728 (2x)")
+	_check(SkillTreeData.upgrade_cost(2, 1, "capacity") == 1500, "T2 capacity Lv1 cost 1500 (2x)")
+	_check(SkillTreeData.upgrade_cost(5, 1, "capacity") == 3200, "T5 capacity Lv1 cost 3200 (2x)")
+	_check(SkillTreeData.upgrade_cost(1, 1, "power") == 600, "T1 power Lv1 cost 600 (no multiplier)")
+	_check(SkillTreeData.total_upgrade_cost(1) == 8736, "T1 full node 8736 gold (got %d)" % SkillTreeData.total_upgrade_cost(1))
+	_check(SkillTreeData.total_upgrade_cost(2) == 6960, "T2 full node 6960 gold (capacity capped at Lv1, got %d)" % SkillTreeData.total_upgrade_cost(2))
+	_check(SkillTreeData.total_upgrade_cost(5) == 14848, "T5 full node 14848 gold (got %d)" % SkillTreeData.total_upgrade_cost(5))
 	# Pacing: Stage 1 full clear 500 kills x 1 gold + boss 2 =
-	# ~502, so a T1 node (4368) takes ~8.7 full clears.
-	# NOTE: T1 full (4368) costs slightly MORE than T2 full
-	# (4176) — T1 has 3 capacity levels (2184) vs T2's 1 (900).
-	print("[pacing] Stage 1 500 kills -> ~502 gold; T1 full node 4368 gold (~8.7 clears); T2 full 4176 (T1 > T2: capacity levels)")
+	# ~502, so a T1 node (8736) takes ~17.4 full clears.
+	# NOTE: T1 full (8736) costs MORE than T2 full (6960) —
+	# T1 has 3 capacity levels (4368) vs T2's 1 (1500).
+	print("[pacing] Stage 1 500 kills -> ~502 gold; T1 full node 8736 gold (~17.4 clears); T2 full 6960 (T1 > T2: capacity levels)")
 	# Starting stones (2026-12-02, user decision — new-save deadlock
 	# fix; 2 -> 3 -> back to 2 the same night): JSON economy and the
 	# code constant must agree, and the value is 2 — enough to
@@ -217,24 +218,24 @@ func _ready() -> void:
 	_check(_gs.evolution_stones == 0, "stone spent (0 left)")
 	_check(_gs.node_status("1-A") == "unlocked", "1-A unlocked")
 	_check(_gs.tower_max_units("1-A") == 1, "unlocked, capacity 0 -> max 1 unit")
-	_check(_gs.upgrade_cost_for("1-A", "power") == 300, "1-A power Lv1 cost 300")
-	_check(_gs.upgrade_cost_for("1-A", "capacity") == 600, "1-A capacity Lv1 cost 600 (2x)")
+	_check(_gs.upgrade_cost_for("1-A", "power") == 600, "1-A power Lv1 cost 600")
+	_check(_gs.upgrade_cost_for("1-A", "capacity") == 1200, "1-A capacity Lv1 cost 1200 (2x)")
 	_check(not _gs.upgrade_track("1-A", "power"), "upgrade refused with 0 gold")
-	_gs.gold = 500
-	_check(_gs.upgrade_track("1-A", "power"), "power Lv1 bought for 300")
-	_check(_gs.gold == 200, "gold 500 -> 200 after power Lv1 (got %d)" % _gs.gold)
+	_gs.gold = 800
+	_check(_gs.upgrade_track("1-A", "power"), "power Lv1 bought for 600")
+	_check(_gs.gold == 200, "gold 800 -> 200 after power Lv1 (got %d)" % _gs.gold)
 	_check(_gs.skill_upgrade_level("1-A", "power") == 1, "power level 1")
 	_check(is_equal_approx(_gs.tower_damage_mult("1-A"), 1.1), "damage x1.1 at power Lv1")
 	_check(is_equal_approx(_gs.tower_attack_speed_mult("1-A"), 1.0), "1-A speed x1.0 (middle not bought yet)")
-	# Capacity Lv1 costs 600 (2x) — the 200 left is not enough,
+	# Capacity Lv1 costs 1200 (2x) — the 200 left is not enough,
 	# so top up before buying it.
-	_gs.gold = 600
-	_check(_gs.upgrade_track("1-A", "capacity"), "capacity Lv1 bought for 600")
-	_check(_gs.gold == 0, "gold 600 -> 0 after capacity Lv1 (got %d)" % _gs.gold)
+	_gs.gold = 1200
+	_check(_gs.upgrade_track("1-A", "capacity"), "capacity Lv1 bought for 1200")
+	_check(_gs.gold == 0, "gold 1200 -> 0 after capacity Lv1 (got %d)" % _gs.gold)
 	_check(_gs.tower_max_units("1-A") == 2, "capacity Lv1 -> max 2 units")
-	# Complete 1-A: power L2 360 + L3 432, middle L1 300 + L2 360 + L3 432,
-	# capacity L2 720 + L3 864 = 3468 more (gold 0 left -> top up).
-	_gs.gold = 4000
+	# Complete 1-A: power L2 720 + L3 864, middle L1 600 + L2 720 + L3 864,
+	# capacity L2 1440 + L3 1728 = 6936 more (gold 0 left -> top up).
+	_gs.gold = 7000
 	for track in SkillTreeData.TRACKS:
 		while _gs.skill_upgrade_level("1-A", str(track)) < 3:
 			var before: int = _gs.skill_upgrade_level("1-A", str(track))
@@ -251,7 +252,7 @@ func _ready() -> void:
 
 	# --- 4. Merge rule: 4-I needs BOTH 3-A and 3-B completed ---
 	_reset_skill_state()
-	_gs.gold = 50000
+	_gs.gold = 70000
 	_check(_complete_node("1-A"), "complete 1-A")
 	_check(_complete_node("2-A"), "complete 2-A")
 	_check(_complete_node("3-A"), "complete 3-A")
@@ -286,10 +287,14 @@ func _ready() -> void:
 	# T1 keeps the full ladder: 1-A capacity Lv3 -> 3 units.
 	_check(_gs.skill_upgrade_level("1-A", "capacity") == 3, "1-A capacity reached Lv3")
 	_check(_gs.tower_max_units("1-A") == 3, "1-A max 3 units")
-	_check(not _gs.can_upgrade_track("1-A", "capacity"), "1-A capacity maxed at Lv3")
+	# NOTE (2026-12-04, Ch.88): the old "maxed at Lv3" check used
+	# can_upgrade_track, but 1-A has an optional Lv4 purchase
+	# (Ch.77, 2000 gold) past the completion cap — so at Lv3 the
+	# next capacity purchase is Lv4, not "no upgrade available".
+	_check(_gs.upgrade_cost_for("1-A", "capacity") == 2000, "1-A capacity Lv4 (optional) costs 2000 after completion")
 	# Range lane middle track: 1-D is attack_range.
 	_reset_skill_state()
-	_gs.gold = 500
+	_gs.gold = 600
 	_gs.evolution_stones = 1
 	_check(_gs.unlock_tower("1-D"), "unlock 1-D")
 	_check(_gs.upgrade_track("1-D", "middle"), "1-D middle Lv1")
@@ -410,7 +415,7 @@ func _ready() -> void:
 		_check(view.size.x >= 1100 and view.size.y >= 240, "tree area is full-screen-sized (%s)" % str(view.size))
 	# Select 1-A (fresh state: available), unlock via the button.
 	_gs.evolution_stones = 1
-	_gs.gold = 500
+	_gs.gold = 800
 	lobby.call("_refresh_skill_panel")
 	lobby.call("_on_skill_node_chosen", {"id": "fire-1", "name": "불씨\n정령"})
 	_check(str(lobby.get("_skill_selected_tower")) == "1-D", "click fire-1 selects 1-D (got %s)" % str(lobby.get("_skill_selected_tower")))
@@ -424,11 +429,11 @@ func _ready() -> void:
 	_check(power_btn != null and power_btn.visible and not power_btn.disabled, "upgrade buttons visible + enabled after unlock")
 	lobby.call("_on_skill_upgrade_pressed", "power")
 	_check(_gs.skill_upgrade_level("1-D", "power") == 1, "lobby upgrade button buys power Lv1")
-	_check(_gs.gold == 200, "gold 500 -> 200 after lobby power upgrade (got %d)" % _gs.gold)
-	# Blind -> available: finish 1-D (remaining 8 upgrades = 4068 gold;
+	_check(_gs.gold == 200, "gold 800 -> 200 after lobby power upgrade (got %d)" % _gs.gold)
+	# Blind -> available: finish 1-D (remaining 8 upgrades = 8136 gold;
 	# _complete_node would re-unlock, so buy the rest directly) ->
 	# fire-2 turns from blinded ("잠김") to "해금 가능" + unlockable.
-	_gs.gold = 5000
+	_gs.gold = 9000
 	for track in SkillTreeData.TRACKS:
 		while _gs.skill_upgrade_level("1-D", str(track)) < SkillTreeData.UPGRADE_MAX_LEVEL:
 			_check(_gs.upgrade_track("1-D", str(track)), "complete 1-D: buy %s Lv %d" % [str(track), _gs.skill_upgrade_level("1-D", str(track)) + 1])

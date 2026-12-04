@@ -390,17 +390,35 @@ const ISLAND_ANGLES: Array = [
 ## dense 15px trail (radius 6.5 halo + 4.5 core, gold) at the
 ## cost of one texture. `points` and set_points() stay so tests
 ## and _build_world_map() are unchanged.
+## 2026-12-04 (Ch.90): the bake is NO LONGER a fixed 920x610
+## image stretched over the map area. The stretch mode is
+## canvas_items + expand, so the map area's real size follows
+## the window — but the islands sit at fixed design coords, so
+## a fixed bake stretched (STRETCH_SCALE, non-uniform) drifted
+## off the island centers on any screen other than 1280x720
+## (at 1600x900 the stage-10 dot landed ~235px from its island).
+## _bake() now bakes at the control's real size and re-bakes on
+## every resize, so the dots are always drawn at the island
+## centers in map-area coords, 1:1, on every screen size.
 class MapPath:
 	extends TextureRect
 	var points: PackedVector2Array = PackedVector2Array()
 	var dot_color: Color = Color(0.98, 0.83, 0.45, 1.0)
-	# Bake size = the design map area (Lobby.MAP_SIZE, 920x610);
-	# kept as a local const so the inner class never depends on
-	# outer-class resolution order.
+	# Fallback bake size = the design map area (Lobby.MAP_SIZE,
+	# 920x610), used only before the first layout assigns a real
+	# size; kept as a local const so the inner class never depends
+	# on outer-class resolution order.
 	const BAKE_SIZE := Vector2i(920, 610)
 	const DOT_SPACING := 15.0
 	const DOT_HALO_R := 6.5
 	const DOT_CORE_R := 4.5
+
+	func _init() -> void:
+		# Re-bake whenever the control is resized (Ch.90): the
+		# points are island centers in map-area coords, so the
+		# bake must track the map area's real size to stay glued
+		# to the islands.
+		resized.connect(_bake)
 
 	func set_points(p: PackedVector2Array) -> void:
 		points = p
@@ -410,7 +428,17 @@ class MapPath:
 		if points.size() < 2:
 			texture = null
 			return
-		var img := Image.create(BAKE_SIZE.x, BAKE_SIZE.y, false, Image.FORMAT_RGBA8)
+		# Bake at the control's real size (the map area's size):
+		# the points are island centers in map-area coords, so
+		# baking at exactly this size puts every dot on its
+		# island with no scaling — the texture is displayed 1:1.
+		# Before the first layout the size is 0, so fall back to
+		# the design size; the resized signal re-bakes once the
+		# real size is assigned.
+		var sz := BAKE_SIZE
+		if size.x >= 10.0 and size.y >= 10.0:
+			sz = Vector2i(int(round(size.x)), int(round(size.y)))
+		var img := Image.create(sz.x, sz.y, false, Image.FORMAT_RGBA8)
 		for i in range(points.size() - 1):
 			var a: Vector2 = points[i]
 			var b: Vector2 = points[i + 1]
@@ -1057,6 +1085,7 @@ func _apply_preview_frames(border_tex: Texture2D, banner_tex: Texture2D, gears_t
 func _layout_preview_frame() -> void:
 	if _preview_panel == null:
 		return
+	_center_preview_panel_on_screen()
 	var r: Rect2 = _preview_panel.get_global_rect()
 	if r.size.x <= 0.0 or r.size.y <= 0.0:
 		return
@@ -1064,6 +1093,40 @@ func _layout_preview_frame() -> void:
 	if _preview_border != null and is_instance_valid(_preview_border):
 		_preview_border.position = r.position - FRAME_LINE_INSET_TOP_LEFT
 		_preview_border.size = r.size + FRAME_LINE_INSET_TOP_LEFT + FRAME_LINE_INSET_BOTTOM_RIGHT
+
+
+## Screen-centering for the preview card (2026-12-04, user: the
+## space above and below the card must be equal). The container
+## centers the panel in the MAIN area, whose center sits (top bar
+## 83 + root separation 8) / 2 = 45.5px below the screen center,
+## so the card sat 45px low on the full screen (measured 121px
+## above / 31px below). This lifts the panel so its center lands
+## on the viewport center instead. It only moves the panel's
+## position — never its size — so the height stays content-driven
+## (it varies a little per stage as the chip text wraps) and the
+## shift is recomputed from the current height each time. It is
+## idempotent (a no-op once the panel is centered) and runs from
+## _layout_preview_frame, which _process already calls whenever
+## the panel rect changes (resize, stage select) — so a container
+## re-sort that resets the position is corrected in the same
+## frame, before rendering. Setting position never marks the
+## container dirty, so there is no layout loop.
+func _center_preview_panel_on_screen() -> void:
+	var panel: Control = _preview_panel
+	if panel == null:
+		return
+	var parent: Control = panel.get_parent() as Control
+	if parent == null:
+		return
+	var r: Rect2 = panel.get_global_rect()
+	if r.size.y <= 0.0:
+		return
+	var vp_h: float = get_viewport().get_visible_rect().size.y
+	var target_top: float = vp_h * 0.5 - r.size.y * 0.5
+	var parent_top: float = parent.get_global_rect().position.y
+	var target_y: float = target_top - parent_top
+	if absf(panel.position.y - target_y) > 0.5:
+		panel.position.y = target_y
 
 
 ## Crop the border-frame texture to its opaque bbox (frame fix
@@ -1594,9 +1657,19 @@ func _build_ui() -> void:
 	# removed recipe book in this slot. Icon: the user-approved
 	# brass gear (UI_ART["skill_gear"], bg-removed) in the same
 	# 56px icon column as the gallery/settings buttons.
+	# 2026-12-04 (user): buttons still too close together and
+	# 업그레이드 hugged the left edge — separation 19 -> 24, and
+	# the whole block sits 15px further from the edge (12px root
+	# margin + 15px wrapper margin = 27px from screen). The margin
+	# lives on a MarginContainer wrapper, NOT a spacer child inside
+	# the HBox — a spacer child would also get a 24px separation
+	# after it and push 업그레이드 to 51px instead of 27px.
+	var left_wrap := MarginContainer.new()
+	left_wrap.add_theme_constant_override("margin_left", 15)
+	top.add_child(left_wrap)
 	var left_buttons := HBoxContainer.new()
-	left_buttons.add_theme_constant_override("separation", 19)
-	top.add_child(left_buttons)
+	left_buttons.add_theme_constant_override("separation", 24)
+	left_wrap.add_child(left_buttons)
 	var upgrade_button := _make_icon_button(str(UI_ART["skill_gear"]), "업그레이드", _open_skill_tree)
 	left_buttons.add_child(upgrade_button)
 	var gallery_button := _make_icon_button(str(UI_ART["gallery"]), "타워 도감", _open_gallery)
@@ -1632,10 +1705,13 @@ func _build_ui() -> void:
 	title_center.add_child(logo)
 	# Right spacer: balances the left button block so the logo stays
 	# screen-centered. Width = the three button columns + the two
-	# 16px separations between them; the top HBox's own 16px
-	# separations are symmetric on both sides of title_center.
+	# 24px separations between them + the 15px left wrapper margin
+	# (2026-12-04); the top HBox's own 16px separations are
+	# symmetric on both sides of title_center. (Was +32.0 from when
+	# the separation was 16px — it went stale at 19px in Ch.84 and
+	# is fixed here.)
 	var right_spacer := Control.new()
-	var buttons_width: float = upgrade_button.custom_minimum_size.x + gallery_button.custom_minimum_size.x + _settings_button.custom_minimum_size.x + 32.0
+	var buttons_width: float = upgrade_button.custom_minimum_size.x + gallery_button.custom_minimum_size.x + _settings_button.custom_minimum_size.x + 2.0 * 24.0 + 15.0
 	right_spacer.custom_minimum_size = Vector2(buttons_width, 0)
 	right_spacer.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	top.add_child(right_spacer)
@@ -1662,21 +1738,32 @@ func _build_ui() -> void:
 	# vbox: stage name, waves + clear status, launch frame —
 	# unchanged.
 	var preview_panel := PanelContainer.new()
-	preview_panel.custom_minimum_size = Vector2(320, 0)
-	# 2026-12-03 (user): the panel used to fill the whole main height
-	# (bottom-aligned look) — SHRINK_CENTER puts it at the vertical
-	# center instead. NOTE: SHRINK_CENTER alone did NOT center it —
-	# measured 2026-12-03, the panel's content minimum was 598px
-	# against a 605px main area (art 201 + chip 100 + lower 297),
-	# so it still spanned the full height. The art is the panel's
-	# flexible EXPAND_FILL element, so its minimum dropped 200 ->
-	# 170: content minimum ~568px, ~18px equal margins top/bottom
-	# at 720p. The border frame follows the panel rect via
-	# _layout_preview_frame, so it moves with it. (Also measured:
-	# a HIDDEN child does not count toward the vbox minimum in
-	# Godot 4.4 — the hidden locked message's 98px was not the
-	# cause, and zeroing its minimum size changed nothing; the
-	# original code is restored.)
+	# 326 wide (was 320): the 2026-12-04 size-up grew the card 10px
+	# taller (art 170 -> 180, content ~568 -> ~578) and the width
+	# scales by the same ratio to keep the card's proportions
+	# (578/568 x 320 = 325.6 -> 326).
+	preview_panel.custom_minimum_size = Vector2(326, 0)
+	# 2026-12-04 (user): the card must sit at the vertical center
+	# of the LOBBY SCREEN — equal space above and below it — not
+	# just the center of the main area. Measured 2026-12-04, the
+	# panel WAS centered in the main area (18px top / 19px bottom),
+	# but on the full screen it sat 45px low (121px above / 31px
+	# below): the main area's center is (top bar 83 + root
+	# separation 8) / 2 = 45.5px below the screen center. A taller
+	# wrapper does NOT fix this — the containers expand to fit a
+	# taller child's minimum size instead of overflowing it (the
+	# main area grew 605 -> 644, measured). So the panel stays
+	# SHRINK_CENTER in the main area and _layout_preview_frame
+	# shifts it up onto the screen center afterwards (see
+	# _center_preview_panel_on_screen) — the shift is computed
+	# from the viewport center and the panel's current height, so
+	# it stays correct if the content height changes per stage.
+	# The border frame follows the panel rect via
+	# _layout_preview_frame, so it moves with it. (History: the
+	# 2026-12-03 SHRINK_CENTER change fixed the old bottom-aligned
+	# look — the panel's content minimum was ~598px against a 605px
+	# main area, so it still spanned the full height until the art
+	# minimum dropped 200 -> 130, then 130 -> 170.)
 	preview_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_preview_panel = preview_panel
 	# Warm brown gradient background (frame fix 2026-11-26,
@@ -1693,17 +1780,18 @@ func _build_ui() -> void:
 	var preview_vbox := VBoxContainer.new()
 	preview_vbox.add_theme_constant_override("separation", 0)
 	preview_panel.add_child(preview_vbox)
-	# Art wrap: full panel width, min 170 tall, expand-fills the
+	# Art wrap: full panel width, min 180 tall, expand-fills the
 	# panel height. The TextureRect is COVERED (center crop) so the
 	# 1920x1280 art fills the area with no letterboxing.
 	# (Min 200 -> 130, 2026-12-03: the 200px art minimum made the
 	# panel's content minimum ~598px, as tall as the main area, so
-	# the panel could not center vertically — see the SHRINK_CENTER
-	# note above. 130px keeps a panoramic art strip while leaving
-	# ~38px equal margins top/bottom at 720p. Min 130 -> 170,
-	# 2026-12-03: user said the preview card is too small — the
-	# taller art makes the card ~568px tall with ~18px margins,
-	# still vertically centered.)
+	# the panel could not center vertically. 130px kept a panoramic
+	# art strip with ~38px equal margins top/bottom at 720p. Min
+	# 130 -> 170, 2026-12-03, and 170 -> 180, 2026-12-04: the user
+	# said the preview card is still too small — the taller art
+	# makes the card ~578px tall. The card is centered on the
+	# SCREEN now, not the main area — see the panel note above and
+	# _center_preview_panel_on_screen.)
 	var art_margin := MarginContainer.new()
 	art_margin.add_theme_constant_override("margin_left", 1)
 	art_margin.add_theme_constant_override("margin_right", 1)
@@ -1717,7 +1805,7 @@ func _build_ui() -> void:
 	art_margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	preview_vbox.add_child(art_margin)
 	var art_wrap := Control.new()
-	art_wrap.custom_minimum_size = Vector2(0, 170)
+	art_wrap.custom_minimum_size = Vector2(0, 180)
 	art_wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	art_wrap.clip_contents = true
 	art_margin.add_child(art_wrap)
@@ -1918,8 +2006,9 @@ func _build_world_map(parent: Control) -> void:
 	parent.add_child(map_area)
 	# Dotted path behind the islands, through island art centers.
 	# Baked ImageTexture (see MapPath): one TextureRect, 1 draw
-	# call; STRETCH_SCALE so the 920x610 bake fills the map area
-	# whatever its real size is.
+	# call. The bake is at the map area's real size (MapPath
+	# re-bakes on resize, Ch.90), so STRETCH_SCALE is 1:1 — the
+	# dots stay glued to the island centers on every screen size.
 	_map_path = MapPath.new()
 	_map_path.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_map_path.stretch_mode = TextureRect.STRETCH_SCALE
@@ -2228,12 +2317,13 @@ func _refresh_preview() -> void:
 	_preview_name.text = "%d. %s" % [n, str(s.get("name", _selected_stage))]
 	# Mob count (2026-12-03, user): the preview shows how many mobs
 	# come out, not the wave count — the game is flood (no waves).
-	# Flood target: 500 + 200*(n-1) — S1 500, S2 700, S3 900, ...
-	# S10 2300 (see battle.gd _flood_target_total). The waves.json
+	# Flood target: 800 + 200*(n-1) — S1 800, S2 1000, S3 1200, ...
+	# S10 2600 (see battle.gd _flood_target_total). The waves.json
 	# non-boss sums equal these targets for S2-S10; S1's defs hold
-	# 185 and the flood cycles them up to 500, so the formula is
-	# the count that actually comes out on every stage.
-	var _mobs_text: String = "%d개체" % (500 + 200 * maxi(0, n - 1))
+	# 185 and the flood cycles them up to 800, so the formula is
+	# the count that actually comes out on every stage. Ch.87
+	# (2026-12-04, user): +300 mobs on every stage (base 500 -> 800).
+	var _mobs_text: String = "%d개체" % (800 + 200 * maxi(0, n - 1))
 	_preview_info.text = "%s · %s" % [_mobs_text, _stage_state_text(_selected_stage, n)]
 	# Info chip centered above the name banner (final lobby change
 	# 2026-11-26): drawn stars + difficulty label, then mob count /

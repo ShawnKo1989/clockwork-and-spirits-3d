@@ -3,9 +3,10 @@
 
 Mirrors scripts/battle.gd flood math, NOT the wave model in
 sim_balance.py:
-  * 500 mobs: S1 wave defs' non-boss ids (187), elite swap every
+  * 800 mobs: S1 wave defs' non-boss ids (185), elite swap every
     12th (i % 12 == 5, when a "-elite" def exists), cycled in order
-    up to 500. Bursts of 10 every 0.5 s (20/s, all out in 25 s).
+    up to 800. Bursts of 10 every 0.5 s (20/s, all out in 40 s).
+    Ch.87 (2026-12-04, user): +300 mobs on every stage (500 -> 800).
   * progress HP/speed scale: eff_wave = min(1 + prog*9, 3.0),
     hp = 1.09^(eff_wave-1), speed = (1 + (eff_wave-1)*0.045) * 1.2.
   * final boss e-s1-boss-10 last, alone, 3 s after the last burst,
@@ -50,7 +51,7 @@ from sim_balance import Data, Mob, Tower, TILE, DT  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 BURST = 10
 BURST_INTERVAL = 0.5
-TARGET_TOTAL = 500
+TARGET_TOTAL = 800
 LIVES = 20
 SIM_CAP = 400.0
 # Attack-speed middle-track lanes (skill_tree_data.gd): clockwork +
@@ -676,7 +677,7 @@ def main():
         data, None if not args.no_passives else set())
     from collections import Counter
     mix = Counter(ev["enemyId"] for ev in events)
-    print(f"flood: {len(events)} spawns (500 mobs + boss), totalHP={total_hp:,.0f}")
+    print(f"flood: {len(events)} spawns (800 mobs + boss), totalHP={total_hp:,.0f}")
     print(f"  mix: {dict(sorted(mix.items()))}")
     keys = list(FIELDS) if args.all else (args.field or ["2B+2L", "1A+2L", "6xT1"])
     out = {"total_hp": round(total_hp), "mix": dict(mix), "sims": []}

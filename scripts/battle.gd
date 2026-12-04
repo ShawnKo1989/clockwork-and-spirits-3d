@@ -77,9 +77,10 @@ var wave_time: float = 0.0 # combat clock since the flood started (Flutter _wave
 ## No-wave flood state (2026-12-02): one continuous spawn queue
 ## built at start from every wave def of the stage (mid bosses
 ## dropped, final boss appended last). Stage totals (2026-12-03,
-## user: +200 mobs per stage): S1 500, S2 700, ... S10 2300
-## (see _flood_target_total).
-const FLOOD_SPAWN_INTERVAL := 0.05 # (2026-12-03, Ch.69, user): one mob every 0.05s, individually — no bursts, no lines. 500 mobs take 25s to pour in at 20/s (same inflow as the old 10/0.5s bursts, but 1-by-1). Kept as ONE constant so the interval is easy to tune later — the user will try 0.05s first and may lower it further. Entrance is wide, so each mob spawns at a random lateral position across the full entrance width.
+## user: +200 mobs per stage): S1 800, S2 1000, ... S10 2600
+## (see _flood_target_total). Ch.87 (2026-12-04, user): +300 mobs
+## on every stage — base 500 -> 800, step stays +200.
+const FLOOD_SPAWN_INTERVAL := 0.05 # (2026-12-03, Ch.69, user): one mob every 0.05s, individually — no bursts, no lines. 800 mobs take 40s to pour in at 20/s (same inflow as the old 10/0.5s bursts, but 1-by-1). Kept as ONE constant so the interval is easy to tune later — the user will try 0.05s first and may lower it further. Entrance is wide, so each mob spawns at a random lateral position across the full entrance width.
 ## STAGE-2 WIDE ROAD (2026-12-03, user: every mob road must be
 ## 3+ cells wide — was: only the first 5 cells of each entrance
 ## flared, then the road narrowed back to 1 cell). The 1.9 ribbon
@@ -131,7 +132,7 @@ const CHOKE_TO_FRAC := 0.70
 ## Separation (2026-12-03, Ch.69, user: fluid individual movement):
 ## neighbours closer than SEP_DIST push apart laterally. Spatial
 ## hash cell size + max lateral push (world units). O(n) via the
-## grid — safe at 500-2300 mobs.
+## grid — safe at 800-2600 mobs.
 const SEP_DIST: float = 0.9
 const SEP_CELL: float = 2.0
 const SEP_MAX_PUSH: float = 0.9
@@ -151,7 +152,7 @@ var _wide_road_stage: bool = false # stages 1-3: wide-road flare + roadbed (S2_*
 var roadbed_cells: Dictionary = {} # wide-road stage roadbed (flat, non-buildable)
 var _flat_pads: bool = true
 ## S1 pilot flood tuning — PREVIEW ONLY (2026-12-02, user feedback):
-##  * 500 mobs (was ~100): the queue cycles the wave-def mix to
+##  * 800 mobs (was ~100): the queue cycles the wave-def mix to
 ##    reach the target (S1 defs hold 185 non-boss).
 ##  * Ch.69 (2026-12-03, user): ONE mob every 0.05s, individually
 ##    (was bursts of 10 every 0.5s — 50 bursts, the whole flood out
@@ -193,10 +194,11 @@ var _curse_pulse: Dictionary = {} # tower instance_id -> next aura-curse pulse w
 # --- Lucky Defense (2026-12-02): skill-tree build phase ---
 ## Only towers unlocked in the skill tree can be built, only
 ## before the start button is pressed, directly from a list
-## (no summon, no bench, no random). LOWER-TOWER BAN (2026-12-03,
-## user — Ch.60): only the highest unlocked tower per chain is in
-## that list — a lower tower is hidden once a higher tier of its
-## chain is unlocked (SkillTreeData.is_buildable_tower; already-built
+## (no summon, no bench, no random). LOWER-TOWER BAN LIFTED
+## (2026-12-04, user — Ch.86): the Ch.60 rule that hid a lower
+## tower once a higher tier of its chain was unlocked is gone —
+## every unlocked tower is in that list
+## (SkillTreeData.is_buildable_tower; already-built
 ## field towers stay). Skill upgrades apply at
 ## fire time through the GameState helpers. Kill gold
 ## (basic/fast/tank/special 1, boss 2 — 2026-12-02, user: ~1 gold
@@ -3959,7 +3961,7 @@ func _tick_spawns(delta: float) -> void:
 ## smoothed world-XZ push into enemy.sep_push; Enemy projects it
 ## onto its travel perpendicular inside the road clamp, so the push
 ## can never shove a mob off the road. O(n) via the grid — safe at
-## 500-2300 mobs. Bosses are skipped (they walk alone). Runs for
+## 800-2600 mobs. Bosses are skipped (they walk alone). Runs for
 ## flood AND classic stages (shared movement code).
 func _tick_separation(delta: float) -> void:
 	var grid: Dictionary = {}
@@ -4388,13 +4390,14 @@ func _current_scale() -> Vector2:
 	return Vector2(hp, spd)
 
 
-## Flood target (2026-12-03, user): +200 mobs per stage — S1 500,
-## S2 700, S3 900, ... S10 2300 (500 + 200*(n-1)).
+## Flood target (2026-12-03, user): +200 mobs per stage — S1 800,
+## S2 1000, S3 1200, ... S10 2600 (800 + 200*(n-1)). Ch.87
+## (2026-12-04, user): +300 mobs on every stage (base 500 -> 800).
 ## The raw wave defs hold the composition; the queue is
 ## stride-sampled (or cycled, when the defs hold fewer) to the
 ## target, so the mix of archetypes is preserved, nothing invented.
 func _flood_target_total(stage_n: int, nonboss_total: int) -> int:
-	return 500 + 200 * maxi(0, stage_n - 1)
+	return 800 + 200 * maxi(0, stage_n - 1)
 
 
 ## Build the flood queue from the stage's wave defs (waves.json
@@ -4417,7 +4420,7 @@ func _flood_target_total(stage_n: int, nonboss_total: int) -> int:
 ##    picks a random lateral position across the full entrance
 ##    width, and entrances take exact shares (same 60:40 / 50:30:20
 ##    shares as the old wave split; secondary entrances start 2.5s
-##    late). 500 mobs take ~25s at 20/s (same inflow as the old
+##    late). 800 mobs take ~40s at 20/s (same inflow as the old
 ##    bursts, but 1-by-1). Interval is one constant
 ##    (FLOOD_SPAWN_INTERVAL) so it is easy to tune later.
 func _build_flood_queue() -> void:
@@ -4464,8 +4467,8 @@ func _build_flood_queue() -> void:
 	else:
 		for j in range(target):
 			sampled.append(ids[int(float(j) * float(ids.size()) / float(target))])
-	# PREVIEW ONLY (500-mob flood): when the defs hold fewer than
-	# the target (S1: 185 < 500), cycle the sampled mix in order
+	# PREVIEW ONLY (800-mob flood): when the defs hold fewer than
+	# the target (S1: 185 < 800), cycle the sampled mix in order
 	# until the target is reached — same archetype mix, repeated.
 	if sampled.size() < target and not sampled.is_empty():
 		var base: Array = sampled.duplicate()
@@ -4479,7 +4482,7 @@ func _build_flood_queue() -> void:
 	# entrances are assigned in exact shares then shuffled too, and
 	# each mob spawns ALONE every FLOOD_SPAWN_INTERVAL (0.05s) at a
 	# random lateral position across the full entrance width.
-	# 500 mobs take ~25s at 20/s (same inflow as the old bursts).
+	# 800 mobs take ~40s at 20/s (same inflow as the old bursts).
 	for i in range(sampled.size() - 1, 0, -1):
 		var j: int = randi_range(0, i)
 		var tmp = sampled[i]
@@ -5949,13 +5952,11 @@ func _build_remaining(tower_id: String) -> int:
 
 
 ## Rebuild the build-list data from the save's unlocked set.
-## LOWER-TOWER BAN (2026-12-03, user — Ch.60): only the highest
-## unlocked tower per chain is buildable — a lower tower whose chain
-## has a higher unlocked tier is HIDDEN from the build list (not
-## shown disabled: the bottom bar stays clean). Skill-tree nodes
+## BAN LIFTED (2026-12-04, user — Ch.86): every unlocked tower is
+## buildable — no chain-maximum filter anymore. Skill-tree nodes
 ## themselves are untouched, and towers already on the field stay
-## (this only gates new construction). The filter is the pure
-## SkillTreeData rule, derived from the prereq links.
+## (this only gates new construction). The list is the pure
+## SkillTreeData rule (unlocked = buildable).
 func _rebuild_build_list() -> void:
 	_build_list.clear()
 	if data == null:
@@ -5969,7 +5970,7 @@ func _rebuild_build_list() -> void:
 	for tid in unlocked.keys():
 		var tid_s: String = str(tid)
 		if not buildable.has(tid_s):
-			continue # superseded by a higher unlocked tower in its chain
+			continue # not in buildable_towers (Ch.86: unlocked = buildable)
 		var tdef: Dictionary = data.tower(tid_s)
 		if tdef.is_empty():
 			continue # NEW* nodes and unknown ids have no tower data

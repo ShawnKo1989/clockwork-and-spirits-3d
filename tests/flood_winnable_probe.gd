@@ -2,7 +2,7 @@ extends Node
 ## Winnability probe (2026-12-02, verification only, NOT a pass/fail test).
 ## Run headless:
 ##   ~/godot/godot --headless --path <project> res://tests/flood_winnable_probe.tscn
-## Question: can ANY T1-only field clear the 500-mob Stage-1 flood?
+## Question: can ANY T1-only field clear the 800-mob Stage-1 flood?
 ## Field: the 6 debug-grant T1 towers (1-A/1-C/1-D/1-E/1-F/1-H),
 ## each fully upgraded (power 3 / middle 3 / capacity 3 = 3 units
 ## each, 18 towers on best-coverage slots). That is FAR stronger

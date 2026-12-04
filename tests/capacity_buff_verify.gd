@@ -67,7 +67,7 @@ func _ready() -> void:
 	_check(SkillTreeData.capacity_max_units_for("1-B", 3) == 3, "1-B Lv3 -> 3 units")
 	_check(SkillTreeData.capacity_max_units_for("2-A", 1) == 2, "2-A Lv1 -> 2 units")
 	_check(SkillTreeData.upgrade_cost(1, 4, "capacity", "1-A") == 2000, "1-A capacity Lv4 costs 2000 (got %d)" % SkillTreeData.upgrade_cost(1, 4, "capacity", "1-A"))
-	_check(SkillTreeData.upgrade_cost(1, 3, "capacity", "1-A") == 864, "1-A capacity Lv3 still costs 864")
+	_check(SkillTreeData.upgrade_cost(1, 3, "capacity", "1-A") == 1728, "1-A capacity Lv3 still costs 1728")
 	_check(SkillTreeData.upgrade_cost(1, 4, "capacity", "1-B") == 0, "1-B capacity Lv4 costs 0 (blocked)")
 	_check(SkillTreeData.upgrade_cost(1, 4, "capacity") == 0, "capacity Lv4 without tower id costs 0 (blocked)")
 	_check(SkillTreeData.capacity_max_level(1) == 3, "completion cap T1 still 3")
@@ -114,18 +114,18 @@ func _ready() -> void:
 	_gs.evo_stone_stages = []
 	_gs.checkpoint = {}
 	_gs.selected_stage = "stage-1"
-	_check(int(_gs.upgrade_cost_for("1-A", "capacity")) == 600, "1-A capacity Lv1 costs 600 (got %d)" % int(_gs.upgrade_cost_for("1-A", "capacity")))
+	_check(int(_gs.upgrade_cost_for("1-A", "capacity")) == 1200, "1-A capacity Lv1 costs 1200 (got %d)" % int(_gs.upgrade_cost_for("1-A", "capacity")))
 	_check(bool(_gs.upgrade_track("1-A", "power")), "buy 1-A power Lv1")
 	_check(bool(_gs.upgrade_track("1-A", "power")), "buy 1-A power Lv2")
 	_check(bool(_gs.upgrade_track("1-A", "power")), "buy 1-A power Lv3")
 	_check(bool(_gs.upgrade_track("1-A", "middle")), "buy 1-A middle Lv1")
 	_check(bool(_gs.upgrade_track("1-A", "middle")), "buy 1-A middle Lv2")
 	_check(bool(_gs.upgrade_track("1-A", "middle")), "buy 1-A middle Lv3")
-	_check(bool(_gs.upgrade_track("1-A", "capacity")), "buy 1-A capacity Lv1 (600)")
-	_check(int(_gs.upgrade_cost_for("1-A", "capacity")) == 720, "1-A capacity Lv2 costs 720 (got %d)" % int(_gs.upgrade_cost_for("1-A", "capacity")))
-	_check(bool(_gs.upgrade_track("1-A", "capacity")), "buy 1-A capacity Lv2 (720)")
-	_check(int(_gs.upgrade_cost_for("1-A", "capacity")) == 864, "1-A capacity Lv3 costs 864 (got %d)" % int(_gs.upgrade_cost_for("1-A", "capacity")))
-	_check(bool(_gs.upgrade_track("1-A", "capacity")), "buy 1-A capacity Lv3 (864)")
+	_check(bool(_gs.upgrade_track("1-A", "capacity")), "buy 1-A capacity Lv1 (1200)")
+	_check(int(_gs.upgrade_cost_for("1-A", "capacity")) == 1440, "1-A capacity Lv2 costs 1440 (got %d)" % int(_gs.upgrade_cost_for("1-A", "capacity")))
+	_check(bool(_gs.upgrade_track("1-A", "capacity")), "buy 1-A capacity Lv2 (1440)")
+	_check(int(_gs.upgrade_cost_for("1-A", "capacity")) == 1728, "1-A capacity Lv3 costs 1728 (got %d)" % int(_gs.upgrade_cost_for("1-A", "capacity")))
+	_check(bool(_gs.upgrade_track("1-A", "capacity")), "buy 1-A capacity Lv3 (1728)")
 	_check(int(_gs.tower_max_units("1-A")) == 3, "1-A max units is 3 at capacity Lv3")
 	_check(bool(_gs.is_node_completed("1-A")), "1-A node COMPLETED at capacity 3/3 (Lv4 not required)")
 	_check(int(_gs.upgrade_cost_for("1-A", "capacity")) == 2000, "1-A capacity Lv4 costs 2000 (got %d)" % int(_gs.upgrade_cost_for("1-A", "capacity")))
@@ -291,9 +291,9 @@ func _run_battle_checks(by_id: Dictionary) -> void:
 	_check(t5._pulse_ring != null and t5._pulse_ring.mesh is TorusMesh, "5-D pulse mesh is a TorusMesh")
 	t5.queue_free()
 	# --- Refund: 1-A fully bought (power 3 + middle 3 + capacity 4) ---
-	# power 300+360+432=1092, middle 1092, capacity 600+720+864+2000=4184 -> 6368 gold; 5 stones.
+	# power 600+720+864=2184, middle 2184, capacity 1200+1440+1728+2000=6368 -> 10736 gold; 5 stones.
 	var refund: Dictionary = gs.skill_reset_refund()
-	_check(int(refund.get("gold", -1)) == 6368, "refund gold is 6368 (got %s)" % str(refund.get("gold", "?")))
+	_check(int(refund.get("gold", -1)) == 10736, "refund gold is 10736 (got %s)" % str(refund.get("gold", "?")))
 	_check(int(refund.get("stones", -1)) == 5, "refund stones is 5 (got %s)" % str(refund.get("stones", "?")))
 
 

@@ -29,10 +29,11 @@ extends Node
 ##     mouth (27,3) is EXACTLY 3; named zones (top-left bend,
 ##     bottom-left bend, mid legs, pre-core, core) each >= 3
 ##   * LIVE: flood stage (_is_flood_stage, _wide_road_stage,
-##     _flat_pads, not _is_stage2): _flood_total == 500, lanes
+##     _flat_pads, not _is_stage2): _flood_total == 800, lanes
 ##     +-2.4 whole route (lane_max 2.4, flare_to_frac 0.0),
 ##     final boss e-s1-boss-10 queued LAST with flood-pace
 ##     speedScale, boss hp 960; start button once (2nd no-op)
+##     Ch.87 (2026-12-04, user): +300 mobs on every stage (500 -> 800).
 ##   * ENTRANCE: single entrance pouring; mobs with distance < 6
 ##     span >= 3 distinct lateral rows (spawn 3-across)
 ##   * CONTAINMENT (sampled every frame): every alive mob's
@@ -405,7 +406,7 @@ func _process(_delta: float) -> void:
 			_check(await _capture(OUT_DIR + "/stage1u_map.png"), "stage1u_map.png saved")
 			_battle.start_wave()
 			_check(_battle.phase == "fighting", "S1 flood started (phase fighting)")
-			_check(_battle._flood_total == 500, "S1 flood total 500 (got %d)" % _battle._flood_total)
+			_check(_battle._flood_total == 800, "S1 flood total 800 (got %d)" % _battle._flood_total)
 			_check(_battle._final_boss_id == "e-s1-boss-10", "final boss e-s1-boss-10 (got %s)" % str(_battle._final_boss_id))
 			var boss_ev: Dictionary = {}
 			var mob_max_sc: float = 0.0
@@ -422,7 +423,7 @@ func _process(_delta: float) -> void:
 				max_lane = maxf(max_lane, ln)
 				if ln > 1.2:
 					wide_n += 1
-			_check(mob_n == 500, "flood queue 500 non-boss mobs (got %d)" % mob_n)
+			_check(mob_n == 800, "flood queue 800 non-boss mobs (got %d)" % mob_n)
 			_check(not boss_ev.is_empty(), "final boss queued last")
 			if not boss_ev.is_empty():
 				var last_t: float = 0.0
@@ -440,7 +441,7 @@ func _process(_delta: float) -> void:
 			# Second press must be a no-op.
 			var ev_n: int = _battle.spawn_events.size()
 			_battle.start_wave()
-			_check(_battle.spawn_events.size() == ev_n and _battle._flood_total == 500, "second start press is a no-op")
+			_check(_battle.spawn_events.size() == ev_n and _battle._flood_total == 800, "second start press is a no-op")
 			Engine.time_scale = 2.0
 			_sampling = true
 			_fit_camera(_battle, Vector3(22, 0, -6), 16.0)

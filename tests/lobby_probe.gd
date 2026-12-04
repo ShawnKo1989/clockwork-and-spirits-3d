@@ -4,13 +4,14 @@ extends Node
 ## Checks:
 ##  * scenes/lobby.tscn instantiates headless with no script error, data loads.
 ##  * 10 stage nodes exist with the correct names/mob counts from
-##    data/stages.json (1 푸른 초원 500개체, 2 바람의 계곡 700개체,
-##    3 이끼 고대 유적 900개체, 4 안개 낀 늪지대 1100개체,
-##    5 황금빛 사막 1300개체, 6 메마른 협곡 1500개체,
-##    7 잿빛 전장 1700개체, 8 얼어붙은 설원 1900개체,
-##    9 불타는 마을 2100개체, 10 군주의 심연 2300개체).
-##    Mob count = flood target 500 + 200*(n-1) (2026-12-03, user:
+##    data/stages.json (1 푸른 초원 800개체, 2 바람의 계곡 1000개체,
+##    3 이끼 고대 유적 1200개체, 4 안개 낀 늪지대 1400개체,
+##    5 황금빛 사막 1600개체, 6 메마른 협곡 1800개체,
+##    7 잿빛 전장 2000개체, 8 얼어붙은 설원 2200개체,
+##    9 불타는 마을 2400개체, 10 군주의 심연 2600개체).
+##    Mob count = flood target 800 + 200*(n-1) (2026-12-03, user:
 ##    preview shows mob count, not waves — the game is flood).
+##    Ch.87 (2026-12-04, user): +300 mobs on every stage.
 ##  * Unlock state on a fresh save: only stage 1 unlocked (GameState +
 ##    node state text "잠김" on stages 2-10, not on stage 1); selecting a
 ##    locked stage SHOWS its preview (dimmed art, "잠김") but keeps
@@ -33,16 +34,16 @@ extends Node
 ## The GameState save is snapshotted at start and restored on exit.
 
 const EXPECT: Array = [
-	["stage-1", "푸른 초원", 500],
-	["stage-2", "바람의 계곡", 700],
-	["stage-3", "이끼 고대 유적", 900],
-	["stage-4", "안개 낀 늪지대", 1100],
-	["stage-5", "황금빛 사막", 1300],
-	["stage-6", "메마른 협곡", 1500],
-	["stage-7", "잿빛 전장", 1700],
-	["stage-8", "얼어붙은 설원", 1900],
-	["stage-9", "불타는 마을", 2100],
-	["stage-10", "군주의 심연", 2300],
+	["stage-1", "푸른 초원", 800],
+	["stage-2", "바람의 계곡", 1000],
+	["stage-3", "이끼 고대 유적", 1200],
+	["stage-4", "안개 낀 늪지대", 1400],
+	["stage-5", "황금빛 사막", 1600],
+	["stage-6", "메마른 협곡", 1800],
+	["stage-7", "잿빛 전장", 2000],
+	["stage-8", "얼어붙은 설원", 2200],
+	["stage-9", "불타는 마을", 2400],
+	["stage-10", "군주의 심연", 2600],
 ]
 
 ## Preview-panel overlay expectations (redesign 2026-11-26): per stage,
@@ -137,9 +138,9 @@ func _ready() -> void:
 			continue
 		_check(str(s.get("name", "")) == str(e[1]), "%s name '%s' (got '%s')" % [str(e[0]), str(e[1]), str(s.get("name", ""))])
 		# Mob count (2026-12-03): EXPECT's third column is the flood
-		# target 500 + 200*(n-1) — the count the preview shows.
+		# target 800 + 200*(n-1) — the count the preview shows.
 		var n: int = int(str(e[0]).trim_prefix("stage-"))
-		_check(500 + 200 * maxi(0, n - 1) == int(e[2]), "%s mob count %d matches flood target 500+200*(n-1)" % [str(e[0]), int(e[2])])
+		_check(800 + 200 * maxi(0, n - 1) == int(e[2]), "%s mob count %d matches flood target 800+200*(n-1)" % [str(e[0]), int(e[2])])
 
 	var packed: PackedScene = load("res://scenes/lobby.tscn")
 	_check(packed != null, "lobby scene loads")
@@ -203,7 +204,7 @@ func _run_checks() -> void:
 			await get_tree().create_timer(0.45).timeout
 			_check(pv_n != null and str(pv_n.text).contains(str(e[1])), "preview name for %s is '%s'" % [str(e[0]), str(e[1])])
 			# Mob count (2026-12-03, user): the preview shows
-			# "%d개체" (flood target 500 + 200*(n-1)), not waves.
+			# "%d개체" (flood target 800 + 200*(n-1)), not waves.
 			var _want: String = "%d개체" % int(e[2])
 			_check(pv_i != null and str(pv_i.text).contains(_want), "preview info for %s shows '%s'" % [str(e[0]), _want])
 			_check(pv_i != null and not str(pv_i.text).contains("웨이브"), "preview info for %s has no wave text" % str(e[0]))
@@ -292,7 +293,7 @@ func _run_checks() -> void:
 	var pv_info: Label = lobby.get("_preview_info")
 	var pv_art: TextureRect = lobby.get("_preview_art")
 	_check(pv_name != null and str(pv_name.text).contains("푸른 초원"), "preview name shows stage 1 (푸른 초원)")
-	_check(pv_info != null and str(pv_info.text).contains("500개체"), "preview info shows 500개체 (mob count, stage 1)")
+	_check(pv_info != null and str(pv_info.text).contains("800개체"), "preview info shows 800개체 (mob count, stage 1)")
 	_check(pv_art != null, "preview art node exists")
 	_check(pv_art != null and pv_art.texture != null, "preview art texture loads (stage-1 concept or bg art)")
 	var pv_path: String = str(pv_art.texture.resource_path) if pv_art != null and pv_art.texture != null else "none"
@@ -301,7 +302,7 @@ func _run_checks() -> void:
 	_check(pv_path.contains("bg-stage1.webp") or pv_path.contains("concept-stage1.webp"), "preview art is concept- or bg-stage1.webp (got %s)" % pv_path)
 	_check(pv_art != null and pv_art.stretch_mode == TextureRect.STRETCH_KEEP_ASPECT_COVERED, "preview art is cover-fit (no letterboxing)")
 	var pv_ov2: Label = lobby.get("_preview_overlay_info")
-	_check(pv_ov2 != null and str(pv_ov2.text).contains("500개체") and str(pv_ov2.text).contains("입구 1개"), "preview overlay shows mob count + entrances (got '%s')" % str(pv_ov2.text if pv_ov2 != null else "none"))
+	_check(pv_ov2 != null and str(pv_ov2.text).contains("800개체") and str(pv_ov2.text).contains("입구 1개"), "preview overlay shows mob count + entrances (got '%s')" % str(pv_ov2.text if pv_ov2 != null else "none"))
 
 	# --- Island + UI art textures all load.
 	var card_art: Dictionary = lobby.get("_card_art")

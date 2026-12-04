@@ -55,14 +55,15 @@ class_name SkillTreeData
 ##    capacity up to its tier cap (T1 3, T2+ 1). Middle track is
 ##    attack_speed on the 태엽 + 번개 lanes, attack_range everywhere
 ##    else. Cost(level n) = round(base[tier] * 1.2^(n-1)); base
-##    T1..T5 = 300/450/650/950/1300 (2026-12-03, user: prices
-##    raised; capacity track costs 2x — max buildable units is
+##    T1..T5 = 600/750/950/1250/1600 (2026-12-03, user: prices
+##    raised; 2026-12-04, user: +300 to every base cost;
+##    capacity track costs 2x — max buildable units is
 ##    the strongest effect). Death now keeps run gold and the
 ##    Stage-1 flood is 500 mobs x ~1 gold, so a full clear pays
-##    ~502 gold; T1 full node 4368 gold ≈ 8.7 full clears, T5
-##    full node 12064 ≈ 24.0. NOTE: T1 full (4368) is slightly
-##    more than T2 full (4176) — T1 capacity 3 levels (2184)
-##    vs T2 capacity 1 level (900). Effects unchanged.)
+##    ~502 gold; T1 full node 8736 gold ≈ 17.4 full clears, T5
+##    full node 14848 ≈ 29.6. NOTE: T1 full (8736) is more
+##    than T2 full (6960) — T1 capacity 3 levels (4368)
+##    vs T2 capacity 1 level (1500). Effects unchanged.)
 ##  * Effects (temporary): power +10% damage/level; middle +10%
 ##    attack speed or range/level; capacity max units 1 -> 2 -> 3
 ##    (T1, levels 0..3) or 1 -> 2 (T2+, levels 0..1).
@@ -108,18 +109,20 @@ const STAGE_EVOLUTION_STONES := 1
 ## value, no doubling.
 const GOLD_PER_KILL: Dictionary = {"basic": 1, "fast": 2, "tank": 3, "special": 2}
 ## Upgrade base cost by tier (2026-12-03, user: prices raised;
-## capacity track costs 2x — it raises max buildable units
-## 1 -> 2 -> 3, the strongest effect). Per-level: T1 300/360/432
-## (track 1092, node 4368); T2 450/540/648 (1638, node 4176
-## with the capacity cap); T3 650/780/936 (2366, node 6032);
-## T4 950/1140/1368 (3458, node 8816); T5 1300/1560/1872
-## (4732, node 12064). Capacity (2x): T1 600/720/864 (2184);
-## T2 900, T3 1300, T4 1900, T5 2600 (1 level each). Node
-## totals count capacity only to its tier cap (T1 3 levels,
-## T2+ 1). NOTE: T1 full (4368) costs slightly MORE than T2
-## full (4176) — T1 has 3 capacity levels (2184) vs T2's 1
-## (900). Honest quirk of the 2x capacity multiplier.
-const UPGRADE_BASE_COST: Dictionary = {1: 300, 2: 450, 3: 650, 4: 950, 5: 1300}
+## 2026-12-04, user: +300 to every base cost — mob counts +300
+## raised gold income, so costs rise to match. Capacity track
+## costs 2x — it raises max buildable units 1 -> 2 -> 3, the
+## strongest effect). Per-level: T1 600/720/864 (track 2184,
+## node 8736); T2 750/900/1080 (2730, node 6960 with the
+## capacity cap); T3 950/1140/1368 (3458, node 8816); T4
+## 1250/1500/1800 (4550, node 11600); T5 1600/1920/2304
+## (5824, node 14848). Capacity (2x): T1 1200/1440/1728
+## (4368); T2 1500, T3 1900, T4 2500, T5 3200 (1 level each).
+## Node totals count capacity only to its tier cap (T1 3
+## levels, T2+ 1). NOTE: T1 full (8736) costs MORE than T2
+## full (6960) — T1 has 3 capacity levels (4368) vs T2's 1
+## (1500). Honest quirk of the 2x capacity multiplier.
+const UPGRADE_BASE_COST: Dictionary = {1: 600, 2: 750, 3: 950, 4: 1250, 5: 1600}
 const UPGRADE_COST_GROWTH := 1.2
 ## Capacity-track cost multiplier (2026-12-03, user: capacity
 ## prices were too low). Applied in upgrade_cost() when the
@@ -218,22 +221,18 @@ static func prereqs_for(tower_id: String) -> Array:
 	return []
 
 
-## LOWER-TOWER CONSTRUCTION BAN (2026-12-03, user: "업그레이드 되고
-## 나면, 하위타워는 건설에 쓰이지 못하게 해야되" — Ch.60).
-## Once a higher-tier tower in the same chain is unlocked, the lower
-## towers of that chain can no longer be BUILT — only the highest
-## unlocked tower per chain is buildable. Unlock / upgrade state and
-## the skill-tree nodes themselves are untouched; already-built field
-## towers stay as they are. The rule is derived from the prereq
-## links (prereqs_for, which mirrors skill_tree.json), never from a
-## hardcoded table: a tower is superseded iff some OTHER unlocked
-## tower has it among its (transitive) prereqs. The merge is handled
-## by the links themselves — 4-I's prereqs are BOTH 3-A and 3-B, so
-## unlocking 용광로 발리스타 supersedes the 태엽 line (3-A -> 2-A
-## -> 1-A) AND the 화염 기계 line (3-B -> 2-B) at once, and 5-A
-## supersedes 4-I and everything below it in both lines. A tower
-## with no unlocked descendant (chain tip, or a lane whose next
-## node is not unlocked yet) stays buildable.
+## LOWER-TOWER CONSTRUCTION BAN LIFTED (2026-12-04, user — Ch.86):
+## Ch.60 (2026-12-03, user: "업그레이드 되고 나면, 하위타워는
+## 건설에 쓰이지 못하게 해야되") once hid lower towers of a chain
+## when a higher tier was unlocked. The user lifted the ban because
+## the balance did not work out ("밸런스가 좀 안맞아"): EVERY
+## unlocked tower is buildable again, lower tiers included. The
+## superseded_towers() derivation below is kept as a pure helper
+## (prereq-link analysis, merge handling for 4-I / 5-A), but it no
+## longer gates construction. Unlock / upgrade state and the
+## skill-tree nodes themselves are untouched; already-built field
+## towers stay as they are. Capacity limits (T1 max 3 units, T2+
+## max 2, 1-A max 4) are separate and unchanged.
 static func _all_prereq_ancestors(tower_id: String) -> Dictionary:
 	var out: Dictionary = {}
 	var stack: Array = prereqs_for(tower_id).duplicate()
@@ -247,8 +246,10 @@ static func _all_prereq_ancestors(tower_id: String) -> Dictionary:
 	return out
 
 
-## Unlocked towers that are superseded (a higher-tier tower of the
-## same chain is also unlocked). Keys are tower ids, values true.
+## Unlocked towers that WOULD be superseded under the old Ch.60
+## ban (a higher-tier tower of the same chain is also unlocked).
+## Kept as a pure prereq-link helper; since Ch.86 it no longer
+## gates construction. Keys are tower ids, values true.
 static func superseded_towers(unlocked: Dictionary) -> Dictionary:
 	var out: Dictionary = {}
 	for uid in unlocked.keys():
@@ -260,23 +261,21 @@ static func superseded_towers(unlocked: Dictionary) -> Dictionary:
 	return out
 
 
-## True when this tower may be built: unlocked AND no higher-tier
-## tower of the same chain is unlocked. Unknown / locked ids are
-## never buildable.
+## True when this tower may be built: unlocked is enough since
+## Ch.86 (lower-tower ban lifted) — a higher-tier unlock in the
+## same chain no longer hides it. Unknown / locked ids are never
+## buildable.
 static func is_buildable_tower(tower_id: String, unlocked: Dictionary) -> bool:
-	if not unlocked.has(tower_id):
-		return false
-	return not superseded_towers(unlocked).has(tower_id)
+	return unlocked.has(tower_id)
 
 
 ## The unlocked towers that may be built, in unlocked-dict order
 ## (battle's _rebuild_build_list keeps that order for its cards).
+## Since Ch.86 this is every unlocked tower (ban lifted).
 static func buildable_towers(unlocked: Dictionary) -> Array:
-	var sup: Dictionary = superseded_towers(unlocked)
 	var out: Array = []
 	for uid in unlocked.keys():
-		if not sup.has(str(uid)):
-			out.append(str(uid))
+		out.append(str(uid))
 	return out
 
 
@@ -522,22 +521,22 @@ static func passive_nodes() -> Array:
 	var gold_col := Color(0.910, 0.737, 0.416)
 	var hp_col := Color(1.000, 0.365, 0.478)
 	return [
-		{"id": "P-SPAWN-RABBIT", "passive": true, "name": "토끼 출현", "kind_label": "몹 출현", "glyph": "토", "pip": "+1", "color": gold_col, "pos": Vector2(140, 70), "prereqs": [], "cost_gold": 800, "effect_text": "초원 토끼 출현 — 처치 시 골드 2원", "link_to": "user", "user_point": Vector2(880, 140)},
-		{"id": "P-SPAWN-MUSHROOM", "passive": true, "name": "버섯 출현", "kind_label": "몹 출현", "glyph": "버", "pip": "+1", "color": gold_col, "pos": Vector2(275, 70), "prereqs": [], "cost_gold": 800, "effect_text": "버섯 처치 시 골드 2원", "link_to": "user", "user_point": Vector2(880, 140)},
-		{"id": "P-SPAWN-BOAR", "passive": true, "name": "멧돼지 출현", "kind_label": "몹 출현", "glyph": "멧", "pip": "+1", "color": gold_col, "pos": Vector2(410, 70), "prereqs": [], "cost_gold": 800, "effect_text": "멧돼지 처치 시 골드 3원", "link_to": "user", "user_point": Vector2(880, 140)},
-		{"id": "P-SPAWN-WINGED", "passive": true, "name": "날개달린 버섯", "kind_label": "몹 출현", "glyph": "날", "pip": "+1", "color": gold_col, "pos": Vector2(545, 70), "prereqs": [], "cost_gold": 800, "effect_text": "날개달린 버섯 처치 시 골드 3원", "link_to": "user", "user_point": Vector2(880, 140)},
-		{"id": "P-SPAWN-S2", "passive": true, "name": "2스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "2", "pip": "+1", "color": gold_col, "pos": Vector2(680, 70), "prereqs": [], "cost_gold": 800, "effect_text": "2스테이지 몹 출현 — 늑대, 바위게, 와이번, 하피 (처치 시 골드 2~3원)", "link_to": "user", "user_point": Vector2(880, 140)},
-		{"id": "P-SPAWN-S3", "passive": true, "name": "3스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "3", "pip": "+1", "color": gold_col, "pos": Vector2(815, 70), "prereqs": [], "cost_gold": 1000, "effect_text": "3스테이지 몹 출현 — 거미, 골렘, 가고일, 거신병 (처치 시 골드 2~3원)", "link_to": "user", "user_point": Vector2(880, 140)},
-		{"id": "P-SPAWN-S4", "passive": true, "name": "4스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "4", "pip": "+1", "color": gold_col, "pos": Vector2(950, 70), "prereqs": [], "cost_gold": 1200, "effect_text": "4스테이지 몹 출현 — 도마뱀, 거북이, 유령 (처치 시 골드 2~3원)", "link_to": "user", "user_point": Vector2(880, 140)},
-		{"id": "P-SPAWN-S5", "passive": true, "name": "5스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "5", "pip": "+1", "color": gold_col, "pos": Vector2(1085, 70), "prereqs": [], "cost_gold": 1400, "effect_text": "5스테이지 몹 출현 — 여우, 모래괴물, 전갈, 독수리, 드레이크 (처치 시 골드 2~3원)", "link_to": "user", "user_point": Vector2(880, 140)},
-		{"id": "P-SPAWN-S6", "passive": true, "name": "6스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "6", "pip": "+1", "color": gold_col, "pos": Vector2(1220, 70), "prereqs": [], "cost_gold": 1600, "effect_text": "6스테이지 몹 출현 — 그리핀, 오우거, 수호병, 새끼용, 익룡 (처치 시 골드 2~3원)", "link_to": "user", "user_point": Vector2(880, 140)},
-		{"id": "P-SPAWN-S7", "passive": true, "name": "7스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "7", "pip": "+1", "color": gold_col, "pos": Vector2(1355, 70), "prereqs": [], "cost_gold": 1800, "effect_text": "7스테이지 몹 출현 — 군견, 망치병, 기사, 드론 (처치 시 골드 2~3원)", "link_to": "user", "user_point": Vector2(880, 140)},
-		{"id": "P-SPAWN-S8", "passive": true, "name": "8스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "8", "pip": "+1", "color": gold_col, "pos": Vector2(1490, 70), "prereqs": [], "cost_gold": 2000, "effect_text": "8스테이지 몹 출현 — 눈표범, 매머드, 정령병, 올빼미, 서리요정 (처치 시 골드 2~3원)", "link_to": "user", "user_point": Vector2(880, 140)},
-		{"id": "P-SPAWN-S9", "passive": true, "name": "9스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "9", "pip": "+1", "color": gold_col, "pos": Vector2(1625, 70), "prereqs": [], "cost_gold": 2200, "effect_text": "9스테이지 몹 출현 — 사냥개, 골렘, 사제, 불사조, 성체용 (처치 시 골드 2~3원)", "link_to": "user", "user_point": Vector2(880, 140)},
-		{"id": "P-SPAWN-S10", "passive": true, "name": "10스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "10", "pip": "+1", "color": gold_col, "pos": Vector2(1760, 70), "prereqs": [], "cost_gold": 2400, "effect_text": "10스테이지 몹 출현 — 사냥개, 거신병, 사제, 가고일, 악마, 드레이크 (처치 시 골드 2~3원)", "link_to": "user", "user_point": Vector2(880, 140)},
-		{"id": "P-HP-25", "passive": true, "name": "생명력 강화(20 -> 25)", "kind_label": "생명력 강화", "glyph": "생", "icon": "hp-25", "pip": "25", "color": hp_col, "pos": Vector2(880, 230), "prereqs": [], "cost_gold": 1000, "effect_text": "최대 핵 생명 20 → 25", "link_to": "user", "user_point": Vector2(880, 140)},
-		{"id": "P-HP-30", "passive": true, "name": "생명력 강화(25 -> 30)", "kind_label": "생명력 강화", "glyph": "생", "icon": "hp-30", "pip": "30", "color": hp_col, "pos": Vector2(880, 290), "prereqs": ["P-HP-25"], "cost_gold": 1500, "effect_text": "최대 핵 생명 25 → 30", "link_to": "P-HP-25", "user_point": Vector2.ZERO},
-		{"id": "P-HP-40", "passive": true, "name": "생명력 강화(30 -> 40)", "kind_label": "생명력 강화", "glyph": "생", "icon": "hp-40", "pip": "40", "color": hp_col, "pos": Vector2(880, 350), "prereqs": ["P-HP-30"], "cost_gold": 2000, "effect_text": "최대 핵 생명 30 → 40", "link_to": "P-HP-30", "user_point": Vector2.ZERO},
+		{"id": "P-SPAWN-RABBIT", "passive": true, "name": "토끼 출현", "kind_label": "몹 출현", "glyph": "토", "pip": "+1", "color": gold_col, "pos": Vector2(140, 70), "prereqs": [], "cost_gold": 1100, "effect_text": "초원 토끼 출현 — 처치 시 골드 2원", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-SPAWN-MUSHROOM", "passive": true, "name": "버섯 출현", "kind_label": "몹 출현", "glyph": "버", "pip": "+1", "color": gold_col, "pos": Vector2(275, 70), "prereqs": [], "cost_gold": 1100, "effect_text": "버섯 처치 시 골드 2원", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-SPAWN-BOAR", "passive": true, "name": "멧돼지 출현", "kind_label": "몹 출현", "glyph": "멧", "pip": "+1", "color": gold_col, "pos": Vector2(410, 70), "prereqs": [], "cost_gold": 1100, "effect_text": "멧돼지 처치 시 골드 3원", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-SPAWN-WINGED", "passive": true, "name": "날개달린 버섯", "kind_label": "몹 출현", "glyph": "날", "pip": "+1", "color": gold_col, "pos": Vector2(545, 70), "prereqs": [], "cost_gold": 1100, "effect_text": "날개달린 버섯 처치 시 골드 3원", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-SPAWN-S2", "passive": true, "name": "2스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "2", "pip": "+1", "color": gold_col, "pos": Vector2(680, 70), "prereqs": [], "cost_gold": 1100, "effect_text": "2스테이지 몹 출현 — 늑대, 바위게, 와이번, 하피 (처치 시 골드 2~3원)", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-SPAWN-S3", "passive": true, "name": "3스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "3", "pip": "+1", "color": gold_col, "pos": Vector2(815, 70), "prereqs": [], "cost_gold": 1300, "effect_text": "3스테이지 몹 출현 — 거미, 골렘, 가고일, 거신병 (처치 시 골드 2~3원)", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-SPAWN-S4", "passive": true, "name": "4스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "4", "pip": "+1", "color": gold_col, "pos": Vector2(950, 70), "prereqs": [], "cost_gold": 1500, "effect_text": "4스테이지 몹 출현 — 도마뱀, 거북이, 유령 (처치 시 골드 2~3원)", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-SPAWN-S5", "passive": true, "name": "5스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "5", "pip": "+1", "color": gold_col, "pos": Vector2(1085, 70), "prereqs": [], "cost_gold": 1700, "effect_text": "5스테이지 몹 출현 — 여우, 모래괴물, 전갈, 독수리, 드레이크 (처치 시 골드 2~3원)", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-SPAWN-S6", "passive": true, "name": "6스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "6", "pip": "+1", "color": gold_col, "pos": Vector2(1220, 70), "prereqs": [], "cost_gold": 1900, "effect_text": "6스테이지 몹 출현 — 그리핀, 오우거, 수호병, 새끼용, 익룡 (처치 시 골드 2~3원)", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-SPAWN-S7", "passive": true, "name": "7스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "7", "pip": "+1", "color": gold_col, "pos": Vector2(1355, 70), "prereqs": [], "cost_gold": 2100, "effect_text": "7스테이지 몹 출현 — 군견, 망치병, 기사, 드론 (처치 시 골드 2~3원)", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-SPAWN-S8", "passive": true, "name": "8스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "8", "pip": "+1", "color": gold_col, "pos": Vector2(1490, 70), "prereqs": [], "cost_gold": 2300, "effect_text": "8스테이지 몹 출현 — 눈표범, 매머드, 정령병, 올빼미, 서리요정 (처치 시 골드 2~3원)", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-SPAWN-S9", "passive": true, "name": "9스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "9", "pip": "+1", "color": gold_col, "pos": Vector2(1625, 70), "prereqs": [], "cost_gold": 2500, "effect_text": "9스테이지 몹 출현 — 사냥개, 골렘, 사제, 불사조, 성체용 (처치 시 골드 2~3원)", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-SPAWN-S10", "passive": true, "name": "10스테이지 몹 출현", "kind_label": "몹 출현", "glyph": "10", "pip": "+1", "color": gold_col, "pos": Vector2(1760, 70), "prereqs": [], "cost_gold": 2700, "effect_text": "10스테이지 몹 출현 — 사냥개, 거신병, 사제, 가고일, 악마, 드레이크 (처치 시 골드 2~3원)", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-HP-25", "passive": true, "name": "생명력 강화(20 -> 25)", "kind_label": "생명력 강화", "glyph": "생", "icon": "hp-25", "pip": "25", "color": hp_col, "pos": Vector2(880, 230), "prereqs": [], "cost_gold": 1300, "effect_text": "최대 핵 생명 20 → 25", "link_to": "user", "user_point": Vector2(880, 140)},
+		{"id": "P-HP-30", "passive": true, "name": "생명력 강화(25 -> 30)", "kind_label": "생명력 강화", "glyph": "생", "icon": "hp-30", "pip": "30", "color": hp_col, "pos": Vector2(880, 290), "prereqs": ["P-HP-25"], "cost_gold": 1800, "effect_text": "최대 핵 생명 25 → 30", "link_to": "P-HP-25", "user_point": Vector2.ZERO},
+		{"id": "P-HP-40", "passive": true, "name": "생명력 강화(30 -> 40)", "kind_label": "생명력 강화", "glyph": "생", "icon": "hp-40", "pip": "40", "color": hp_col, "pos": Vector2(880, 350), "prereqs": ["P-HP-30"], "cost_gold": 2300, "effect_text": "최대 핵 생명 30 → 40", "link_to": "P-HP-30", "user_point": Vector2.ZERO},
 	]
 
 

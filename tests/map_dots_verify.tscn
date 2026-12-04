@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://mapdotsverify"]
+
+[ext_resource type="Script" path="res://tests/map_dots_verify.gd" id="1"]
+
+[node name="MapDotsVerify" type="Node"]
+script = ExtResource("1")

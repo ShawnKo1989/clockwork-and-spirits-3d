@@ -222,14 +222,14 @@ func _process(_delta: float) -> void:
 			b.start_wave(0)
 			_check(b.phase == "fighting", "flood started")
 			_check(b._build_closed, "start closes build")
-			_check(b._flood_total == 500, "flood total 500 (got %d)" % b._flood_total)
-			_check(b.spawn_events.size() == 501, "flood queue 500 mobs + 1 boss (got %d)" % b.spawn_events.size())
+			_check(b._flood_total == 800, "flood total 800 (got %d)" % b._flood_total)
+			_check(b.spawn_events.size() == 801, "flood queue 800 mobs + 1 boss (got %d)" % b.spawn_events.size())
 			var elites: int = 0
 			for ev in b.spawn_events:
 				if str(ev.get("enemyId", "")).contains("elite"):
 					elites += 1
 			_check(elites > 0, "elites mixed into the flood (got %d elite events)" % elites)
-			print("[flood] elites in queue: %d / 500" % elites)
+			print("[flood] elites in queue: %d / 800" % elites)
 			var last_ev: Dictionary = b.spawn_events[b.spawn_events.size() - 1]
 			_check(str(last_ev.get("enemyId", "")) == "e-s1-boss-10", "boss is the LAST spawn (got %s)" % str(last_ev.get("enemyId", "")))
 			# --- Kill gold: 7 basic + 1 final boss = 9 gold banked ---

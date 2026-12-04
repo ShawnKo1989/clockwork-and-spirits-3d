@@ -11,7 +11,7 @@ extends Node
 ##     unknown ids + insufficient gold rejected, double
 ##     purchase rejected, save/load round trip keeps passives.
 ##  2. Lobby: selecting a passive node shows the unlock button
-##     with its gold price ("해금하기 (800금화)"), disabled
+##     with its gold price ("해금하기 (1100금화)"), disabled
 ##     when prereqs are unmet or gold is short; pressing it
 ##     spends the gold, marks the node unlocked, hides the
 ##     button, and the view's passive status label reads 해금됨.
@@ -65,39 +65,39 @@ func _ready() -> void:
 	_gs.save_game()
 
 	# --- GameState: costs + basic purchase ---
-	_check(_gs.passive_cost_for("P-SPAWN-RABBIT") == 800, "cost RABBIT 800 (got %d)" % _gs.passive_cost_for("P-SPAWN-RABBIT"))
-	_check(_gs.passive_cost_for("P-SPAWN-S10") == 2400, "cost S10 2400 (got %d)" % _gs.passive_cost_for("P-SPAWN-S10"))
-	_check(_gs.passive_cost_for("P-HP-40") == 2000, "cost HP-40 2000 (got %d)" % _gs.passive_cost_for("P-HP-40"))
+	_check(_gs.passive_cost_for("P-SPAWN-RABBIT") == 1100, "cost RABBIT 1100 (got %d)" % _gs.passive_cost_for("P-SPAWN-RABBIT"))
+	_check(_gs.passive_cost_for("P-SPAWN-S10") == 2700, "cost S10 2700 (got %d)" % _gs.passive_cost_for("P-SPAWN-S10"))
+	_check(_gs.passive_cost_for("P-HP-40") == 2300, "cost HP-40 2300 (got %d)" % _gs.passive_cost_for("P-HP-40"))
 	_check(_gs.passive_cost_for("P-NOPE") == 0, "cost unknown id 0 (got %d)" % _gs.passive_cost_for("P-NOPE"))
 	_check(_gs.can_unlock_passive("P-SPAWN-RABBIT"), "can unlock RABBIT (no prereq, gold 5000)")
 	_check(not _gs.can_unlock_passive("P-NOPE"), "cannot unlock unknown id")
 	_check(_gs.unlock_passive("P-SPAWN-RABBIT"), "buy RABBIT")
-	_check(int(_gs.gold) == 4200, "gold 5000 - 800 = 4200 (got %d)" % int(_gs.gold))
+	_check(int(_gs.gold) == 3900, "gold 5000 - 1100 = 3900 (got %d)" % int(_gs.gold))
 	_check(_gs.is_passive_unlocked("P-SPAWN-RABBIT"), "RABBIT reads unlocked")
 	_check(not _gs.can_unlock_passive("P-SPAWN-RABBIT"), "cannot re-buy RABBIT")
 	_check(not _gs.unlock_passive("P-SPAWN-RABBIT"), "re-buy RABBIT returns false")
-	_check(int(_gs.gold) == 4200, "re-buy spends nothing (gold still 4200)")
+	_check(int(_gs.gold) == 3900, "re-buy spends nothing (gold still 3900)")
 
 	# --- GameState: insufficient gold ---
 	_gs.gold = 100
 	_check(not _gs.can_unlock_passive("P-SPAWN-S10"), "cannot buy S10 with 100 gold")
 	_check(not _gs.unlock_passive("P-SPAWN-S10"), "buy S10 with 100 gold returns false")
 	_check(int(_gs.gold) == 100, "failed buy spends nothing (gold still 100)")
-	_gs.gold = 4200
+	_gs.gold = 3900
 
 	# --- GameState: HP prereq chain ---
 	_check(not _gs.can_unlock_passive("P-HP-30"), "HP-30 locked without HP-25")
 	_check(not _gs.unlock_passive("P-HP-30"), "buy HP-30 without HP-25 returns false")
 	_check(not _gs.can_unlock_passive("P-HP-40"), "HP-40 locked without HP-30")
-	_check(_gs.unlock_passive("P-HP-25"), "buy HP-25 (1000)")
-	_check(int(_gs.gold) == 3200, "gold 4200 - 1000 = 3200 (got %d)" % int(_gs.gold))
+	_check(_gs.unlock_passive("P-HP-25"), "buy HP-25 (1300)")
+	_check(int(_gs.gold) == 2600, "gold 3900 - 1300 = 2600 (got %d)" % int(_gs.gold))
 	_check(_gs.can_unlock_passive("P-HP-30"), "HP-30 available after HP-25")
-	_check(_gs.unlock_passive("P-HP-30"), "buy HP-30 (1500)")
-	_check(int(_gs.gold) == 1700, "gold 3200 - 1500 = 1700 (got %d)" % int(_gs.gold))
-	_check(not _gs.can_unlock_passive("P-HP-40"), "HP-40 blocked by gold (1700 < 2000)")
+	_check(_gs.unlock_passive("P-HP-30"), "buy HP-30 (1800)")
+	_check(int(_gs.gold) == 800, "gold 2600 - 1800 = 800 (got %d)" % int(_gs.gold))
+	_check(not _gs.can_unlock_passive("P-HP-40"), "HP-40 blocked by gold (800 < 2300)")
 	_gs.gold = 5000
-	_check(_gs.unlock_passive("P-HP-40"), "buy HP-40 (2000) with 5000 gold")
-	_check(int(_gs.gold) == 3000, "gold 5000 - 2000 = 3000 (got %d)" % int(_gs.gold))
+	_check(_gs.unlock_passive("P-HP-40"), "buy HP-40 (2300) with 5000 gold")
+	_check(int(_gs.gold) == 2700, "gold 5000 - 2300 = 2700 (got %d)" % int(_gs.gold))
 
 	# --- GameState: save/load round trip + refund counts passives ---
 	var saved: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(GameState.SAVE_PATH)) as Dictionary
@@ -111,7 +111,7 @@ func _ready() -> void:
 		"load_save round trip keeps passives")
 	var refund: Dictionary = _gs.skill_reset_refund()
 	_check(int(refund["passives"]) == 4, "refund counts 4 passives (got %d)" % int(refund["passives"]))
-	_check(int(refund["gold"]) == 5300, "refund gold 800+1000+1500+2000 = 5300 (got %d)" % int(refund["gold"]))
+	_check(int(refund["gold"]) == 6500, "refund gold 1100+1300+1800+2300 = 6500 (got %d)" % int(refund["gold"]))
 
 	# --- Lobby UI: select a passive, buy it with the button ---
 	var packed: PackedScene = load("res://scenes/lobby.tscn")
@@ -132,16 +132,16 @@ func _ready() -> void:
 	_check(overlay != null and overlay.visible, "skill overlay opens")
 	var unlock_btn: Button = lobby.get("_skill_unlock_button")
 	_check(unlock_btn != null, "unlock button exists")
-	# Select BOAR (800 gold, no prereq): button shows the price, enabled.
+	# Select BOAR (1100 gold, no prereq): button shows the price, enabled.
 	lobby.call("_on_skill_node_chosen", {"passive": true, "id": "P-SPAWN-BOAR"})
 	await get_tree().process_frame
 	_check(unlock_btn != null and unlock_btn.visible, "unlock button visible for selected passive")
-	_check(unlock_btn != null and str(unlock_btn.text).contains("800금화"), "unlock button reads gold price (got '%s')" % str(unlock_btn.text if unlock_btn != null else "?"))
-	_check(unlock_btn != null and not unlock_btn.disabled, "unlock button enabled (gold 3000 >= 800)")
+	_check(unlock_btn != null and str(unlock_btn.text).contains("1100금화"), "unlock button reads gold price (got '%s')" % str(unlock_btn.text if unlock_btn != null else "?"))
+	_check(unlock_btn != null and not unlock_btn.disabled, "unlock button enabled (gold 2700 >= 1100)")
 	# Press it: gold spent, node unlocked, button hides.
 	lobby.call("_on_skill_unlock_pressed")
 	await get_tree().process_frame
-	_check(int(_gs.gold) == 2200, "button buy: gold 3000 - 800 = 2200 (got %d)" % int(_gs.gold))
+	_check(int(_gs.gold) == 1600, "button buy: gold 2700 - 1100 = 1600 (got %d)" % int(_gs.gold))
 	_check(_gs.is_passive_unlocked("P-SPAWN-BOAR"), "button buy: BOAR unlocked")
 	_check(unlock_btn != null and not unlock_btn.visible, "unlock button hides after purchase")
 	var view: Control = lobby.get("_skill_view")
@@ -172,7 +172,7 @@ func _ready() -> void:
 	lobby.call("_on_skill_node_chosen", {"passive": true, "id": "P-SPAWN-S10"})
 	await get_tree().process_frame
 	_check(unlock_btn != null and unlock_btn.visible and unlock_btn.disabled,
-		"unlock button disabled with 100 gold for a 2400-gold node")
+		"unlock button disabled with 100 gold for a 2700-gold node")
 	# Tower flow untouched: selecting a tower still shows the stone price.
 	lobby.call("_on_skill_node_chosen", {"id": "fire-1"})
 	await get_tree().process_frame

@@ -432,16 +432,16 @@ func is_tower_unlocked(tower_id: String) -> bool:
 	return skill_unlocked.has(tower_id)
 
 
-## LOWER-TOWER CONSTRUCTION BAN (2026-12-03, user — Ch.60):
-## a tower is buildable only when unlocked AND no higher-tier tower
-## of the same chain is unlocked (see SkillTreeData). Unlock /
-## upgrade state is untouched — this only gates construction.
-## Already-built field towers are unaffected.
+## BUILDABLE RULE (Ch.60 ban LIFTED 2026-12-04, user — Ch.86):
+## every unlocked tower is buildable again, lower tiers included
+## (see SkillTreeData). Unlock / upgrade state is untouched —
+## this only gates construction. Already-built field towers are
+## unaffected.
 func is_tower_buildable(tower_id: String) -> bool:
 	return SkillTreeData.is_buildable_tower(tower_id, skill_unlocked)
 
 
-## The unlocked towers that may be built (chain-maxima only).
+## The unlocked towers that may be built (all of them since Ch.86).
 func buildable_tower_ids() -> Array:
 	return SkillTreeData.buildable_towers(skill_unlocked)
 
@@ -560,11 +560,11 @@ func unlock_passive(passive_id: String) -> bool:
 
 ## Gold cost of the NEXT level of one track (0 when already maxed
 ## or the node is locked). Level n cost = round(base[tier] *
-## 1.2^(n-1)); base T1..T5 = 300/450/650/950/1300 (2026-12-03:
-## prices raised). Capacity costs 2x (CAPACITY_COST_MULT) —
-## it raises max buildable units. Capacity maxes at its tier
-## cap (T1 3, T2+ 1), so a T2+ tower's capacity Lv2 costs 0
-## (blocked).
+## 1.2^(n-1)); base T1..T5 = 600/750/950/1250/1600 (2026-12-03:
+## prices raised; 2026-12-04: +300 to every base cost). Capacity
+## costs 2x (CAPACITY_COST_MULT) — it raises max buildable
+## units. Capacity maxes at its tier cap (T1 3, T2+ 1), so a
+## T2+ tower's capacity Lv2 costs 0 (blocked).
 func upgrade_cost_for(tower_id: String, track: String) -> int:
 	if not is_tower_unlocked(tower_id):
 		return 0
