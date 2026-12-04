@@ -259,6 +259,7 @@ var _hovered_tower: Tower = null # mouse-over field tower (hover ring)
 var _range_aura: MeshInstance3D = null # selected / placing range disc (1 draw)
 var _range_aura_mat: StandardMaterial3D = null
 static var _range_aura_tex: Texture2D = null # shared radial-gradient disc texture
+static var _range_aura_square_tex: Texture2D = null # shared square-gradient texture (buff area)
 var placing_def: Dictionary = {}
 var ghost: Node3D = null
 var ghost_ring: MeshInstance3D = null
@@ -4774,15 +4775,30 @@ func _support_multipliers(tower: Tower) -> Vector2:
 			continue
 		if str(other.def.get("damageType", "")) != "none":
 			continue
-		var dist_tiles: float = tpos.distance_to(other.global_position) / TILE
-		# Phase 2: auraRadius (when present) is the buff radius; else
-		# the tower's range, as before. (The damageType gate stays:
-		# every buff tower today is damageType "none", so plan item
-		# 10's gate removal is not needed — 결-18.)
-		if dist_tiles <= float(other.def.get("auraRadius", other.def.get("range", 2.0))):
+		var aura_r: float = float(other.def.get("auraRadius", other.def.get("range", 2.0)))
+		# Buff coverage shape (2026-12-03, Ch.73): standardized buff
+		# towers (tier < 5) cover a 9x9-tile SQUARE (Chebyshev distance
+		# <= auraRadius), so the square floor display is exactly true.
+		# Top-tier buff towers (5-D/6-D) keep the old circular coverage.
+		var inside: bool = false
+		if _is_square_aura_def(other.def):
+			var d: Vector3 = tpos - other.global_position
+			inside = maxf(absf(d.x), absf(d.z)) / TILE <= aura_r
+		else:
+			inside = tpos.distance_to(other.global_position) / TILE <= aura_r
+		if inside:
 			aspd += float(other.def.get("buffAttackSpeed", 0.0))
 			dmg += float(other.def.get("buffDamage", 0.0))
 	return Vector2(aspd, dmg)
+
+
+## Square-aura buff towers (2026-12-03, Ch.73): support towers
+## (damageType "none") below the top tier (T5+) cover a square
+## area — 9x9 tiles at auraRadius 4 — instead of a circle, so the
+## floor display reads in tiles. Top-tier buff towers (5-D, 6-D)
+## keep their old circular coverage and ellipse display.
+func _is_square_aura_def(tdef: Dictionary) -> bool:
+	return str(tdef.get("damageType", "")) == "none" and int(tdef.get("tier", 0)) < 5
 
 
 ## ---- M4: stage gimmicks (GDD 9.6 / 11장) ----
@@ -5665,7 +5681,7 @@ func _skill_max_units(tower_id: String) -> int:
 	if not bool((_gs.get("skill_unlocked") as Dictionary).has(tower_id)):
 		return 0
 	var cap: int = _skill_upgrade_level_local(tower_id, SkillTreeData.TRACK_CAPACITY)
-	return int(SkillTreeData.CAPACITY_MAX_UNITS[clampi(cap, 0, SkillTreeData.UPGRADE_MAX_LEVEL)])
+	return int(SkillTreeData.capacity_max_units_for(tower_id, cap))
 
 
 func _skill_upgrade_level_local(tower_id: String, track: String) -> int:
@@ -6348,6 +6364,29 @@ func _range_aura_texture() -> Texture2D:
 	return _range_aura_tex
 
 
+func _range_aura_square_texture() -> Texture2D:
+	if _range_aura_square_tex != null:
+		return _range_aura_square_tex
+	# 128x128 square gradient, white: solid-ish center fading to
+	# transparent at the edges (Chebyshev distance, like the disc
+	# texture but square), with a slightly brighter rim (d 0.84-0.97)
+	# so the 9x9 boundary reads in tiles.
+	var size: int = 128
+	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var c: float = float(size) * 0.5
+	for y in range(size):
+		for x in range(size):
+			var d: float = maxf(absf(float(x) + 0.5 - c), absf(float(y) + 0.5 - c)) / c
+			var a: float = 0.0
+			if d < 1.0:
+				a = 0.65 * (1.0 - d * d)
+				if d > 0.84 and d < 0.97:
+					a = maxf(a, 0.9)
+			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, a))
+	_range_aura_square_tex = ImageTexture.create_from_image(img)
+	return _range_aura_square_tex
+
+
 func _build_range_aura() -> void:
 	if _range_aura != null:
 		return
@@ -6367,25 +6406,54 @@ func _build_range_aura() -> void:
 
 
 ## Reposition / show / hide the aura for the current state. Priority:
-## placing ghost > selected tower > hidden.
+## placing ghost > selected tower > hidden. Buff towers below the top
+## tier show a SQUARE (9x9 tiles at auraRadius 4, green) instead of
+## the gold attack-range ellipse, so the buff coverage reads in tiles.
 func _update_range_aura() -> void:
 	_build_range_aura()
 	if _range_aura == null:
 		return
 	if not placing_def.is_empty() and ghost != null and is_instance_valid(ghost) and ghost.visible:
+		if _is_square_aura_def(placing_def):
+			_show_square_aura(ghost.global_position, placing_def)
+			return
 		var cell: Vector2i = world_to_cell(ghost.global_position)
 		var r: float = _range_cells_for_def(placing_def, cell) * TILE
 		_range_aura.global_position = Vector3(ghost.global_position.x, ghost.global_position.y + 0.05, ghost.global_position.z)
 		_range_aura.scale = Vector3(r, 1.0, r * 0.5)
+		_range_aura_mat.albedo_texture = _range_aura_texture()
+		_range_aura_mat.albedo_color = Color(1.0, 0.85, 0.4, 0.75)
 		_range_aura.visible = true
 		return
 	if selected_tower != null and is_instance_valid(selected_tower):
+		if _is_square_aura_def(selected_tower.def):
+			_show_square_aura(selected_tower.global_position, selected_tower.def)
+			return
 		var r2: float = _range_aura_radius(selected_tower)
 		_range_aura.global_position = selected_tower.global_position + Vector3(0, 0.05, 0)
 		_range_aura.scale = Vector3(r2, 1.0, r2 * 0.5)
+		_range_aura_mat.albedo_texture = _range_aura_texture()
+		_range_aura_mat.albedo_color = Color(1.0, 0.85, 0.4, 0.75)
 		_range_aura.visible = true
 		return
 	_range_aura.visible = false
+
+
+## Square buff-area display (2026-12-03, Ch.73): a square on the
+## ground, side = 2 x auraRadius tiles (9x9 at radius 4), so the buff
+## coverage reads in tiles. Green (support) to tell it apart from
+## the gold attack-range disc.
+func _show_square_aura(pos: Vector3, tdef: Dictionary) -> void:
+	# half-width in world units: the 9x9 tile block (Chebyshev radius 4)
+	# spans 4.5 tiles from the center — the edge CELLS extend half a
+	# tile past their centers, so the square must be 9 tiles wide
+	# (18 world units), not 8 (the center-to-center span).
+	var half: float = (float(tdef.get("auraRadius", tdef.get("range", 2.0))) + 0.5) * TILE
+	_range_aura.global_position = Vector3(pos.x, pos.y + 0.05, pos.z)
+	_range_aura.scale = Vector3(half, 1.0, half)
+	_range_aura_mat.albedo_texture = _range_aura_square_texture()
+	_range_aura_mat.albedo_color = Color(0.373, 0.839, 0.545, 0.75)
+	_range_aura.visible = true
 
 
 func _on_click(screen_pos: Vector2) -> void:

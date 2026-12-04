@@ -1,6 +1,6 @@
 {
  "version": 4,
- "note": "Balance patch 2026-12-02 (user: towers too strong, fitted to tier DPS bands): dealer damage refit T2 11-26 / T3 28-55 / T4 99-141 / T5 390-450 DPS (T1 untouched, T6/Hidden untouched — not reachable in Lucky Defense); T1/T2 AoE tower range halved (1-G 2.0->1.0, 2-H 3.0->1.5, 2-J 2.0->1.0, 2-L 4.0->2.0); splash radii unchanged. Balance tuning 2026-12-03 (user: AS massively up, AoE down, actives removed, nerf relief): attackSpeed x1.75 for every tower with attackSpeed>0; damage re-fit so single-target DPS x2.0 vs post-nerf (partial revert toward pre-nerf) and multi-target (AoE/splash/chain/zone) direct DPS x1.25 (the AoE cut — multi ~37% weaker relative to single-target); zoneDps/burnDps/splash radii unchanged; 2-J range partially restored 1.0->1.5 (still -25% vs original 2.0; 2-J is melee/chain, not an AoE tower, and 1.0 left it covering only 18/61 path cells); all activeSkill/active fields removed (6-E keeps its passive slow aura; auto summons kept). Single-target physical range +1 tile 2026-12-03 (user: single-target physical towers need a bit more base range): 1-A 3.0->4.0, 1-B 2.5->3.5, 2-A 3.5->4.5, 2-D 2.5->3.5, 4-K 5.0->6.0; only towers with damageType physical, empty statusEffects, no burnDps/splash/zone/chain/aura/buff/summon; 3-A excluded (chainTargets=2, multi-target), 5-H excluded (splashRadius 3.0 + aoe tag), 4-D excluded (auraRadius 4.0, ambiguous).",
+ "note": "Balance patch 2026-12-02 (user: towers too strong, fitted to tier DPS bands): dealer damage refit T2 11-26 / T3 28-55 / T4 99-141 / T5 390-450 DPS (T1 untouched, T6/Hidden untouched — not reachable in Lucky Defense); T1/T2 AoE tower range halved (1-G 2.0->1.0, 2-H 3.0->1.5, 2-J 2.0->1.0, 2-L 4.0->2.0); splash radii unchanged. Balance tuning 2026-12-03 (user: AS massively up, AoE down, actives removed, nerf relief): attackSpeed x1.75 for every tower with attackSpeed>0; damage re-fit so single-target DPS x2.0 vs post-nerf (partial revert toward pre-nerf) and multi-target (AoE/splash/chain/zone) direct DPS x1.25 (the AoE cut — multi ~37% weaker relative to single-target); zoneDps/burnDps/splash radii unchanged; 2-J range partially restored 1.0->1.5 (still -25% vs original 2.0; 2-J is melee/chain, not an AoE tower, and 1.0 left it covering only 18/61 path cells); all activeSkill/active fields removed (6-E keeps its passive slow aura; auto summons kept). Single-target physical range +1 tile 2026-12-03 (user: single-target physical towers need a bit more base range): 1-A 3.0->4.0, 1-B 2.5->3.5, 2-A 3.5->4.5, 2-D 2.5->3.5, 4-K 5.0->6.0; only towers with damageType physical, empty statusEffects, no burnDps/splash/zone/chain/aura/buff/summon; 3-A excluded (chainTargets=2, multi-target), 5-H excluded (splashRadius 3.0 + aoe tag), 4-D excluded (auraRadius 4.0, ambiguous). Buff aura 9x9 standardization 2026-12-03 (user: buff area must read as a square by tiles, not an ellipse): buff towers below top tier (1-C 2.0->4.0, 2-G 2.5->4.0, 2-K 3.0->4.0, 3-E 3.0->4.0) now cover 9x9 tiles (radius 4); top-tier buff towers 5-D/6-D keep auraRadius 5.0; dealers with auraRadius (4-B/4-D/6-A) untouched.",
  "towers": [
   {
    "id": "1-A",
@@ -62,7 +62,7 @@
    "statusEffects": [],
    "color": "#A78BFA",
    "buffAttackSpeed": 0.15,
-   "auraRadius": 2.0,
+   "auraRadius": 4.0,
    "grade": "커먼"
   },
   {
@@ -359,7 +359,7 @@
    "statusEffects": [],
    "color": "#A78BFA",
    "buffDamage": 0.25,
-   "auraRadius": 2.5,
+   "auraRadius": 4.0,
    "grade": "노말"
   },
   {
@@ -458,7 +458,7 @@
    "buffAttackSpeed": 0.056,
    "splashRadius": 2.2,
    "curseTakenDamageUp": 5.8,
-   "auraRadius": 3.0,
+   "auraRadius": 4.0,
    "curseSeconds": 3.0,
    "grade": "노말"
   },
@@ -616,7 +616,7 @@
    "color": "#A78BFA",
    "buffAttackSpeed": 0.25,
    "buffDamage": 0.2,
-   "auraRadius": 3.0,
+   "auraRadius": 4.0,
    "grade": "레어"
   },
   {
@@ -952,7 +952,6 @@
    "statusEffects": [],
    "color": "#FFD83D",
    "chainTargets": 5,
-   "status": "proposed",
    "grade": "슈페리어"
   },
   {
@@ -1150,7 +1149,6 @@
     "slow"
    ],
    "color": "#FFD83D",
-   "status": "proposed",
    "grade": "유니크"
   },
   {

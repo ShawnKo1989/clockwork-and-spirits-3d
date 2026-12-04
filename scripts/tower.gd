@@ -17,7 +17,10 @@ extends Node3D
 ## 3-J/4-I/4-J/4-K/5-G/5-H are real Blender models too, from
 ## tools/build_heroes_new8.py, same split + fallback.)
 ## (M5: every confirmed tower now has a Blender model; the
-## "proposed" towers 3-G/3-H/4-G/4-H/5-E/5-F stay generic.)
+## "proposed" towers 3-G/3-H/4-G/5-F stay generic. 4-H/5-E were
+## completed 2026-12-03 with dedicated procedural builders
+## _build_4h/_build_5e — no Blender model yet, the _hero_body
+## attempt stays so a later .obj takes over.)
 ## Interface stays: `def`, `slot`, `head` rotates to aim, `flash()`,
 ## `set_selected()`, `hide_label()` (bench preview mode).
 
@@ -37,6 +40,8 @@ var _recoil: float = 0.0 # barrel kick after firing (0..1, decays fast)
 var _head_base_pos: Vector3 = Vector3.ZERO # head rest position (recoil returns here)
 var _pulse_ring: MeshInstance3D = null # support towers only: expanding buff ring
 var _pulse_mat: StandardMaterial3D = null
+var _pulse_square: bool = false # true: square outline (tier < 5 buff towers); false: torus ring
+static var _pulse_square_tex: Texture2D = null # shared square-outline texture (buff pulse)
 var _pulse_timer: float = 1.2 # seconds until the next buff pulse
 var _pulse_t: float = -1.0 # >= 0 while a pulse is animating
 var _select_ring: MeshInstance3D = null
@@ -274,6 +279,8 @@ func _build_model() -> void:
 			_build_4e(s, element)
 		"4-F":
 			_build_4f(s, element)
+		"4-H":
+			_build_4h(s, element)
 		"4-I":
 			_build_4i(s, element)
 		"4-J":
@@ -288,6 +295,8 @@ func _build_model() -> void:
 			_build_5c(s, element)
 		"5-D":
 			_build_5d(s, element)
+		"5-E":
+			_build_5e(s, element)
 		"5-G":
 			_build_5g(s, element)
 		"5-H":
@@ -388,6 +397,10 @@ func _build_model() -> void:
 	# Support towers (damageType "none") emit a slow expanding buff
 	# ring so their aura reads even though they never shoot.
 	# Created AFTER the merge so it stays its own (animated) node.
+	# Shape (2026-12-03, Ch.73): buff towers below the top tier
+	# (T5+) pulse a SQUARE outline to their auraRadius (9x9 tiles
+	# at radius 4), so the buff area reads in tiles; top-tier buff
+	# towers keep the old expanding torus ring.
 	if str(def.get("damageType", "")) == "none":
 		_pulse_mat = StandardMaterial3D.new()
 		_pulse_mat.albedo_color = Color(0.373, 0.839, 0.545, 0.0)
@@ -396,12 +409,20 @@ func _build_model() -> void:
 		_pulse_mat.emission = DesignTokens.ATTR_SUPPORT
 		_pulse_mat.emission_energy_multiplier = 1.2
 		_pulse_ring = MeshInstance3D.new()
-		_pulse_ring.mesh = _torus(0.42, 0.52)
+		_pulse_square = int(def.get("tier", 0)) < 5
+		if _pulse_square:
+			var plane := PlaneMesh.new()
+			plane.size = Vector2(2.0, 2.0)
+			_pulse_ring.mesh = plane
+			_pulse_mat.albedo_texture = _pulse_square_texture()
+		else:
+			_pulse_ring.mesh = _torus(0.42, 0.52)
 		_pulse_ring.material_override = _pulse_mat
 		# No rotation: TorusMesh already lies flat in XZ, so this ring
 		# expands on the GROUND to the buff range (the old 90-deg X
 		# rotation stood it up vertically — same bug as the selection
 		# ring had; fixed 2026-12-02 with the selection-ring rework).
+		# The square plane lies flat in XZ the same way.
 		_pulse_ring.position = Vector3(0, 0.09, 0)
 		_pulse_ring.visible = false
 		_pulse_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1222,6 +1243,43 @@ func _build_4f(s: float, element: Color) -> void:
 	_muzzle_offset = Vector3(0, 0.05 * s, 0.55 * s)
 
 
+func _build_4h(s: float, element: Color) -> void:
+	# 뇌우의 거상: storm colossus (T4 슈페리어, cyan #37C8D6).
+	# No Blender model yet — fully procedural: dark storm column
+	# with brass bands, a cyan lightning coil, glowing cyan chest
+	# core, shoulder pads, and a 3-prong bolt crown on the head.
+	# If a Blender model is added later it takes over (hero body
+	# + glow), the procedural head stays.
+	var storm := make_material(Color(0.13, 0.16, 0.22), 0.4, 0.6)
+	# Cyan split: MeshMerge.merge_groups puts EVERY emissive part
+	# into one glow mesh with the ELEMENT color at energy 2.2 —
+	# per-part emission energy is discarded, so large emissive
+	# surfaces (coil, prongs) blow out to white-yellow. Only the
+	# small core/studs glow; coil + prongs are matte cyan metal.
+	var cyan := make_material(Color(0.216, 0.784, 0.839), 0.2, 0.35)
+	var cyan_glow := make_material(Color(0.216, 0.784, 0.839), 0.2, 0.35, 2.2)
+	var brass := make_material(DesignTokens.BRASS, 0.8, 0.35)
+	if _hero_body("res://models/tower_4h.obj", s):
+		_hero_glow("res://models/tower_4h_glow.obj", s, 2.4)
+	else:
+		_body_column(storm, s, 1.1, 0.6)
+		_mi(_cyl(0.58 * s, 0.58 * s, 0.06), brass, Vector3(0, 0.45 * s, 0))
+		_mi(_cyl(0.54 * s, 0.54 * s, 0.06), brass, Vector3(0, 0.95 * s, 0))
+		_coil(5, 0.58 * s, 0.045, 0.5 * s, 0.12 * s, cyan)
+		_mi(_sph(0.2 * s), cyan_glow, Vector3(0, 0.85 * s, 0.42 * s))
+		for side in [-1.0, 1.0]:
+			_mi(_sph(0.22 * s), storm, Vector3(0.52 * side * s, 1.15 * s, 0))
+			_mi(_sph(0.07 * s), cyan_glow, Vector3(0.52 * side * s, 1.15 * s, 0.2 * s))
+	var h := _new_head(1.75 * s)
+	_box_soft(Vector3(0.5 * s, 0.35 * s, 0.5 * s), storm, Vector3(0, 0.05 * s, 0), h)
+	for i in range(3):
+		var a: float = -20.0 + 20.0 * float(i)
+		var prong := _mi(_box(Vector3(0.1 * s, 0.55 * s, 0.06 * s)), cyan, Vector3((-0.18 + 0.18 * float(i)) * s, 0.45 * s, 0), h)
+		prong.rotation_degrees = Vector3(0, 0, -a)
+	_mi(_sph(0.13 * s), make_material(element, 0.1, 0.3, 2.4), Vector3(0, 0.05 * s, 0.32 * s), h)
+	_muzzle_offset = Vector3(0, 0.05 * s, 0.55 * s)
+
+
 # ---- tier 5 (real Blender models; generic fallback per tower) ----
 
 func _build_5a(s: float, element: Color) -> void:
@@ -1282,6 +1340,44 @@ func _build_5d(s: float, element: Color) -> void:
 	var halo := _mi(_torus(0.42 * s, 0.52 * s), make_material(element, 0.2, 0.4, 0.8), Vector3(0, 0, 0), h)
 	halo.rotation_degrees = Vector3(90, 0, 0)
 	_muzzle_offset = Vector3(0, 0.4 * s, 0)
+
+
+func _build_5e(s: float, element: Color) -> void:
+	# 기후 거신 템페스트: tempest giant (T5 유니크, gold #FFD700).
+	# No Blender model yet — fully procedural, grander than 4-H:
+	# taller gold-banded storm column, gold lightning coil, big
+	# glowing gold chest core, gold pauldrons, a flat storm halo
+	# ring, and a 5-prong bolt crown on the head. If a Blender
+	# model is added later it takes over (hero body + glow), the
+	# procedural head stays.
+	var storm := make_material(Color(0.13, 0.16, 0.22), 0.4, 0.6)
+	# Gold split (same merge rule as 4-H): only the small chest
+	# core glows; coil, halo, prongs, pauldrons are matte gold so
+	# the tower reads gold instead of a white-yellow blob.
+	var gold := make_material(Color(1.0, 0.843, 0.0), 0.25, 0.3)
+	var gold_glow := make_material(Color(1.0, 0.843, 0.0), 0.25, 0.3, 2.4)
+	var brass := make_material(DesignTokens.BRASS, 0.8, 0.35)
+	if _hero_body("res://models/tower_5e.obj", s):
+		_hero_glow("res://models/tower_5e_glow.obj", s, 2.6)
+	else:
+		_body_column(storm, s, 1.25, 0.6)
+		_mi(_cyl(0.6 * s, 0.6 * s, 0.07), brass, Vector3(0, 0.4 * s, 0))
+		_mi(_cyl(0.56 * s, 0.56 * s, 0.07), brass, Vector3(0, 0.85 * s, 0))
+		_mi(_cyl(0.52 * s, 0.52 * s, 0.07), brass, Vector3(0, 1.25 * s, 0))
+		_coil(6, 0.6 * s, 0.05, 0.45 * s, 0.14 * s, gold)
+		_mi(_sph(0.26 * s), gold_glow, Vector3(0, 0.9 * s, 0.44 * s))
+		for side in [-1.0, 1.0]:
+			_mi(_sph(0.26 * s), make_material(Color(1.0, 0.843, 0.0), 0.6, 0.35), Vector3(0.56 * side * s, 1.3 * s, 0))
+			_mi(_sph(0.08 * s), gold, Vector3(0.56 * side * s, 1.3 * s, 0.22 * s))
+		_mi(_torus(0.52 * s, 0.66 * s), gold, Vector3(0, 1.5 * s, 0))
+	var h := _new_head(1.95 * s)
+	_box_soft(Vector3(0.55 * s, 0.4 * s, 0.55 * s), storm, Vector3(0, 0.05 * s, 0), h)
+	for i in range(5):
+		var a: float = -40.0 + 20.0 * float(i)
+		var prong := _mi(_box(Vector3(0.1 * s, 0.6 * s, 0.06 * s)), gold, Vector3((-0.36 + 0.18 * float(i)) * s, 0.5 * s, 0), h)
+		prong.rotation_degrees = Vector3(0, 0, -a)
+	_mi(_sph(0.16 * s), make_material(element, 0.1, 0.3, 2.8), Vector3(0, 0.05 * s, 0.35 * s), h)
+	_muzzle_offset = Vector3(0, 0.05 * s, 0.6 * s)
 
 
 # ---- Lucky Defense new towers (2026-12-02, worker A) ----
@@ -1620,6 +1716,15 @@ func flash() -> void:
 		_:
 			_flash_timer = 0.09
 			flash_scale = 1.1
+	# Storm giants (2026-12-03): 4-H/5-E fire bigger, longer flashes
+	# so their attacks read as the tier's showpiece (5-E > 4-H).
+	match str(def.get("id", "")):
+		"4-H":
+			_flash_timer = maxf(_flash_timer, 0.16)
+			flash_scale *= 1.6
+		"5-E":
+			_flash_timer = maxf(_flash_timer, 0.2)
+			flash_scale *= 2.0
 	if _flash_mesh != null:
 		_flash_mesh.scale = Vector3.ONE * flash_scale
 		_flash_mesh.visible = true
@@ -1667,14 +1772,22 @@ func _process(delta: float) -> void:
 
 ## Support-tower buff ring: expands to the tower's buff range over
 ## 0.7s while fading out, then waits 2.5s. One transient draw call.
+## Square pulse (tier < 5 buff towers): expands as a square outline
+## to auraRadius (9x9 tiles at radius 4); top-tier keeps the torus
+## expanding to range.
 func _tick_pulse_ring(delta: float) -> void:
 	if _pulse_t >= 0.0:
 		_pulse_t += delta
 		var life: float = 0.7
 		var frac: float = clampf(_pulse_t / life, 0.0, 1.0)
-		var target_r: float = float(def.get("range", 2.0)) * 2.0 # tiles -> world units
-		var s: float = 0.6 + frac * (target_r / 0.52)
-		_pulse_ring.scale = Vector3(s, s, 0.5)
+		if _pulse_square:
+			var target_s: float = float(def.get("auraRadius", def.get("range", 2.0))) * 2.0 # half-side, world units
+			var s2: float = 0.6 + frac * (target_s - 0.6)
+			_pulse_ring.scale = Vector3(s2, 1.0, s2)
+		else:
+			var target_r: float = float(def.get("range", 2.0)) * 2.0 # tiles -> world units
+			var s: float = 0.6 + frac * (target_r / 0.52)
+			_pulse_ring.scale = Vector3(s, s, 0.5)
 		var c: Color = _pulse_mat.albedo_color
 		c.a = 0.65 * (1.0 - frac)
 		_pulse_mat.albedo_color = c
@@ -1687,7 +1800,29 @@ func _tick_pulse_ring(delta: float) -> void:
 		if _pulse_timer <= 0.0:
 			_pulse_t = 0.0
 			_pulse_ring.visible = true
-			_pulse_ring.scale = Vector3(0.6, 0.6, 0.5)
+			_pulse_ring.scale = Vector3(0.6, 0.6, 0.5) if not _pulse_square else Vector3(0.6, 1.0, 0.6)
+
+
+## Square-outline texture for the buff pulse (shared): a bright
+## border band (Chebyshev d 0.86-1.0), transparent inside — the
+## square counterpart of the torus ring.
+static func _pulse_square_texture() -> Texture2D:
+	if _pulse_square_tex != null:
+		return _pulse_square_tex
+	var size: int = 128
+	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var c: float = float(size) * 0.5
+	for y in range(size):
+		for x in range(size):
+			var d: float = maxf(absf(float(x) + 0.5 - c), absf(float(y) + 0.5 - c)) / c
+			var a: float = 0.0
+			if d >= 0.86:
+				a = 0.9
+			elif d >= 0.80:
+				a = 0.35
+			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, a))
+	_pulse_square_tex = ImageTexture.create_from_image(img)
+	return _pulse_square_tex
 
 
 func muzzle_world_position() -> Vector3:

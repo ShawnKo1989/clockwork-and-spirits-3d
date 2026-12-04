@@ -817,15 +817,26 @@ func _make_symbol_label(text: String) -> Label:
 func _make_icon_button(tex_path: String, label_text: String, on_pressed: Callable) -> Control:
 	# Label first: its minimum size drives the root's width/height.
 	var lab: Label = _make_label()
-	lab.add_theme_font_size_override("font_size", 13)
-	lab.add_theme_color_override("font_color", DesignTokens.TEXT_SECONDARY)
+	# 2026-12-03 (user): the old 13px Regular + TEXT_SECONDARY
+	# (#B8C2CF) washed out against the bright preview art — the
+	# labels now use 15px Bold in BRASS_LIGHT (#E8BC6A, the lobby's
+	# brass accent) with a dark shadow, so they read on both the
+	# dark gear background and the bright art. Column height
+	# 56+2+~19 = ~77px still fits the 83px logo bar, and the wider
+	# labels only widen their own column (min 56px).
+	lab.add_theme_font_override("font", FONT_KR_BOLD)
+	lab.add_theme_font_size_override("font_size", 15)
+	lab.add_theme_color_override("font_color", DesignTokens.BRASS_LIGHT)
+	lab.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.75))
+	lab.add_theme_constant_override("shadow_offset_x", 1)
+	lab.add_theme_constant_override("shadow_offset_y", 1)
 	lab.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lab.text = label_text
 	lab.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var lab_size: Vector2 = lab.get_combined_minimum_size()
 	if lab_size.x <= 0.0 or lab_size.y <= 0.0:
 		# Fallback if the font metrics are unavailable off-tree.
-		lab_size = Vector2(FONT_KR.get_string_size(label_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 13).x, FONT_KR.get_height(13))
+		lab_size = Vector2(FONT_KR_BOLD.get_string_size(label_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 15).x, FONT_KR_BOLD.get_height(15))
 	var w: float = maxf(56.0, lab_size.x)
 	var h: float = 56.0 + 2.0 + lab_size.y
 	var root := Control.new()
@@ -1568,13 +1579,37 @@ func _build_ui() -> void:
 	root.add_theme_constant_override("separation", 8)
 	margin.add_child(root)
 
-	# Top bar: title (center), recipe/gallery/settings (right).
+	# Top bar: icon buttons (left), title (center), spacer (right).
+	# 2026-12-03 (user): the buttons were at the top-right where the
+	# preview card hid them — moved to the top-left. The right
+	# spacer is exactly as wide as the left button block, so the
+	# CenterContainer still centers the logo on the screen.
 	# NOTE (2026-11-30, Steam): the Soul Bead panel that used to sit
-	# at the left is gone with the beads — the title CenterContainer
-	# claims the freed space, so the logo stays centered.
+	# at the left is gone with the beads.
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 16)
 	root.add_child(top)
+	# Left button block: 업그레이드 / 타워 도감 / 설정, in that
+	# order. Skill tree (2026-12-02, Lucky Defense): replaces the
+	# removed recipe book in this slot. Icon: the user-approved
+	# brass gear (UI_ART["skill_gear"], bg-removed) in the same
+	# 56px icon column as the gallery/settings buttons.
+	var left_buttons := HBoxContainer.new()
+	left_buttons.add_theme_constant_override("separation", 16)
+	top.add_child(left_buttons)
+	var upgrade_button := _make_icon_button(str(UI_ART["skill_gear"]), "업그레이드", _open_skill_tree)
+	left_buttons.add_child(upgrade_button)
+	var gallery_button := _make_icon_button(str(UI_ART["gallery"]), "타워 도감", _open_gallery)
+	left_buttons.add_child(gallery_button)
+	# Settings (2026-11-27, gear emblem): the user-supplied bg-removed
+	# gear medallion replaces the old plain text button. 2026-12-03
+	# (user): the medallion's baked-in "설정" is unreadable at 56px,
+	# so the icon-button's own label is shown again, like the other
+	# two buttons (the loop that hid it is gone). The baked-in text
+	# stays part of the art — at 56px it reads as medallion detail,
+	# not as a second label. Same panel as the battle HUD.
+	_settings_button = _make_icon_button(str(UI_ART["settings_gear"]), "설정", _on_settings_pressed)
+	left_buttons.add_child(_settings_button)
 	# Game logo (user-supplied bg-removed art, 2026-11-26): the
 	# golden clockwork "태엽과 정령 / 슬라임 홍수 디펜스" logo
 	# replaces the old text title — no duplicate title text, and
@@ -1582,7 +1617,7 @@ func _build_ui() -> void:
 	# image). Alpha-cropped to its content bbox (702x229, 3.07:1)
 	# and shown at 255x83 top-center (polish round 2026-11-26:
 	# shrunk ~15% from 300x98): prominent, but clear of the
-	# icon buttons (right). The CenterContainer claims the
+	# icon buttons (left). The CenterContainer claims the
 	# middle space so the logo stays centered.
 	var title_center := CenterContainer.new()
 	title_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1595,23 +1630,15 @@ func _build_ui() -> void:
 	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_logo = logo
 	title_center.add_child(logo)
-	# Skill tree (2026-12-02, Lucky Defense): replaces the removed
-	# recipe book in this slot. Icon: the user-approved brass gear
-	# (UI_ART["skill_gear"], bg-removed) in the same 56px icon
-	# column as the gallery/settings buttons.
-	top.add_child(_make_icon_button(str(UI_ART["skill_gear"]), "업그레이드", _open_skill_tree))
-	top.add_child(_make_icon_button(str(UI_ART["gallery"]), "타워 도감", _open_gallery))
-	# Settings (2026-11-27, gear emblem): the user-supplied bg-removed
-	# gear medallion replaces the old plain text button — the emblem
-	# already has "설정" baked at its bottom, so the icon-button's own
-	# label is hidden (it still sizes the 56x97 column, aligned with
-	# the recipe/gallery icons, and its text is the tooltip).
-	# Same panel as the battle HUD.
-	_settings_button = _make_icon_button(str(UI_ART["settings_gear"]), "설정", _on_settings_pressed)
-	for ch in _settings_button.get_children():
-		if ch is Label:
-			(ch as Label).visible = false
-	top.add_child(_settings_button)
+	# Right spacer: balances the left button block so the logo stays
+	# screen-centered. Width = the three button columns + the two
+	# 16px separations between them; the top HBox's own 16px
+	# separations are symmetric on both sides of title_center.
+	var right_spacer := Control.new()
+	var buttons_width: float = upgrade_button.custom_minimum_size.x + gallery_button.custom_minimum_size.x + _settings_button.custom_minimum_size.x + 32.0
+	right_spacer.custom_minimum_size = Vector2(buttons_width, 0)
+	right_spacer.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	top.add_child(right_spacer)
 
 	# Main area: world map (left) + selected-stage preview (right).
 	var main := HBoxContainer.new()
@@ -1636,6 +1663,21 @@ func _build_ui() -> void:
 	# unchanged.
 	var preview_panel := PanelContainer.new()
 	preview_panel.custom_minimum_size = Vector2(320, 0)
+	# 2026-12-03 (user): the panel used to fill the whole main height
+	# (bottom-aligned look) — SHRINK_CENTER puts it at the vertical
+	# center instead. NOTE: SHRINK_CENTER alone did NOT center it —
+	# measured 2026-12-03, the panel's content minimum was 598px
+	# against a 605px main area (art 201 + chip 100 + lower 297),
+	# so it still spanned the full height. The art is the panel's
+	# flexible EXPAND_FILL element, so its minimum dropped 200 ->
+	# 130: content minimum ~528px, ~38px equal margins top/bottom
+	# at 720p. The border frame follows the panel rect via
+	# _layout_preview_frame, so it moves with it. (Also measured:
+	# a HIDDEN child does not count toward the vbox minimum in
+	# Godot 4.4 — the hidden locked message's 98px was not the
+	# cause, and zeroing its minimum size changed nothing; the
+	# original code is restored.)
+	preview_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_preview_panel = preview_panel
 	# Warm brown gradient background (frame fix 2026-11-26,
 	# supersedes the navy SURFACE stylebox) + clipping: the
@@ -1651,9 +1693,14 @@ func _build_ui() -> void:
 	var preview_vbox := VBoxContainer.new()
 	preview_vbox.add_theme_constant_override("separation", 0)
 	preview_panel.add_child(preview_vbox)
-	# Art wrap: full panel width, min 200 tall, expand-fills the
+	# Art wrap: full panel width, min 130 tall, expand-fills the
 	# panel height. The TextureRect is COVERED (center crop) so the
 	# 1920x1280 art fills the area with no letterboxing.
+	# (Min 200 -> 130, 2026-12-03: the 200px art minimum made the
+	# panel's content minimum ~598px, as tall as the main area, so
+	# the panel could not center vertically — see the SHRINK_CENTER
+	# note above. 130px keeps a panoramic art strip while leaving
+	# ~38px equal margins top/bottom at 720p.)
 	var art_margin := MarginContainer.new()
 	art_margin.add_theme_constant_override("margin_left", 1)
 	art_margin.add_theme_constant_override("margin_right", 1)
@@ -1667,7 +1714,7 @@ func _build_ui() -> void:
 	art_margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	preview_vbox.add_child(art_margin)
 	var art_wrap := Control.new()
-	art_wrap.custom_minimum_size = Vector2(0, 200)
+	art_wrap.custom_minimum_size = Vector2(0, 130)
 	art_wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	art_wrap.clip_contents = true
 	art_margin.add_child(art_wrap)
@@ -1688,7 +1735,8 @@ func _build_ui() -> void:
 	# flow between the art and the lower block: the art (EXPAND_
 	# FILL) gives up the chip's height, so nothing overlaps and
 	# the panel never overflows — the art min height dropped
-	# 240 -> 200 to make room. The chip is 296 wide (same as the
+	# 240 -> 200 to make room (2026-12-03: 200 -> 130, for the
+	# vertical centering — see the SHRINK_CENTER note above). The chip is 296 wide (same as the
 	# name banner below it, 12px clear of the panel edges on both
 	# sides) and centered; its content is centered too (stars +
 	# difficulty row centered, info lines centered), and the info
@@ -2862,7 +2910,7 @@ func _skill_upgrade_button_text(tower_id: String, track: String) -> String:
 		SkillTreeData.TRACK_CAPACITY: "개체수+",
 	}
 	var level: int = _gs.skill_upgrade_level(tower_id, track)
-	var max_level: int = SkillTreeData.track_max_level(SkillTreeData.tier_for(tower_id), track)
+	var max_level: int = SkillTreeData.track_purchase_max_level(tower_id, track)
 	if level >= max_level:
 		# Capacity on a T2+ tower caps at Lv1 — the button reads
 		# "개체수+ Lv 1/1 (최대)" so the tier cap is visible, and the

@@ -39,9 +39,7 @@ extends Control
 ## (잠김 / 해금 가능 / 해금됨 / 완료) and a small tier pip (T1..T5).
 ## A BLINDED (locked) node shows the black silhouette
 ## (sil_<stem>.png, same as the gallery's locked cards) instead of
-## the color art. The two [제안] towers with no illustration yet
-## (4-H 뇌우의 거상, 5-E 템페스트) fall back to a monogram — the
-## first glyph of the name on the lane-colored disc.
+## the color art.
 ##
 ## TOOLTIP (2026-12-03): hovering a node shows a floating tooltip
 ## next to the mouse with the full detail — name, lane · tier,
@@ -137,8 +135,7 @@ const ENG_LABEL_W := 149.3
 
 ## Tower id -> illustration stem (mirrors the lobby gallery's
 ## TOWER_ART for the 34 tree towers; keep in sync when art is
-## added). 4-H / 5-E have no illustration yet — no entry here, so
-## those nodes fall back to a monogram (see _apply_node_icon).
+## added).
 const TOWER_ICON: Dictionary = {
 	"1-A": "t-rust", "1-C": "t-crystal", "1-D": "t-fire",
 	"1-E": "t-frost", "1-F": "t-spark", "1-H": "t-shadow",
@@ -149,10 +146,11 @@ const TOWER_ICON: Dictionary = {
 	"3-C": "t-snowtower", "3-D": "t-golem", "3-E": "t-obelisk",
 	"3-F": "t-stele", "3-I": "t-gravlauncher", "3-J": "t-coil",
 	"4-B": "t-ifrit", "4-C": "t-zeroguardian",
+	"4-H": "t-storm",
 	"4-I": "t-furnaceballista", "4-J": "t-gravbombard",
 	"4-K": "t-railgun",
 	"5-A": "t-omega", "5-B": "t-ra", "5-C": "t-skadi",
-	"5-D": "t-akashic", "5-G": "t-blackhole",
+	"5-D": "t-akashic", "5-E": "t-tempest", "5-G": "t-blackhole",
 	"5-H": "t-orbitcannon",
 }
 
@@ -605,6 +603,7 @@ func _refresh_passive_styles() -> void:
 		var b: Button = _passive_buttons.get(pid, null) as Button
 		if b != null:
 			_apply_node_style(b, d["color"], status, false)
+			_apply_passive_icon(b, d, status)
 		var sl: Label = _passive_status_labels.get(pid, null) as Label
 		if sl != null:
 			sl.text = _status_text(status, "")
@@ -622,9 +621,11 @@ func _add_passive_node(n: Dictionary, pos: Vector2) -> void:
 	var b := Button.new()
 	b.text = str(n.get("glyph", "?"))
 	b.focus_mode = Control.FOCUS_NONE
+	b.expand_icon = true
 	b.add_theme_font_override("font", load("res://fonts/NotoSansKR-Bold.otf") as Font)
 	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 	_apply_node_style(b, col, "locked", false)
+	_apply_passive_icon(b, n, "locked")
 	var node_copy: Dictionary = n
 	b.pressed.connect(func() -> void:
 		_hide_tooltip()
@@ -733,9 +734,9 @@ func apply_state(statuses: Dictionary) -> void:
 			# way; nodes with no outgoing box simply have no label).
 			var ul: Label = _upgrade_labels.get(lane_id, null) as Label
 			if ul != null:
-				# Capacity denominator is the tier cap (T1 3, T2+ 1)
-				# so a capped T2+ box reads "개체수 1/1", not "1/3".
-				var cap_max: int = SkillTreeData.capacity_max_level(SkillTreeData.tier_for(tower_id))
+				# Capacity denominator is the purchase cap (T1 3, T2+ 1;
+				# 1-A 4) so a capped T2+ box reads "개체수 1/1", not "1/3".
+				var cap_max: int = SkillTreeData.capacity_purchase_max_level_for(tower_id)
 				ul.text = "파워 %d/3\n%s %d/3\n개체수 %d/%d" % [
 					int(st.get("power", 0)), _short_track(str(lane["track"])), int(st.get("middle", 0)), int(st.get("capacity", 0)), cap_max,
 				]
@@ -878,9 +879,10 @@ func _apply_node_style(b: Button, col: Color, status: String, selected: bool) ->
 
 
 ## Icon for one node: color illustration when the node is open,
-## black silhouette while blinded (locked). No illustration yet
-## (4-H / 5-E): monogram — first glyph of the name as button text.
-## Textures are cached per path; a missing file caches null.
+## black silhouette while blinded (locked). A tower with no
+## illustration entry falls back to a monogram — first glyph of
+## the name as button text. Textures are cached per path; a
+## missing file caches null.
 func _apply_node_icon(b: Button, tower_id: String, status: String, node_name: String) -> void:
 	var stem: String = str(TOWER_ICON.get(tower_id, ""))
 	if stem.is_empty():
@@ -902,6 +904,25 @@ func _load_icon(path: String) -> Texture2D:
 		tex = load(path) as Texture2D
 	_icon_cache[path] = tex
 	return tex
+
+
+## Passive icon: nodes with an "icon" stem (HP chain: hp-25/30/40)
+## show heart art instead of the glyph letter; other passives keep
+## their glyph text. Locked shows the black silhouette, open shows
+## the color art (same convention as _apply_node_icon). A missing
+## file falls back to the glyph (text left untouched).
+func _apply_passive_icon(b: Button, node: Dictionary, status: String) -> void:
+	var stem: String = str(node.get("icon", ""))
+	if stem.is_empty():
+		return
+	var path: String = "res://assets/art/towers/%s.webp" % stem
+	if status == "locked":
+		path = "res://assets/art/towers/sil_%s.png" % stem
+	var tex: Texture2D = _load_icon(path)
+	if tex == null:
+		return
+	b.text = ""
+	b.icon = tex
 
 
 func _add_footer_label(text: String, y: float) -> void:
@@ -1056,7 +1077,7 @@ func _add_upgrade_box(mid: Vector2, track: String, from_lane_id: String, to_towe
 	var l := Label.new()
 	l.add_theme_font_override("font", load("res://fonts/NotoSansKR-Regular.otf") as Font)
 	l.add_theme_color_override("font_color", DesignTokens.TEXT_PRIMARY)
-	l.text = "파워 0/3\n%s 0/3\n개체수 0/%d" % [_short_track(track), SkillTreeData.capacity_max_level(SkillTreeData.tier_for(SkillTreeData.tower_id_for_lane_node(from_lane_id)))]
+	l.text = "파워 0/3\n%s 0/3\n개체수 0/%d" % [_short_track(track), SkillTreeData.capacity_purchase_max_level_for(SkillTreeData.tower_id_for_lane_node(from_lane_id))]
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1147,7 +1168,7 @@ func _tooltip_text(node: Dictionary) -> String:
 	var power_lv: int = int(st.get("power", 0))
 	var middle_lv: int = int(st.get("middle", 0))
 	var cap_lv: int = int(st.get("capacity", 0))
-	var cap_max: int = SkillTreeData.capacity_max_level(tier)
+	var cap_max: int = SkillTreeData.capacity_purchase_max_level_for(tower_id)
 	var mid_name: String = "공격속도" if SkillTreeData.middle_track_for(tower_id) == "attack_speed" else "공격범위"
 	var lines: Array = []
 	lines.append("%s%s" % [single_name, flag_note])
@@ -1167,9 +1188,9 @@ func _tooltip_text(node: Dictionary) -> String:
 		lines.append("해금 조건: 충족됨 (진화석 1개로 오픈)")
 	lines.append("효과: 파워 Lv %d/3 (피해 +%d%%) · %s Lv %d/3 (+%d%%) · 개체수 Lv %d/%d (최대 %d기)" % [
 		power_lv, power_lv * 10, mid_name, middle_lv, middle_lv * 10,
-		cap_lv, cap_max, SkillTreeData.capacity_max_units(tier, cap_lv),
+		cap_lv, cap_max, SkillTreeData.capacity_max_units_for(tower_id, cap_lv),
 	])
-	lines.append("다음 업그레이드 비용: %s" % _next_cost_text(tier, power_lv, middle_lv, cap_lv, cap_max, mid_name))
+	lines.append("다음 업그레이드 비용: %s" % _next_cost_text(tier, power_lv, middle_lv, cap_lv, cap_max, mid_name, tower_id))
 	return "\n".join(lines)
 
 
@@ -1207,15 +1228,15 @@ func _passive_tooltip_text(node: Dictionary) -> String:
 	return "\n".join(lines)
 
 
-func _next_cost_text(tier: int, power_lv: int, middle_lv: int, cap_lv: int, cap_max: int, mid_name: String) -> String:
+func _next_cost_text(tier: int, power_lv: int, middle_lv: int, cap_lv: int, cap_max: int, mid_name: String, tower_id: String = "") -> String:
 	var parts: Array = []
-	parts.append("파워 %s" % _cost_part(tier, power_lv, SkillTreeData.UPGRADE_MAX_LEVEL, SkillTreeData.TRACK_POWER))
-	parts.append("%s %s" % [mid_name, _cost_part(tier, middle_lv, SkillTreeData.UPGRADE_MAX_LEVEL, SkillTreeData.TRACK_MIDDLE)])
-	parts.append("개체수 %s" % _cost_part(tier, cap_lv, cap_max, SkillTreeData.TRACK_CAPACITY))
+	parts.append("파워 %s" % _cost_part(tier, power_lv, SkillTreeData.UPGRADE_MAX_LEVEL, SkillTreeData.TRACK_POWER, tower_id))
+	parts.append("%s %s" % [mid_name, _cost_part(tier, middle_lv, SkillTreeData.UPGRADE_MAX_LEVEL, SkillTreeData.TRACK_MIDDLE, tower_id)])
+	parts.append("개체수 %s" % _cost_part(tier, cap_lv, cap_max, SkillTreeData.TRACK_CAPACITY, tower_id))
 	return " · ".join(parts)
 
 
-func _cost_part(tier: int, level: int, max_level: int, track: String = "") -> String:
+func _cost_part(tier: int, level: int, max_level: int, track: String = "", tower_id: String = "") -> String:
 	if level >= max_level:
 		return "최대"
-	return "%d금화" % SkillTreeData.upgrade_cost(tier, level + 1, track)
+	return "%d금화" % SkillTreeData.upgrade_cost(tier, level + 1, track, tower_id)

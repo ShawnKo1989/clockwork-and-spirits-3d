@@ -451,7 +451,9 @@ func buildable_tower_ids() -> Array:
 func skill_upgrade_level(tower_id: String, track: String) -> int:
 	var entry: Variant = skill_upgrades.get(tower_id, {})
 	if entry is Dictionary:
-		return clampi(int((entry as Dictionary).get(track, 0)), 0, SkillTreeData.UPGRADE_MAX_LEVEL)
+		# Clamp to the PURCHASE cap (not the global 3): 1-A capacity may
+		# reach level 4, so a flat UPGRADE_MAX_LEVEL clamp would hide it.
+		return clampi(int((entry as Dictionary).get(track, 0)), 0, SkillTreeData.track_purchase_max_level(tower_id, track))
 	return 0
 
 
@@ -469,9 +471,11 @@ func is_node_completed(tower_id: String) -> bool:
 	return true
 
 
-## Capacity-track cap for one tower (T1 3, T2+ 1).
+## Capacity-track cap for one tower (T1 3, T2+ 1 — 1-A 4).
+## Purchase cap (what the UI shows and what may be bought);
+## node COMPLETION still uses the tier cap (see is_node_completed).
 func capacity_max_level(tower_id: String) -> int:
-	return SkillTreeData.capacity_max_level(SkillTreeData.tier_for(tower_id))
+	return SkillTreeData.capacity_purchase_max_level_for(tower_id)
 
 
 ## Node state for the UI: "locked" (a prereq is not completed),
@@ -565,15 +569,15 @@ func upgrade_cost_for(tower_id: String, track: String) -> int:
 	if not is_tower_unlocked(tower_id):
 		return 0
 	var level: int = skill_upgrade_level(tower_id, track)
-	if level >= SkillTreeData.track_max_level(SkillTreeData.tier_for(tower_id), track):
+	if level >= SkillTreeData.track_purchase_max_level(tower_id, track):
 		return 0
-	return SkillTreeData.upgrade_cost(SkillTreeData.tier_for(tower_id), level + 1, track)
+	return SkillTreeData.upgrade_cost(SkillTreeData.tier_for(tower_id), level + 1, track, tower_id)
 
 
 func can_upgrade_track(tower_id: String, track: String) -> bool:
 	if not is_tower_unlocked(tower_id):
 		return false
-	if skill_upgrade_level(tower_id, track) >= SkillTreeData.track_max_level(SkillTreeData.tier_for(tower_id), track):
+	if skill_upgrade_level(tower_id, track) >= SkillTreeData.track_purchase_max_level(tower_id, track):
 		return false
 	return gold >= upgrade_cost_for(tower_id, track)
 
@@ -602,7 +606,7 @@ func tower_max_units(tower_id: String) -> int:
 	if not is_tower_unlocked(tower_id):
 		return 0
 	var cap: int = skill_upgrade_level(tower_id, SkillTreeData.TRACK_CAPACITY)
-	return SkillTreeData.capacity_max_units(SkillTreeData.tier_for(tower_id), cap)
+	return SkillTreeData.capacity_max_units_for(tower_id, cap)
 
 
 ## Passive unlock state (2026-12-03, reset round): battle.gd
@@ -650,9 +654,9 @@ func skill_reset_refund() -> Dictionary:
 		if not (entry is Dictionary):
 			continue
 		for track in SkillTreeData.TRACKS:
-			var lv: int = clampi(int((entry as Dictionary).get(track, 0)), 0, SkillTreeData.track_max_level(tier, track))
+			var lv: int = clampi(int((entry as Dictionary).get(track, 0)), 0, SkillTreeData.track_purchase_max_level(up_id, track))
 			for n in range(1, lv + 1):
-				gold_refund += SkillTreeData.upgrade_cost(tier, n, str(track))
+				gold_refund += SkillTreeData.upgrade_cost(tier, n, str(track), up_id)
 			upgrade_levels += lv
 	for pid in passive_unlocked.keys():
 		var pid_str: String = str(pid)
