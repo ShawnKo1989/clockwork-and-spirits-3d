@@ -200,11 +200,11 @@ func _run_checks() -> void:
 
 	# --- 5. Tooltip: no 마력석 lines ---
 	var h1: Dictionary = b.data.tower("H-1")
-	var tip: String = b._tower_stats_text(h1, 0)
+	var tip: String = b._tower_stats_text(h1)
 	_check(not tip.contains("마력석"), "H-1 tooltip has no 마력석 line")
 	var h1_wave: Dictionary = h1.duplicate(true)
 	h1_wave["resourcePerWave"] = 3
-	_check(not b._tower_stats_text(h1_wave, 0).contains("마력석"), "resourcePerWave tooltip has no 마력석 line")
+	_check(not b._tower_stats_text(h1_wave).contains("마력석"), "resourcePerWave tooltip has no 마력석 line")
 
 	# --- 6. Boss kill: no 강화석 anymore, only the flag ---
 	_check(b.get("enhance_stones") == null, "enhance_stones var removed (Ch.71)")

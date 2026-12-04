@@ -72,7 +72,13 @@ func setup(from_pos: Vector3, target_enemy: Enemy, dmg: float, dtype: String, at
 	sphere.radius = radius
 	sphere.height = radius * 2.0
 	mesh.mesh = sphere
-	mesh.material_override = Tower.make_material(color, 0.0, 0.3, 2.5)
+	# Ch.82: emission 0.6, not 2.5 — the old 2.5 clipped the pastel
+	# albedo above 1.0 on every channel, so every tower fired a
+	# WHITE blob. The color is now the saturated element color
+	# (DesignTokens.projectile_color); 0.6 keeps the hue after the
+	# emission is added to the lit albedo (1.2 still clipped the
+	# red/green channels to yellow-white in renders).
+	mesh.material_override = Tower.make_material(color, 0.0, 0.3, 0.6)
 	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Streak: elongated along the flight axis (guide ch. 13 — a line +
 	# a core point). Same single mesh, no extra draw calls.
@@ -89,7 +95,9 @@ func setup(from_pos: Vector3, target_enemy: Enemy, dmg: float, dtype: String, at
 			es.radius = (0.09 - 0.03 * float(i)) * tier_scale
 			es.height = es.radius * 2.0
 			ember.mesh = es
-			ember.material_override = Tower.make_material(Color(1.0, 0.76, 0.5), 0.0, 0.4, 2.2)
+			# Ch.82: fire-element orange, emission 0.8 — the old
+			# (1.0, 0.76, 0.5) x 2.2 ember read white.
+			ember.material_override = Tower.make_material(DesignTokens.element_color("fire"), 0.0, 0.4, 0.8)
 			ember.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			ember.position = Vector3(0, 0, (0.45 + 0.4 * float(i)) * tier_scale)
 			add_child(ember)

@@ -269,20 +269,14 @@ static func element_color(damage_type: String) -> Color:
 			return ATTR_PHYSICAL
 
 
-## Pastel projectile color from damage type (user rule 2026-12-03:
-## projectiles use LIGHT pastel tones, never dark/saturated colors).
-## fire = light apricot #FFC38F, frost = light sky #BFE3FF,
-## spark = pale yellow #FFED9E, physical/none = light gray #D9DBE0.
+## Projectile color from damage type: the saturated element color
+## (fire #FF7A29, frost #6EC6FF, spark #FFD83D, physical #C9CDD6).
+## Supersedes the 2026-12-03 pastel rule for projectiles: pastel
+## albedo x emission 2.5 clipped every channel above 1.0, so every
+## tower fired a WHITE blob. User 2026-12-03: projectiles must fire
+## in their element color ("하얀색 덩어리... 이상해").
 static func projectile_color(damage_type: String) -> Color:
-	match damage_type:
-		"fire":
-			return Color(1.0, 0.765, 0.561)
-		"frost":
-			return Color(0.75, 0.89, 1.0)
-		"spark":
-			return Color(1.0, 0.93, 0.62)
-		_:
-			return Color(0.85, 0.86, 0.88)
+	return element_color(damage_type)
 
 
 ## Body material for a clockwork tower: the tier's material story

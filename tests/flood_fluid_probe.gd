@@ -277,16 +277,16 @@ func _process(_delta: float) -> void:
 			var jitter_ok: bool = not _jitters.is_empty()
 			var jitter_distinct: Dictionary = {}
 			for j in _jitters:
-				if float(j) < 0.9 or float(j) > 1.1:
+				if float(j) < 0.85 or float(j) > 1.15:
 					jitter_ok = false
 				jitter_distinct[snappedf(float(j), 0.01)] = true
-			_check(jitter_ok, "jitter in [0.9,1.1]", "n=%d" % _jitters.size())
+			_check(jitter_ok, "jitter in [0.85,1.15]", "n=%d" % _jitters.size())
 			_check(jitter_distinct.size() >= 10, "jitter varies", "distinct=%d" % jitter_distinct.size())
 			var drift_ok: bool = not _drift_amps.is_empty()
 			for d in _drift_amps:
-				if float(d) < 0.25 or float(d) > 0.45:
+				if float(d) < 0.25 or float(d) > 0.55:
 					drift_ok = false
-			_check(drift_ok, "drift_amp in [0.25,0.45]", "n=%d" % _drift_amps.size())
+			_check(drift_ok, "drift_amp in [0.25,0.55]", "n=%d" % _drift_amps.size())
 			_check(_bend_lats.size() >= 20, "bend samples", "n=%d" % _bend_lats.size())
 			if _bend_lats.size() >= 20:
 				var mean: float = 0.0

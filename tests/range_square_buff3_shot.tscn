@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://c4r4ng3squ4r3"]
+
+[ext_resource type="Script" path="res://tests/range_square_buff3_shot.gd" id="1"]
+
+[node name="RangeSquareBuff3Shot" type="Node"]
+script = ExtResource("1")

@@ -326,7 +326,9 @@ func _build_model() -> void:
 	head.add_child(muzzle)
 	_flash_mesh = MeshInstance3D.new()
 	_flash_mesh.mesh = _sph(0.22)
-	_flash_mesh.material_override = make_material(element, 0.0, 0.4, 3.0) # element color flash
+	# Ch.82: emission 1.5, not 3.0 — the old 3.0 clipped frost/spark
+	# flashes (light element colors) to white.
+	_flash_mesh.material_override = make_material(element, 0.0, 0.4, 1.5) # element color flash
 	_flash_mesh.visible = false
 	muzzle.add_child(_flash_mesh)
 
@@ -386,10 +388,16 @@ func _build_model() -> void:
 	# The head stays its own node (it rotates to aim, and support
 	# towers pulse it); flash mesh, selection ring and name label stay
 	# separate. Only the base matte mesh casts a shadow (1 draw).
-	var base_merged: Dictionary = MeshMerge.merge_groups(self, [_flash_mesh, _select_ring, _hover_ring], [head], element)
+	# Ch.78 white-tower fix: frost + magic lines blow out to white
+	# at the default glow energy 2.2 (light blue/lavender element
+	# emission clips to white in the bright meadow). They merge at
+	# 1.0 instead — the glow still reads, but the crystal keeps its
+	# blue. Every other tower keeps 2.2.
+	var glow_e: float = 1.0 if tower_id in ["1-E", "2-C", "2-H", "3-C", "4-C", "5-C", "6-C", "1-C", "2-G", "3-E", "5-D", "6-D"] else 2.2
+	var base_merged: Dictionary = MeshMerge.merge_groups(self, [_flash_mesh, _select_ring, _hover_ring], [head], element, glow_e)
 	if base_merged["matte"] != null:
 		(base_merged["matte"] as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	var _head_merged: Dictionary = MeshMerge.merge_groups(head, [_flash_mesh], [], element)
+	var _head_merged: Dictionary = MeshMerge.merge_groups(head, [_flash_mesh], [], element, glow_e)
 
 	# Head rest position for the recoil animation.
 	if head != null:
@@ -557,7 +565,7 @@ func _build_1c(s: float, element: Color) -> void:
 	# Support tower: no barrel. Falls back to procedural if missing.
 	var stone := make_material(Color(0.55, 0.55, 0.58), 0.1, 0.9)
 	var brass := make_material(DesignTokens.BRASS, 0.8, 0.35)
-	var cry := make_material(Color(0.62, 0.35, 0.95), 0.1, 0.3, 1.4)
+	var cry := make_material(Color(0.25, 0.55, 1.0), 0.1, 0.3, 1.4)
 	var hero_body: Mesh = load("res://models/tower_1c_body.obj") as Mesh
 	if hero_body != null:
 		var mi := MeshInstance3D.new()
@@ -630,8 +638,8 @@ func _build_1e(s: float, element: Color) -> void:
 	# Blender head (5-shard ice cluster, flat facets). The mist ring
 	# stays procedural (transparent, never merged). Support tower.
 	var frost_stone := make_material(Color(0.62, 0.68, 0.72), 0.05, 0.9)
-	var ice := make_material(Color(0.55, 0.82, 1.0), 0.05, 0.25, 1.0)
-	var mist := make_material(Color(0.75, 0.88, 0.95, 0.4), 0.0, 0.6, 0.3)
+	var ice := make_material(Color(0.25, 0.55, 1.0), 0.05, 0.25, 1.0)
+	var mist := make_material(Color(0.55, 0.75, 1.0, 0.4), 0.0, 0.6, 0.3)
 	var hero_body: Mesh = load("res://models/tower_1e_body.obj") as Mesh
 	if hero_body != null:
 		var mi := MeshInstance3D.new()
@@ -640,7 +648,7 @@ func _build_1e(s: float, element: Color) -> void:
 		add_child(mi)
 	else:
 		_mi(_box(Vector3(0.9 * s, 0.5 * s, 0.9 * s)), frost_stone, Vector3(0, 0.25 * s, 0))
-		_mi(_box(Vector3(0.96 * s, 0.07 * s, 0.96 * s)), make_material(Color(0.85, 0.92, 0.97), 0.0, 0.5), Vector3(0, 0.52 * s, 0))
+		_mi(_box(Vector3(0.96 * s, 0.07 * s, 0.96 * s)), make_material(Color(0.35, 0.65, 1.0), 0.0, 0.5), Vector3(0, 0.52 * s, 0))
 	_mi(_torus(0.55 * s, 0.75 * s), mist, Vector3(0, 0.1 * s, 0)).rotation_degrees = Vector3(90, 0, 0)
 	# Head: floating ice cluster (5 shards, tallest in the middle).
 	var h := _new_head(0.8 * s)
@@ -754,7 +762,7 @@ func _build_2c(s: float, _element: Color) -> void:
 	# tank with ice shard. The nozzle head stays procedural. Falls
 	# back to procedural if the model is missing.
 	var brass := make_material(DesignTokens.BRASS, 0.8, 0.35)
-	var ice := make_material(Color(0.55, 0.82, 1.0), 0.05, 0.25, 1.0)
+	var ice := make_material(Color(0.25, 0.55, 1.0), 0.05, 0.25, 1.0)
 	var hero: Mesh = load("res://models/tower_2c.obj") as Mesh
 	if hero != null:
 		var mi := MeshInstance3D.new()
@@ -859,7 +867,7 @@ func _build_2g(s: float, element: Color) -> void:
 	# 마력 증폭탑: Blender body (stone base, brass studs, front gear)
 	# + Blender head (taller 3-shard crystal cluster, flat facets).
 	# Support tower: no barrel. Falls back to procedural if missing.
-	var cry := make_material(Color(0.62, 0.35, 0.95), 0.1, 0.3, 1.4)
+	var cry := make_material(Color(0.25, 0.55, 1.0), 0.1, 0.3, 1.4)
 	var hero: Mesh = load("res://models/tower_2g.obj") as Mesh
 	if hero != null:
 		var mi := MeshInstance3D.new()
@@ -891,7 +899,7 @@ func _build_2h(s: float, _element: Color) -> void:
 	# 빙결 수정탑: Blender body (frost pedestal + snow cap + ice
 	# ring) + Blender head (bigger 3-shard ice cluster, flat facets).
 	# Falls back to procedural if the model is missing.
-	var ice := make_material(Color(0.55, 0.82, 1.0), 0.05, 0.25, 1.0)
+	var ice := make_material(Color(0.25, 0.55, 1.0), 0.05, 0.25, 1.0)
 	var hero: Mesh = load("res://models/tower_2h.obj") as Mesh
 	if hero != null:
 		var mi := MeshInstance3D.new()
@@ -900,7 +908,7 @@ func _build_2h(s: float, _element: Color) -> void:
 		add_child(mi)
 	else:
 		_mi(_box(Vector3(0.95 * s, 0.55 * s, 0.95 * s)), make_material(Color(0.62, 0.68, 0.72), 0.05, 0.9), Vector3(0, 0.27 * s, 0))
-		_mi(_cyl(0.5 * s, 0.5 * s, 0.06), make_material(Color(0.9, 0.94, 0.98), 0.0, 0.5), Vector3(0, 0.56 * s, 0))
+		_mi(_cyl(0.5 * s, 0.5 * s, 0.06), make_material(Color(0.35, 0.65, 1.0), 0.0, 0.5), Vector3(0, 0.56 * s, 0))
 	var h := _new_head(0.6 * s)
 	var hero_head: Mesh = load("res://models/tower_2h_head.obj") as Mesh
 	if hero_head != null:
@@ -1018,7 +1026,7 @@ func _build_3c(s: float, element: Color) -> void:
 	# rings, base ice shards) + Blender head (5-shard ice cluster).
 	# Support tower. Falls back to procedural if missing.
 	var frost_stone := make_material(Color(0.62, 0.68, 0.72), 0.05, 0.9)
-	var ice := make_material(Color(0.55, 0.82, 1.0), 0.05, 0.25, 1.0)
+	var ice := make_material(Color(0.25, 0.55, 1.0), 0.05, 0.25, 1.0)
 	var hero: Mesh = load("res://models/tower_3c.obj") as Mesh
 	if hero != null:
 		var mi := MeshInstance3D.new()
@@ -1027,8 +1035,8 @@ func _build_3c(s: float, element: Color) -> void:
 		add_child(mi)
 	else:
 		_mi(_cyl(0.6 * s, 0.35 * s, 1.5 * s), frost_stone, Vector3(0, 0.9 * s, 0))
-		_mi(_cyl(0.5 * s, 0.5 * s, 0.06), make_material(Color(0.85, 0.92, 0.97), 0.0, 0.5), Vector3(0, 1.55 * s, 0))
-	_mi(_torus(0.55 * s, 0.75 * s), make_material(Color(0.75, 0.88, 0.95, 0.4), 0.0, 0.6, 0.3), Vector3(0, 0.1 * s, 0)).rotation_degrees = Vector3(90, 0, 0)
+		_mi(_cyl(0.5 * s, 0.5 * s, 0.06), make_material(Color(0.35, 0.65, 1.0), 0.0, 0.5), Vector3(0, 1.55 * s, 0))
+	_mi(_torus(0.55 * s, 0.75 * s), make_material(Color(0.55, 0.75, 1.0, 0.4), 0.0, 0.6, 0.3), Vector3(0, 0.1 * s, 0)).rotation_degrees = Vector3(90, 0, 0)
 	var h := _new_head(0.8 * s)
 	var hero_head: Mesh = load("res://models/tower_3c_head.obj") as Mesh
 	if hero_head != null:
@@ -1106,9 +1114,12 @@ func _build_3e(s: float, element: Color) -> void:
 	else:
 		_mi(_cyl(0.55 * s, 0.3 * s, 1.6 * s, 4), stone, Vector3(0, 1.0 * s, 0))
 		_mi(_box(Vector3(1.1 * s, 0.28 * s, 1.1 * s)), stone, Vector3(0, 0.14 * s, 0))
+	# Ch.78 white-tower fix: orb + halo in crystal blue, not the
+	# lavender element color (which blew out to white).
+	var cry_blue := Color(0.25, 0.55, 1.0)
 	var h := _new_head(1.9 * s)
-	_mi(_sph(0.34 * s), make_material(element, 0.1, 0.3, 1.6), Vector3(0, 0, 0), h)
-	var halo := _mi(_torus(0.42 * s, 0.52 * s), make_material(element, 0.2, 0.4, 0.8), Vector3(0, 0, 0), h)
+	_mi(_sph(0.34 * s), make_material(cry_blue, 0.1, 0.3, 1.6), Vector3(0, 0, 0), h)
+	var halo := _mi(_torus(0.42 * s, 0.52 * s), make_material(cry_blue, 0.2, 0.4, 0.8), Vector3(0, 0, 0), h)
 	halo.rotation_degrees = Vector3(90, 0, 0)
 	_muzzle_offset = Vector3(0, 0.4 * s, 0)
 
@@ -1181,7 +1192,7 @@ func _build_4c(s: float, _element: Color) -> void:
 	# 절대영도 수호상: Blender body (robed frost statue, hood, base
 	# shards) + Blender glow (halo + chest crystal). Head: ice crown
 	# of 3 shards.
-	var ice := make_material(Color(0.55, 0.82, 1.0), 0.05, 0.25, 1.0)
+	var ice := make_material(Color(0.25, 0.55, 1.0), 0.05, 0.25, 1.0)
 	if not _hero_body("res://models/tower_4c.obj", s):
 		_build_generic(s, _element, "frost", "4-C", 4)
 		return
@@ -1315,7 +1326,7 @@ func _build_5c(s: float, _element: Color) -> void:
 	# 빙하의 여왕 스카디: Blender body (ice-queen gown, cape, crown,
 	# scepter, base shards) + Blender glow (crown jewel + chest gem
 	# + scepter tip). Head: ice crown of 3 shards.
-	var ice := make_material(Color(0.55, 0.82, 1.0), 0.05, 0.25, 1.0)
+	var ice := make_material(Color(0.25, 0.55, 1.0), 0.05, 0.25, 1.0)
 	if not _hero_body("res://models/tower_5c.obj", s):
 		_build_generic(s, _element, "frost", "5-C", 5)
 		return
@@ -1335,9 +1346,12 @@ func _build_5d(s: float, element: Color) -> void:
 		_build_generic(s, element, "none", "5-D", 5)
 		return
 	_hero_glow("res://models/tower_5d_glow.obj", s, 1.8)
+	# Ch.78 white-tower fix: orb + halo in crystal blue, not the
+	# lavender element color (which blew out to white).
+	var cry_blue := Color(0.25, 0.55, 1.0)
 	var h := _new_head(1.9 * s)
-	_mi(_sph(0.34 * s), make_material(element, 0.1, 0.3, 1.6), Vector3(0, 0, 0), h)
-	var halo := _mi(_torus(0.42 * s, 0.52 * s), make_material(element, 0.2, 0.4, 0.8), Vector3(0, 0, 0), h)
+	_mi(_sph(0.34 * s), make_material(cry_blue, 0.1, 0.3, 1.6), Vector3(0, 0, 0), h)
+	var halo := _mi(_torus(0.42 * s, 0.52 * s), make_material(cry_blue, 0.2, 0.4, 0.8), Vector3(0, 0, 0), h)
 	halo.rotation_degrees = Vector3(90, 0, 0)
 	_muzzle_offset = Vector3(0, 0.4 * s, 0)
 
@@ -1551,7 +1565,7 @@ func _build_6c(s: float, _element: Color) -> void:
 	# 영원의 빙벽 요르문간드: Blender body (ice wall, coiled serpent,
 	# spine crystals) + Blender glow (frost runes + ice orbs). Head:
 	# serpent head (sphere + jaws + fangs).
-	var ice := make_material(Color(0.55, 0.82, 1.0), 0.05, 0.25, 1.0)
+	var ice := make_material(Color(0.25, 0.55, 1.0), 0.05, 0.25, 1.0)
 	if not _hero_body("res://models/tower_6c.obj", s):
 		_build_generic(s, _element, "frost", "6-C", 6)
 		return
@@ -1575,9 +1589,12 @@ func _build_6d(s: float, element: Color) -> void:
 		_build_generic(s, element, "none", "6-D", 6)
 		return
 	_hero_glow("res://models/tower_6d_glow.obj", s, 2.4)
+	# Ch.78 white-tower fix: orb + halo in crystal blue, not the
+	# lavender element color (which blew out to white).
+	var cry_blue := Color(0.25, 0.55, 1.0)
 	var h := _new_head(1.9 * s)
-	_mi(_sph(0.34 * s), make_material(element, 0.1, 0.3, 1.6), Vector3(0, 0, 0), h)
-	var halo := _mi(_torus(0.42 * s, 0.52 * s), make_material(element, 0.2, 0.4, 0.8), Vector3(0, 0, 0), h)
+	_mi(_sph(0.34 * s), make_material(cry_blue, 0.1, 0.3, 1.6), Vector3(0, 0, 0), h)
+	var halo := _mi(_torus(0.42 * s, 0.52 * s), make_material(cry_blue, 0.2, 0.4, 0.8), Vector3(0, 0, 0), h)
 	halo.rotation_degrees = Vector3(90, 0, 0)
 	_muzzle_offset = Vector3(0, 0.4 * s, 0)
 
@@ -1630,7 +1647,7 @@ func _build_h3(s: float, element: Color) -> void:
 	# (left, horned) + serpent (right).
 	var fur := make_material(Color(0.45, 0.35, 0.25), 0.05, 0.9)
 	var bone := make_material(Color(0.90, 0.88, 0.80), 0.0, 0.6)
-	var ice := make_material(Color(0.55, 0.82, 1.0), 0.05, 0.25, 1.0)
+	var ice := make_material(Color(0.25, 0.55, 1.0), 0.05, 0.25, 1.0)
 	if not _hero_body("res://models/tower_h3.obj", s):
 		_build_generic(s, element, "fire", "H-3", 6)
 		return

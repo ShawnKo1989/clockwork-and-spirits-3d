@@ -7,8 +7,9 @@ extends RefCounted
 ## colors (albedo goes into vertex colors). Metallic/roughness/emission
 ## are per-group compromises, not per-part:
 ##   - matte group: one material (metallic 0.35, roughness 0.6)
-##   - glow group: one material, element-colored emission (energy 2.2:
-##     bright sunlit meadow needs a stronger core glow to read)
+##   - glow group: one material, element-colored emission (energy 2.2
+##     by default: bright sunlit meadow needs a stronger core glow to
+##     read; callers may pass a lower energy for light crystals/ice)
 ## Transparent parts are never merged (their alpha needs its own draw)
 ## and keep their own node (with shadows off). Animated nodes
 ## (tower head, enemy body/wings, muzzle flash) are excluded by the
@@ -160,6 +161,11 @@ static func _merge_group(parts: Array) -> ArrayMesh:
 
 ## Merges all mergeable MeshInstance3D descendants of `ancestor` into
 ## at most two meshes (matte + glow) and frees the original part nodes.
+## `glow_energy` is the merged glow mesh's emission energy (default
+## 2.2 — bright sunlit meadow needs a stronger core glow to read).
+## Light-colored crystals/ice blow out to white at 2.2, so the frost
+## and magic lines pass 1.0 (Ch.78 white-tower fix) — the glow still
+## reads, but the crystal keeps its blue instead of washing white.
 ## Created meshes have shadows OFF; the caller turns shadows on for the
 ## one mesh that should cast (tower base). Returns {"matte": mi|null,
 ## "glow": mi|null}. Originals are freed IMMEDIATELY (not queue_free):
@@ -167,7 +173,7 @@ static func _merge_group(parts: Array) -> ArrayMesh:
 ## and an immediate free keeps draw-call estimates correct in the same
 ## frame a tower/enemy is created (a deferred free would double-count
 ## old parts + new merged mesh for a frame).
-static func merge_groups(ancestor: Node3D, exclude: Array, skip_subtrees: Array, element_color: Color) -> Dictionary:
+static func merge_groups(ancestor: Node3D, exclude: Array, skip_subtrees: Array, element_color: Color, glow_energy: float = 2.2) -> Dictionary:
 	var parts: Array = _collect(ancestor, exclude, skip_subtrees)
 	var matte: Array = []
 	var glow: Array = []
@@ -197,7 +203,7 @@ static func merge_groups(ancestor: Node3D, exclude: Array, skip_subtrees: Array,
 		if merged2 != null:
 			var gi := MeshInstance3D.new()
 			gi.mesh = merged2
-			gi.material_override = vertex_material(0.1, 0.4, element_color, 2.2)
+			gi.material_override = vertex_material(0.1, 0.4, element_color, glow_energy)
 			gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			ancestor.add_child(gi)
 			out["glow"] = gi

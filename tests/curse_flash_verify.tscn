@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://curs3fl4shv3r1fy"]
+
+[ext_resource type="Script" path="res://tests/curse_flash_verify.gd" id="1"]
+
+[node name="CurseFlashVerify" type="Node"]
+script = ExtResource("1")

@@ -60,9 +60,9 @@
     "attackSpeed"
    ],
    "statusEffects": [],
-   "color": "#A78BFA",
+   "color": "#4A90E2",
    "buffAttackSpeed": 0.15,
-   "auraRadius": 4.0,
+   "auraRadius": 1.0,
    "grade": "커먼"
   },
   {
@@ -357,9 +357,9 @@
     "damage"
    ],
    "statusEffects": [],
-   "color": "#A78BFA",
+   "color": "#4A90E2",
    "buffDamage": 0.25,
-   "auraRadius": 4.0,
+   "auraRadius": 1.0,
    "grade": "노말"
   },
   {
@@ -458,7 +458,8 @@
    "buffAttackSpeed": 0.056,
    "splashRadius": 2.2,
    "curseTakenDamageUp": 5.8,
-   "auraRadius": 4.0,
+   "auraRadius": 1.0,
+   "curseRadius": 4.0,
    "curseSeconds": 3.0,
    "grade": "노말"
   },
@@ -613,10 +614,10 @@
     "debuff"
    ],
    "statusEffects": [],
-   "color": "#A78BFA",
+   "color": "#4A90E2",
    "buffAttackSpeed": 0.25,
    "buffDamage": 0.2,
-   "auraRadius": 4.0,
+   "auraRadius": 1.0,
    "grade": "레어"
   },
   {
@@ -1122,7 +1123,7 @@
     "buff"
    ],
    "statusEffects": [],
-   "color": "#A78BFA",
+   "color": "#4A90E2",
    "buffAttackSpeed": 0.4,
    "buffDamage": 0.35,
    "auraRadius": 5.0,
@@ -1322,7 +1323,7 @@
     "buff"
    ],
    "statusEffects": [],
-   "color": "#A78BFA",
+   "color": "#4A90E2",
    "buffAttackSpeed": 0.6,
    "buffDamage": 0.5,
    "critChance": 0.5,

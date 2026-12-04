@@ -55,6 +55,22 @@ var drift_amp: float = 0.0 # lateral weave amplitude, world units (boss: 0)
 var drift_freq: float = 0.2 # weave cycles per world unit of travel
 var drift_phase: float = 0.0 # per-mob weave phase (radians)
 var sep_push: Vector2 = Vector2.ZERO # world-XZ separation push from neighbours (Battle writes it)
+## Individual cornering (2026-12-03, Ch.78, user: no rigid line —
+## each mob corners on its own; line formation may go entirely):
+## per-mob corner-cut radius (the shared centerline kink is replaced
+## by a quadratic Bezier arc of this radius at each bend), per-mob
+## heading lag (the facing turns toward the path at its own rate
+## instead of snapping), and a slow lane sway so no mob holds one
+## lane for the whole run.
+var corner_cut: float = 0.0 # Bezier cut radius at bends, world units (boss: 0)
+var turn_rate: float = 5.0 # rad/s the facing turns toward the path (boss: snap)
+var heading: float = 0.0 # current facing (rotation.y), lags the path dir
+var lane_sway_amp: float = 0.0 # slow lane-sway amplitude, world units
+var lane_sway_freq: float = 0.04 # sway cycles per world unit of travel
+var lane_sway_phase: float = 0.0
+var _bends: Array = [] # per-bend {dist, point, in_dir, out_dir} for corner smoothing
+var _death_tip_sign: float = 1.0 # corpse tip-over direction (+/-1)
+var _death_tip_axis: int = 0 # 0 = pitch (rotation.x), 1 = roll (rotation.z)
 var path_points: Array = [] # Array[Vector3]
 var path_lengths: Array = [] # cumulative distances per waypoint
 var path_total: float = 0.0
@@ -85,7 +101,7 @@ var _flash_time: float = 0.0
 const CORPSE_MAX: int = 40 # max simultaneous corpses (flood safety valve)
 static var _corpse_count: int = 0 # corpses currently on the floor
 var _dying: bool = false # death animation running (corpse on the floor)
-var _death_t: float = 0.0 # seconds since death (corpse frees at ~1.0s)
+var _death_t: float = 0.0 # seconds since death (corpse frees at ~3.0s)
 var _corpse_counted: bool = false # this corpse holds one budget slot
 var _jolt: Vector3 = Vector3.ZERO # visual-only hit knockback (no gameplay effect)
 var _jolt_time: float = 0.0
@@ -102,32 +118,39 @@ var _hp_bar_wanted: bool = true # last set_hp_bar_visible request (default ON, l
 
 static var _white_tex: Texture2D = null
 static var _hp_shader_res: Shader = null
-static var _flash_mat_res: StandardMaterial3D = null
+static var _flash_mats: Dictionary = {} # damage_type -> shared flash material
 
 
-## Shared white hit-flash material (whole-model flash for Blender
-## hero bodies, applied as a temporary material_override).
-static func _flash_mat() -> StandardMaterial3D:
-	if _flash_mat_res == null:
-		var m := StandardMaterial3D.new()
-		m.albedo_color = Color(1, 1, 1)
-		m.emission_enabled = true
-		m.emission = Color(1, 1, 1)
-		m.emission_energy_multiplier = 1.4
-		_flash_mat_res = m
-	return _flash_mat_res
+## Shared hit-flash materials, one per damage type (2026-12-04,
+## Ch.83, user: hit flash in the damage element's color, not white).
+## Same saturated element colors as the projectiles (Ch.82): fire
+## #FF7A29, frost #6EC6FF, spark #FFD83D, physical #C9CDD6.
+## Duration (0.12s) and emission energy (1.4) are unchanged — only
+## the color changed, so the flash stays just as readable.
+static func _flash_mat(damage_type: String) -> StandardMaterial3D:
+	if _flash_mats.has(damage_type):
+		return _flash_mats[damage_type]
+	var col: Color = DesignTokens.element_color(damage_type)
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.emission_enabled = true
+	m.emission = col
+	m.emission_energy_multiplier = 1.4
+	_flash_mats[damage_type] = m
+	return m
 
 
-## Hit flash: with a Blender hero body the whole model flashes white
-## via a material override (0.12s); with the procedural fallback the
-## archetype body material's emission is toggled instead.
-func _set_flash(on: bool) -> void:
+## Hit flash: with a Blender hero body the whole model flashes in the
+## damage element's color via a material override (0.12s); with the
+## procedural fallback the archetype body material's emission is
+## toggled instead (same element color).
+func _set_flash(on: bool, damage_type: String = "physical") -> void:
 	if _hero_body:
-		_body.material_override = _flash_mat() if on else null
+		_body.material_override = _flash_mat(damage_type) if on else null
 	elif _body_mat != null:
 		_body_mat.emission_enabled = on
 		if on:
-			_body_mat.emission = Color(1, 1, 1)
+			_body_mat.emission = DesignTokens.element_color(damage_type)
 			_body_mat.emission_energy_multiplier = 1.4
 
 
@@ -183,16 +206,27 @@ func setup(enemy_def: Dictionary, waypoints: Array, hp_scale: float, p_speed_sca
 	# Per-mob individuality (2026-12-03, Ch.69): the boss walks
 	# alone at exact speed with no weave; every other mob gets its
 	# own speed jitter and weave so no two mobs trace the same line.
+	# Ch.78: wider speed spread (0.85-1.15) + slow lane sway + its
+	# own corner arc and turn rate, so the line formation dissolves
+	# entirely — a crowd of individuals, not a single-file column.
 	if bool(def.get("isBoss", false)):
 		speed_jitter = 1.0
 		drift_amp = 0.0
 		drift_freq = 0.2
 		drift_phase = 0.0
+		corner_cut = 0.0
+		turn_rate = 99.0 # boss snaps (unchanged facing behaviour)
+		lane_sway_amp = 0.0
 	else:
-		speed_jitter = randf_range(0.9, 1.1)
-		drift_amp = randf_range(0.25, 0.45)
+		speed_jitter = randf_range(0.85, 1.15)
+		drift_amp = randf_range(0.25, 0.55)
 		drift_freq = randf_range(0.12, 0.28)
 		drift_phase = randf_range(0.0, TAU)
+		corner_cut = randf_range(0.3, 1.4)
+		turn_rate = randf_range(2.5, 7.0)
+		lane_sway_amp = randf_range(0.4, 0.8)
+		lane_sway_freq = randf_range(0.03, 0.06)
+		lane_sway_phase = randf_range(0.0, TAU)
 	sep_push = Vector2.ZERO
 	# Cumulative path distances.
 	path_lengths.clear()
@@ -202,6 +236,31 @@ func setup(enemy_def: Dictionary, waypoints: Array, hp_scale: float, p_speed_sca
 		total += (path_points[i] as Vector3).distance_to(path_points[i - 1] as Vector3)
 		path_lengths.append(total)
 	path_total = total
+	# Facing starts along the first leg (the heading lag then turns
+	# it toward the path instead of snapping from 0).
+	if path_points.size() >= 2:
+		var d0: Vector3 = (path_points[1] as Vector3) - (path_points[0] as Vector3)
+		heading = atan2(d0.x, d0.z)
+	# Corner-smoothing bends (Ch.78): interior waypoints where the
+	# direction changes. Corner-cut is clamped so two bend windows
+	# never overlap (0.45 x the gap to the nearest neighbour bend).
+	_bends.clear()
+	for i in range(1, path_points.size() - 1):
+		var a: Vector3 = path_points[i - 1] as Vector3
+		var b: Vector3 = path_points[i] as Vector3
+		var c: Vector3 = path_points[i + 1] as Vector3
+		var in_d: Vector3 = (b - a).normalized()
+		var out_d: Vector3 = (c - b).normalized()
+		if in_d.dot(out_d) < 0.999:
+			_bends.append({"dist": float(path_lengths[i]), "point": b, "in_dir": in_d, "out_dir": out_d})
+	if not _bends.is_empty() and corner_cut > 0.0:
+		var min_gap: float = 1e9
+		var prev: float = 0.0
+		for bd in _bends:
+			min_gap = minf(min_gap, float(bd["dist"]) - prev)
+			prev = float(bd["dist"])
+		min_gap = minf(min_gap, path_total - prev)
+		corner_cut = minf(corner_cut, 0.45 * min_gap)
 	_build_model()
 	_build_hp_bar()
 
@@ -571,8 +630,8 @@ func speed_now() -> float:
 	# to ±30% so the flood pace stays readable. Bosses never get a
 	# push (Battle skips them), so boss speed is untouched.
 	if sep_push.length_squared() > 0.0001 and path_total > 0.0:
-		var ahead: Vector3 = _pos_at(minf(distance + 0.6, path_total))
-		var behind: Vector3 = _pos_at(maxf(distance - 0.6, 0.0))
+		var ahead: Vector3 = _smooth_pos_at(minf(distance + 0.6, path_total))
+		var behind: Vector3 = _smooth_pos_at(maxf(distance - 0.6, 0.0))
 		var d: Vector3 = ahead - behind
 		if d.length() > 0.01:
 			var dn: Vector3 = d.normalized()
@@ -586,8 +645,10 @@ func speed_now() -> float:
 
 
 ## Direct damage: shield first, then HP. No dodge, no defense math —
-## used for zone DoT ticks (Flutter applies shield only).
-func take_direct_damage(amount: float) -> void:
+## used for zone DoT ticks (Flutter applies shield only). The zone's
+## damage type is passed so the hit flash shows the element color
+## (2026-12-04, Ch.83) — zones are fire, frost and physical (H-5).
+func take_direct_damage(amount: float, damage_type: String = "fire") -> void:
 	if not alive or amount <= 0.0:
 		return
 	var dmg: float = amount
@@ -597,7 +658,7 @@ func take_direct_damage(amount: float) -> void:
 		dmg -= absorbed
 	hp -= dmg
 	_flash_time = 0.12
-	_set_flash(true)
+	_set_flash(true, damage_type)
 	if hp <= 0.0:
 		_die()
 
@@ -660,13 +721,25 @@ func _process(delta: float) -> void:
 		_death_t += delta
 		var k: float = clampf(_death_t / 0.3, 0.0, 1.0)
 		if _body != null:
-			_body.scale = Vector3(_body_base_scale.x * (1.0 + 0.2 * k), _body_base_scale.y * (1.0 - 0.88 * k), _body_base_scale.z * (1.0 + 0.2 * k))
-		# Drop flying corpses to the ground, then sink below it.
-		if _death_t < 0.8:
+			_body.scale = Vector3(_body_base_scale.x * (1.0 + 0.25 * k), _body_base_scale.y * (1.0 - 0.75 * k), _body_base_scale.z * (1.0 + 0.25 * k))
+		# Tip over (2026-12-03, Ch.78, user: the death motion was
+		# weak): the corpse falls to one side — random axis and
+		# direction per mob — instead of every corpse squashing
+		# identically flat. The node origin is at the feet, so the
+		# rotation tips the body around its base.
+		var tilt: float = 1.25 * k
+		if _death_tip_axis == 0:
+			rotation.x = _death_tip_sign * tilt
+		else:
+			rotation.z = _death_tip_sign * tilt
+		# Drop flying corpses to the ground, hold the corpse on the
+		# floor for ~2.5s, then sink below it in the last 0.5s.
+		# Total ~3.0s (was ~1.0s). CORPSE_MAX still caps pile-ups.
+		if _death_t < 2.5:
 			global_position.y = move_toward(global_position.y, 0.0, delta * 4.0)
 		else:
-			global_position.y = -((_death_t - 0.8) / 0.2) * 0.6
-		if _death_t >= 1.0:
+			global_position.y = -((_death_t - 2.5) / 0.5) * 0.6
+		if _death_t >= 3.0:
 			queue_free()
 		return
 	if not alive:
@@ -705,18 +778,27 @@ func _process(delta: float) -> void:
 		reached_core = true
 		alive = false
 		return
-	var pos: Vector3 = _pos_at(distance)
+	# Ch.78: the base position is the per-mob SMOOTHED centerline
+	# (_smooth_pos_at), not the shared kinked polyline — each mob
+	# cuts every bend on its own Bezier arc, so the line formation
+	# dissolves at corners instead of pivoting as one rigid ribbon.
+	var pos: Vector3 = _smooth_pos_at(distance)
 	# Travel direction: a SYMMETRIC chord (0.6 behind -> 0.6
-	# ahead), not a 0.5 look-ahead. The old look-ahead rotated
-	# the lane perpendicular 0.5 units BEFORE a 90-degree bend,
-	# shoving the mob diagonally across the inner-corner cell —
-	# through the wall / onto the pad beside the bend. The chord
-	# centers the rotation ON the bend, so the offset swings
-	# around the corner point and the mob stays inside the
-	# mitered ribbon, like the road mesh itself.
-	var ahead: Vector3 = _pos_at(minf(distance + 0.6, path_total))
-	var behind: Vector3 = _pos_at(maxf(distance - 0.6, 0.0))
+	# ahead) on the smoothed path, not a 0.5 look-ahead. The old
+	# look-ahead rotated the lane perpendicular 0.5 units BEFORE a
+	# 90-degree bend, shoving the mob diagonally across the
+	# inner-corner cell — through the wall / onto the pad beside
+	# the bend. The chord centers the rotation ON the bend, so the
+	# offset swings around the corner point and the mob stays
+	# inside the mitered ribbon, like the road mesh itself.
+	var ahead: Vector3 = _smooth_pos_at(minf(distance + 0.6, path_total))
+	var behind: Vector3 = _smooth_pos_at(maxf(distance - 0.6, 0.0))
 	var dir: Vector3 = ahead - behind
+	# Corner-cut deviation from the raw centerline at this distance
+	# (0 away from bends). It eats into the lateral budget below so
+	# the cut + the lateral offset together can never exceed the
+	# road half-width — the hard containment rule is unchanged.
+	var cut_dev: float = _cut_dev_at(distance)
 	# Flood lanes: offset perpendicular to the direction of travel.
 	# The offset tapers to choke_taper inside the choke window
 	# (smooth 0.05-fraction ramps at both ends) so the burst
@@ -753,20 +835,29 @@ func _process(delta: float) -> void:
 	# independent and survives slows/stuns — and sep_push shoves it
 	# laterally away from close neighbours. Both fold into the SAME
 	# hard lateral clamp as the lane and the hit jolt, so a mob can
-	# never leave the road however it weaves. At a bend the inner
-	# mobs cut tight and the outer ones swing wide, like a flowing
-	# crowd instead of a single file.
+	# never leave the road however it weaves. Ch.78 adds a slow lane
+	# sway (long wavelength, per-mob phase) so no mob holds one lane
+	# for the whole run — the line formation dissolves entirely and
+	# each mob wanders the road on its own.
 	var drift: float = drift_amp * sin(distance * drift_freq + drift_phase)
+	var sway: float = lane_sway_amp * sin(distance * lane_sway_freq + lane_sway_phase)
 	var sep_lat: float = sep_push.dot(Vector2(perp.x, perp.z)) if perp != Vector3.ZERO else 0.0
 	if perp != Vector3.ZERO:
-		pos += perp * clampf(lane + drift + sep_lat + jolt_lat, -eff_max, eff_max)
+		var lat_max: float = maxf(0.0, eff_max - cut_dev)
+		pos += perp * clampf(lane + drift + sway + sep_lat + jolt_lat, -lat_max, lat_max)
 	# Walking bob + squash (ground mobs); flying mobs hover.
 	var hover: float = 1.1 if bool(def.get("flying", false)) else 0.0
 	_bob_phase += delta * (6.0 + base_speed * 3.0)
 	var bob: float = absf(sin(_bob_phase)) * 0.12
 	global_position = Vector3(pos.x, hover + bob, pos.z)
+	# Ch.78: the facing LAGS the path instead of snapping to it —
+	# each mob turns toward the chord direction at its own turn
+	# rate, so no two mobs rotate through a corner in lockstep.
+	# (The boss snaps: turn_rate 99 makes the lerp factor 1.)
 	if dir.length() > 0.01:
-		rotation.y = atan2(dir.x, dir.z)
+		var target_heading: float = atan2(dir.x, dir.z)
+		heading = lerp_angle(heading, target_heading, minf(1.0, turn_rate * delta))
+		rotation.y = heading
 	if _body != null:
 		var squash: float = 1.0 + 0.08 * sin(_bob_phase * 2.0)
 		_body.scale = Vector3(_body_base_scale.x, _body_base_scale.y * squash, _body_base_scale.z)
@@ -801,6 +892,51 @@ func _pos_at(dist: float) -> Vector3:
 			var t: float = (dist - path_lengths[i - 1]) / seg
 			return a.lerp(b, t)
 	return path_points[path_points.size() - 1] as Vector3
+
+
+## Per-mob smoothed centerline (2026-12-03, Ch.78, user: each mob
+## corners on its own — no rigid line, no connected ribbon).
+## Each bend is replaced by a quadratic Bezier arc of radius
+## corner_cut (control point = the bend itself), so no two mobs
+## trace the same kink: different cut radii give different apexes
+## and different turn timing. The arc meets the raw polyline exactly
+## at both window ends and is tangent-continuous there, so the path
+## is C1-smooth. _pos_at stays the RAW centerline — it is the ground
+## truth for containment checks (probes measure lateral from it).
+func _smooth_pos_at(dist: float) -> Vector3:
+	var base: Vector3 = _pos_at(dist)
+	if corner_cut <= 0.01 or _bends.is_empty():
+		return base
+	for b in _bends:
+		var bd: float = float(b["dist"])
+		if dist < bd - corner_cut or dist > bd + corner_cut:
+			continue
+		var bp: Vector3 = b["point"] as Vector3
+		var p0: Vector3 = bp - (b["in_dir"] as Vector3) * corner_cut
+		var p2: Vector3 = bp + (b["out_dir"] as Vector3) * corner_cut
+		var t: float = (dist - (bd - corner_cut)) / (2.0 * corner_cut)
+		var u: float = 1.0 - t
+		return u * u * p0 + 2.0 * u * t * bp + t * t * p2
+	return base
+
+
+## Deviation of the smoothed centerline from the raw polyline at this
+## distance (0 away from bends). Exact: |B(t) - raw| = cut * |out-in|
+## * min(t, 1-t)^2, peaking at 0.25*cut*|out-in| at the apex. The
+## lateral budget in _process is reduced by this amount, so the cut
+## + the lateral offset together never exceed the road half-width.
+func _cut_dev_at(dist: float) -> float:
+	if corner_cut <= 0.01 or _bends.is_empty():
+		return 0.0
+	for b in _bends:
+		var bd: float = float(b["dist"])
+		if dist < bd - corner_cut or dist > bd + corner_cut:
+			continue
+		var t: float = (dist - (bd - corner_cut)) / (2.0 * corner_cut)
+		var side: float = ((b["out_dir"] as Vector3) - (b["in_dir"] as Vector3)).length()
+		var m: float = minf(t, 1.0 - t)
+		return corner_cut * side * m * m
+	return 0.0
 
 
 ## Damage pipeline: dodge -> resist/armor -> shield -> hp. Returns damage dealt.
@@ -852,7 +988,7 @@ func take_damage(amount: float, damage_type: String, attacker_def: Dictionary = 
 	hp -= dmg
 	damage_dealt.emit(self, dmg, was_crit, false, absorbed)
 	_flash_time = 0.12
-	_set_flash(true)
+	_set_flash(true, damage_type)
 	# Phase 2 max-HP% damage (4-A): direct HP damage, ignores shield.
 	if hp > 0.0:
 		var mhp_pct: float = float(attacker_def.get("maxHpPct", 0.0))
@@ -926,6 +1062,14 @@ func _die() -> void:
 	_corpse_counted = true
 	_dying = true
 	_death_t = 0.0
+	# Corpse tip-over (Ch.78): random axis + direction per mob.
+	_death_tip_sign = 1.0 if randf() < 0.5 else -1.0
+	_death_tip_axis = randi() % 2
+	# Clear the hit flash: the death branch never reaches the
+	# _flash_time countdown below, so a mob killed mid-flash would
+	# otherwise stay white for its whole 3s corpse.
+	_flash_time = 0.0
+	_set_flash(false)
 	if _hp_fg != null:
 		_hp_fg.visible = false
 	if _wing_l != null:

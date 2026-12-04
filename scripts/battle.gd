@@ -3800,6 +3800,21 @@ func _tick_effects(delta: float) -> void:
 				node.scale = Vector3(s, s * 0.45, s)
 			else:
 				node.scale = Vector3.ONE * s
+		if kind == "jet":
+			# Flame jet: width flickers, every layer fades (mats +
+			# alphas are parallel arrays from _spawn_flame_jet).
+			var wob: float = 1.0 + 0.18 * sin(float(e.get("seed", 0.0)) + (1.0 - frac) * 22.0)
+			node.scale = Vector3(wob, wob, 1.0)
+			var jmats: Array = e.get("mats", [])
+			var jal: Array = e.get("alphas", [])
+			for mi in range(jmats.size()):
+				var mm: StandardMaterial3D = jmats[mi] as StandardMaterial3D
+				if mm == null:
+					continue
+				var cc: Color = mm.albedo_color
+				var ba: float = float(jal[mi]) if mi < jal.size() else 0.55
+				cc.a = frac * ba
+				mm.albedo_color = cc
 		# "bolt" keeps its length — it only fades.
 		if e.has("mat"):
 			var mat: StandardMaterial3D = e["mat"]
@@ -4674,7 +4689,9 @@ func _on_enemy_died(enemy: Enemy) -> void:
 			if wave_index >= int(stage.get("totalWaves", 10)):
 				_final_boss_dead = true
 	sound.play_death(bool(enemy.def.get("isBoss", false)), bool(enemy.def.get("flying", false)), str(enemy.def.get("archetype", "basic")))
-	_spawn_hit_effect(enemy.global_position + Vector3(0, 0.6, 0), DesignTokens.BRASS_LIGHT, 1.0 if not bool(enemy.def.get("isBoss", false)) else 2.2)
+	# Death goo (2026-12-03, Ch.78): green/blue slime burst instead
+	# of the old brass flash — the kill still reads, all-ages.
+	_spawn_hit_effect(enemy.global_position + Vector3(0, 0.6, 0), _goo_color_for(enemy), 1.0 if not bool(enemy.def.get("isBoss", false)) else 2.2, "goo")
 	# Split trait: spawn 2 basic slimes at the same path position.
 	if "split" in enemy.def.get("traits", []) and not bool(enemy.def.get("isBoss", false)):
 		for i in range(2):
@@ -4776,10 +4793,11 @@ func _support_multipliers(tower: Tower) -> Vector2:
 		if str(other.def.get("damageType", "")) != "none":
 			continue
 		var aura_r: float = float(other.def.get("auraRadius", other.def.get("range", 2.0)))
-		# Buff coverage shape (2026-12-03, Ch.73): standardized buff
-		# towers (tier < 5) cover a 9x9-tile SQUARE (Chebyshev distance
-		# <= auraRadius), so the square floor display is exactly true.
-		# Top-tier buff towers (5-D/6-D) keep the old circular coverage.
+		# Buff coverage shape (2026-12-03, Ch.77; radius 3x3 since
+		# Ch.81): standardized buff towers (tier < 5) cover a 3x3-tile
+		# SQUARE (Chebyshev distance <= auraRadius), so the square
+		# floor display is exactly true. Top-tier buff towers (5-D/6-D)
+		# keep the old circular coverage.
 		var inside: bool = false
 		if _is_square_aura_def(other.def):
 			var d: Vector3 = tpos - other.global_position
@@ -4792,11 +4810,12 @@ func _support_multipliers(tower: Tower) -> Vector2:
 	return Vector2(aspd, dmg)
 
 
-## Square-aura buff towers (2026-12-03, Ch.73): support towers
-## (damageType "none") below the top tier (T5+) cover a square
-## area — 9x9 tiles at auraRadius 4 — instead of a circle, so the
-## floor display reads in tiles. Top-tier buff towers (5-D, 6-D)
-## keep their old circular coverage and ellipse display.
+## Square-aura buff towers (2026-12-03, Ch.77; radius 3x3 since
+## Ch.81): support towers (damageType "none") below the top tier
+## (T5+) cover a square area — 3x3 tiles at auraRadius 1 — instead
+## of a circle, so the floor display reads in tiles. Top-tier buff
+## towers (5-D, 6-D) keep their old circular coverage (their range
+## display is the same gold square as other towers).
 func _is_square_aura_def(tdef: Dictionary) -> bool:
 	return str(tdef.get("damageType", "")) == "none" and int(tdef.get("tier", 0)) < 5
 
@@ -4972,7 +4991,10 @@ func _find_target_at(pos: Vector3, range_tiles: float, tags: Array) -> Enemy:
 			continue
 		if bool(e.def.get("stealth", false)) and fmod(wave_time, 6.0) < 2.0:
 			continue
-		var dist_tiles: float = pos.distance_to(e.global_position) / TILE
+		# Range is Chebyshev (square, 2026-12-03, Ch.81) so the
+		# tile-aligned square range display is exactly true.
+		var dv: Vector3 = pos - e.global_position
+		var dist_tiles: float = maxf(absf(dv.x), absf(dv.z)) / TILE
 		if dist_tiles > range_tiles:
 			continue
 		if e.distance > best_progress:
@@ -4994,7 +5016,9 @@ func _chain_targets(muzzle_pos: Vector3, target: Enemy, range_tiles: float, tags
 			continue
 		if bool(e.def.get("stealth", false)) and fmod(wave_time, 6.0) < 2.0:
 			continue
-		var d: float = muzzle_pos.distance_to(e.global_position)
+		# Chebyshev (square) range, like _find_target_at (Ch.81).
+		var dv: Vector3 = muzzle_pos - e.global_position
+		var d: float = maxf(absf(dv.x), absf(dv.z))
 		if d / TILE > range_tiles:
 			continue
 		scored.append({"enemy": e, "dist": d})
@@ -5032,6 +5056,20 @@ func _fire_at(muzzle_pos: Vector3, target: Enemy, tower_def: Dictionary, damage_
 		# Phase 2: one splash + one zone per attack, centered on the primary target.
 		_fire_splash(target.global_position, tower_def, float(tower_def.get("damage", 0)) * damage_mult, target)
 		_maybe_spawn_zone(target.global_position, tower_def)
+		return
+	# 2-B Flamethrower (2026-12-03, Ch.82, user: "불을 뿜는 이펙트로
+	# 교체"): no projectile — it spews a flame jet from the nozzle
+	# toward the target. Damage (direct + burn + zone) is applied
+	# immediately, exactly as the projectile hit did; only the
+	# visual changes. Numbers untouched (V4: direct 8.0, burnDps
+	# 8.0, zoneDps 3.5, zoneRadius 2.2).
+	if str(tower_def.get("id", "")) == "2-B":
+		_apply_hit(target, tower_def, damage_mult, false)
+		var jet_color: Color = DesignTokens.projectile_color("fire")
+		_spawn_hit_effect(target.global_position + Vector3(0, 0.7, 0), jet_color, 0.55, "fire", int(tower_def.get("tier", 1)))
+		_fire_splash(target.global_position, tower_def, float(tower_def.get("damage", 0)) * damage_mult, target)
+		_maybe_spawn_zone(target.global_position, tower_def)
+		_spawn_flame_jet(muzzle_pos, target.global_position + Vector3(0, 0.7, 0), int(tower_def.get("tier", 1)))
 		return
 	var proj: Projectile = Projectile.new()
 	proj.setup(muzzle_pos, target, float(tower_def.get("damage", 0)) * damage_mult, str(tower_def.get("damageType", "physical")), tower_def, self)
@@ -5143,7 +5181,7 @@ func _tick_zones(delta: float) -> void:
 				var d: float = (e.global_position - (z["center"] as Vector3)).length() / TILE
 				if d > float(z["radius"]):
 					continue
-			e.take_direct_damage(float(z["dps"]) * delta)
+			e.take_direct_damage(float(z["dps"]) * delta, str(tdef.get("damageType", "fire")))
 			if slow_pct > 0.0 and e.alive:
 				e.apply_slow(slow_seconds, slow_pct / 100.0)
 
@@ -5297,18 +5335,31 @@ func _tick_auras(_delta: float) -> void:
 			continue
 		var tdef: Dictionary = tower.def
 		# 2-K: curse pulse every ~1s (plan §2-4: 공속 = 저주 적용 주기)
-		# to every enemy inside auraRadius. Direct-hit curse towers
-		# (damage > 0) apply their curse on hit instead.
+		# to every enemy inside the curse radius. The curse radius is
+		# separate from the buff auraRadius (2026-12-04, Ch.83): the
+		# buff is 3x3 (radius 1) while the curse covers 4 tiles.
+		# Direct-hit curse towers (damage > 0) apply their curse on
+		# hit instead.
 		if float(tdef.get("curseTakenDamageUp", 0.0)) > 0.0 and float(tdef.get("damage", 0.0)) <= 0.0:
 			var key: int = tower.instance_id
 			if wave_time >= float(_curse_pulse.get(key, 0.0)):
 				_curse_pulse[key] = wave_time + 1.0
-				var radius: float = float(tdef.get("auraRadius", tdef.get("range", 3.0)))
+				var radius: float = float(tdef.get("curseRadius", tdef.get("auraRadius", tdef.get("range", 3.0))))
 				var dur: float = float(tdef.get("curseSeconds", 3.0))
 				for e in enemies:
 					if not is_instance_valid(e) or not e.alive:
 						continue
-					if tower.global_position.distance_to(e.global_position) / TILE <= radius:
+					# Curse coverage follows the square display for
+					# square-aura defs (Chebyshev), circular otherwise
+					# (2026-12-03, Ch.81). Only 2-K uses this pulse
+					# (damage 0); other curse towers apply on hit.
+					var inside: bool = false
+					if _is_square_aura_def(tdef):
+						var dv: Vector3 = tower.global_position - e.global_position
+						inside = maxf(absf(dv.x), absf(dv.z)) / TILE <= radius
+					else:
+						inside = tower.global_position.distance_to(e.global_position) / TILE <= radius
+					if inside:
 						e.apply_curse(float(tdef.get("curseTakenDamageUp", 0.0)) / 100.0, dur)
 		# 6-E: slow aura — enemies inside range move -slowAuraPct%.
 		# Radius defaults to the tower's range (slowAuraRadius is not
@@ -5368,6 +5419,17 @@ func _on_gameover_upgrade_pressed() -> void:
 ## fast outer flash. Physical: single burst. Capped at 24 concurrent
 ## effects so a busy fight cannot blow the draw budget (each burst
 ## is 1 draw while alive).
+## Death-goo color (2026-12-03, Ch.78, user: green/blue slime, NOT
+## red blood — all-ages): ice/frost mobs pop blue, everything else
+## pops slime green.
+func _goo_color_for(enemy: Enemy) -> Color:
+	var id: String = str(enemy.def.get("id", ""))
+	var nm: String = str(enemy.def.get("name", ""))
+	if "ice" in id or "frost" in id or "snow" in id or "빙결" in nm or "얼음" in nm or "눈" in nm or "서리" in nm:
+		return Color(0.35, 0.65, 1.0)
+	return Color(0.45, 0.85, 0.25)
+
+
 func _spawn_hit_effect(pos: Vector3, color: Color, size: float, damage_type: String = "physical", tier: int = 1) -> void:
 	if _effects.size() >= 24:
 		return
@@ -5378,18 +5440,31 @@ func _spawn_hit_effect(pos: Vector3, color: Color, size: float, damage_type: Str
 	match damage_type:
 		"fire":
 			_spawn_burst(pos, color, s * 1.35, 0.35)
-			_spawn_burst(pos, Color(1.0, 0.85, 0.4), s * 0.6, 0.20)
+			# Ch.82: deep orange core — the old (1.0, 0.85, 0.4)
+			# x 2.0 read yellow-white.
+			_spawn_burst(pos, Color(1.0, 0.62, 0.2), s * 0.6, 0.20)
 		"frost":
-			_spawn_burst(pos, Color(0.75, 0.9, 1.0), s, 0.30)
+			# Ch.82: saturated frost blue — the old (0.75, 0.9, 1.0)
+			# x 2.0 read pale white-blue.
+			_spawn_burst(pos, DesignTokens.element_color("frost"), s, 0.30)
 			_spawn_burst(pos, color, s * 1.5, 0.30, true)
 		"spark":
-			_spawn_burst(pos, Color(1.0, 0.98, 0.85), s * 0.55, 0.15, false, 3.5)
+			# Ch.82: saturated spark yellow — the old (1.0, 0.98,
+			# 0.85) x 3.5 was pure white. Default emission 1.0.
+			_spawn_burst(pos, DesignTokens.element_color("spark"), s * 0.55, 0.15)
 			_spawn_burst(pos, color, s, 0.22)
+		"goo":
+			# Death goo (2026-12-03, Ch.78, user: green/blue slime,
+			# all-ages — NOT red blood): a glossy blob + a flat ground
+			# puddle, low emission so it reads as wet slime, not a
+			# glowing burst.
+			_spawn_burst(pos, color, s, 0.40, false, 0.35)
+			_spawn_burst(pos + Vector3(0, -0.45, 0), color, s * 1.5, 0.55, true, 0.35)
 		_:
 			_spawn_burst(pos, color, s, 0.25)
 
 
-func _spawn_burst(pos: Vector3, color: Color, size: float, life: float, flat: bool = false, emission: float = 2.0) -> void:
+func _spawn_burst(pos: Vector3, color: Color, size: float, life: float, flat: bool = false, emission: float = 1.0) -> void:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.albedo_color = Color(color.r, color.g, color.b, 0.85)
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -5424,7 +5499,10 @@ func _spawn_bolt(from_pos: Vector3, to_pos: Vector3, tier: int = 1, color: Color
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.emission_enabled = true
 	mat.emission = color
-	mat.emission_energy_multiplier = 3.0
+	# Ch.82: emission 1.0, not 3.0 — the old 3.0 clipped the pale
+	# yellow bolt to white. The bolt color is now the saturated
+	# spark element color (DesignTokens.projectile_color).
+	mat.emission_energy_multiplier = 1.0
 	var mesh: MeshInstance3D = MeshInstance3D.new()
 	var box: BoxMesh = BoxMesh.new()
 	var thick: float = 0.08 * tier_visual_scale(tier)
@@ -5437,6 +5515,100 @@ func _spawn_bolt(from_pos: Vector3, to_pos: Vector3, tier: int = 1, color: Color
 	mesh.scale = Vector3(1.0, 1.0, dist)
 	mesh.look_at(to_pos, Vector3.UP)
 	_effects.append({"node": mesh, "time_left": 0.12, "max_time": 0.12, "mat": mat, "kind": "bolt"})
+
+
+## Flame jet (2-B flamethrower, Ch.82): a cone of fire from the
+## nozzle toward the target — nothing is thrown. Outer orange cone
+## (narrow at the nozzle, widening toward the target) + inner
+## yellow cone + ember spheres near the muzzle. Flickers and fades
+## over ~0.35s. Visual only; the caller applies the damage.
+func _spawn_flame_jet(from_pos: Vector3, to_pos: Vector3, tier: int = 1) -> void:
+	if _effects.size() >= 24:
+		return
+	var dist: float = from_pos.distance_to(to_pos)
+	if dist < 0.3:
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var node := Node3D.new()
+	add_child(node)
+	node.global_position = from_pos
+	node.look_at(to_pos, Vector3.UP)
+	var ts: float = tier_visual_scale(tier)
+	var fire_col: Color = DesignTokens.element_color("fire")
+	var mats: Array = []
+	var alphas: Array = []
+	# Outer cone: CylinderMesh runs along +Y (top = small radius);
+	# rotated +90 deg about X so +Y maps to +Z (nozzle side) and the
+	# wide base ends up at -Z (target side). Scaled along its axis
+	# to the full muzzle->target distance.
+	var outer := MeshInstance3D.new()
+	var oc := CylinderMesh.new()
+	oc.top_radius = 0.10 * ts
+	oc.bottom_radius = 0.55 * ts
+	oc.height = 1.0
+	outer.mesh = oc
+	var om := StandardMaterial3D.new()
+	# Ch.82: alpha 0.85 + emission 0.7 — opaque enough that the
+	# orange reads over the bright ground disc instead of washing
+	# out to pale yellow.
+	om.albedo_color = Color(fire_col.r, fire_col.g, fire_col.b, 0.85)
+	om.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	om.emission_enabled = true
+	om.emission = fire_col
+	om.emission_energy_multiplier = 0.7
+	outer.material_override = om
+	outer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	outer.rotation_degrees.x = 90.0
+	outer.position = Vector3(0, 0, -dist * 0.5)
+	outer.scale = Vector3(1.0, dist, 1.0)
+	node.add_child(outer)
+	mats.append(om)
+	alphas.append(0.85)
+	# Inner cone: hotter yellow core, shorter and slimmer.
+	var inner := MeshInstance3D.new()
+	var ic := CylinderMesh.new()
+	ic.top_radius = 0.06 * ts
+	ic.bottom_radius = 0.30 * ts
+	ic.height = 1.0
+	inner.mesh = ic
+	var im := StandardMaterial3D.new()
+	# Ch.82: deep orange core (1.0, 0.55, 0.15), emission 0.6 —
+	# the earlier (1.0, 0.85, 0.35) x 1.4 core clipped to pale
+	# yellow-white and dominated the cone.
+	im.albedo_color = Color(1.0, 0.55, 0.15, 0.9)
+	im.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	im.emission_enabled = true
+	im.emission = Color(1.0, 0.55, 0.15)
+	im.emission_energy_multiplier = 0.6
+	inner.material_override = im
+	inner.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	inner.rotation_degrees.x = 90.0
+	inner.position = Vector3(0, 0, -dist * 0.45)
+	inner.scale = Vector3(1.0, dist * 0.9, 1.0)
+	node.add_child(inner)
+	mats.append(im)
+	alphas.append(0.9)
+	# Embers: a few small orange spheres drifting along the jet.
+	for i in range(3):
+		var ember := MeshInstance3D.new()
+		var es := SphereMesh.new()
+		es.radius = (0.07 + 0.03 * rng.randf()) * ts
+		es.height = es.radius * 2.0
+		ember.mesh = es
+		var em := StandardMaterial3D.new()
+		em.albedo_color = Color(fire_col.r, fire_col.g, fire_col.b, 0.9)
+		em.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		em.emission_enabled = true
+		em.emission = fire_col
+		em.emission_energy_multiplier = 0.8
+		ember.material_override = em
+		ember.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ember.position = Vector3(rng.randf_range(-0.25, 0.25) * ts, rng.randf_range(-0.2, 0.2) * ts, -dist * rng.randf_range(0.15, 0.6))
+		node.add_child(ember)
+		mats.append(em)
+		alphas.append(0.9)
+	_effects.append({"node": node, "time_left": 0.35, "max_time": 0.35, "mats": mats, "alphas": alphas, "seed": rng.randf() * 10.0, "kind": "jet"})
 
 
 # ---------------------------------------------------------------- placement
@@ -5490,7 +5662,14 @@ func _tower_stats_text(tdef: Dictionary) -> String:
 		var ssec2: float = float(tdef.get("stunSeconds", data.balance.get("stunSeconds", 1.0)))
 		lines.append("스턴 %d%% 확률 (%s초)" % [int(round(schance * 100.0)), _fmt_num(ssec2)])
 	if float(tdef.get("curseTakenDamageUp", 0.0)) > 0.0:
-		lines.append("저주: 받는 피해 +%s%% (%s초)" % [_fmt_num(float(tdef.get("curseTakenDamageUp", 0.0))), _fmt_num(float(tdef.get("curseSeconds", 3.0)))])
+		if float(tdef.get("damage", 0.0)) <= 0.0:
+			# Aura curse (2-K, 2026-12-04 Ch.83): the curse radius is
+			# separate from the buff auraRadius — show it (buff "반경
+			# 1칸" is on the buff line below).
+			var curse_r: float = float(tdef.get("curseRadius", tdef.get("auraRadius", rng)))
+			lines.append("저주: 받는 피해 +%s%% (%s초, 반경 %s칸)" % [_fmt_num(float(tdef.get("curseTakenDamageUp", 0.0))), _fmt_num(float(tdef.get("curseSeconds", 3.0))), _fmt_num(curse_r)])
+		else:
+			lines.append("저주: 받는 피해 +%s%% (%s초)" % [_fmt_num(float(tdef.get("curseTakenDamageUp", 0.0))), _fmt_num(float(tdef.get("curseSeconds", 3.0)))])
 	if "defenseDown" in tdef.get("statusEffects", []) or float(tdef.get("defenseDownPct", 0.0)) > 0.0:
 		lines.append("방어 -%s%% (%s초)" % [_fmt_num(float(tdef.get("defenseDownPct", 25.0))), _fmt_num(float(tdef.get("defenseDownSeconds", 3.0)))])
 	if tdef.has("summonMax"):
@@ -6321,15 +6500,18 @@ func _clear_tower_hover() -> void:
 	_hovered_tower = null
 
 
-## Range aura: ONE reusable flat disc (1 draw call when visible) that
-## shows the selected tower's attack range on the ground — or the
-## placing ghost's range while a build-list tower is being placed.
-## Shape follows the floor-ring convention: a 2:1 ellipse lying on the
-## ground (PlaneMesh scaled x=radius, z=radius*0.5). Radius is the
-## tower's EFFECTIVE range in world units: range cells x TILE (2.0),
-## with the S5 flat-ground -15% applied through _gimmick_range, so
-## the aura always matches what targeting actually uses (identical
-## to the raw range on Stage 1, which has no gimmick).
+## Range aura: ONE reusable flat square (1 draw call when visible)
+## that shows the selected tower's attack range on the ground — or
+## the placing ghost's range while a build-list tower is being
+## placed. Shape is a tile-aligned SQUARE (2026-12-03, Ch.81): the
+## old 2:1 ellipse did not read on screen, so the display is a
+## square whose half-side is the range in world units (PlaneMesh
+## scaled x=radius, z=radius). Radius is the tower's EFFECTIVE
+## range in world units: range cells x TILE (2.0), with the S5
+## flat-ground -15% applied through _gimmick_range, so the aura
+## always matches what targeting actually uses (identical to the raw
+## range on Stage 1, which has no gimmick). Targeting uses the same
+## Chebyshev (square) range, so display and judgment match exactly.
 func _range_aura_radius(tower: Tower) -> float:
 	return _gimmick_range(tower, _field_cell_of(tower)) * TILE
 
@@ -6370,7 +6552,7 @@ func _range_aura_square_texture() -> Texture2D:
 	# 128x128 square gradient, white: solid-ish center fading to
 	# transparent at the edges (Chebyshev distance, like the disc
 	# texture but square), with a slightly brighter rim (d 0.84-0.97)
-	# so the 9x9 boundary reads in tiles.
+	# so the square boundary reads in tiles.
 	var size: int = 128
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
 	var c: float = float(size) * 0.5
@@ -6398,7 +6580,7 @@ func _build_range_aura() -> void:
 	_range_aura_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_range_aura_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_range_aura_mat.albedo_color = Color(1.0, 0.85, 0.4, 0.75)
-	_range_aura_mat.albedo_texture = _range_aura_texture()
+	_range_aura_mat.albedo_texture = _range_aura_square_texture()
 	_range_aura.material_override = _range_aura_mat
 	_range_aura.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_range_aura.visible = false
@@ -6407,8 +6589,10 @@ func _build_range_aura() -> void:
 
 ## Reposition / show / hide the aura for the current state. Priority:
 ## placing ghost > selected tower > hidden. Buff towers below the top
-## tier show a SQUARE (9x9 tiles at auraRadius 4, green) instead of
-## the gold attack-range ellipse, so the buff coverage reads in tiles.
+## tier show a SQUARE (3x3 tiles at auraRadius 1, green) instead of
+## the gold attack-range square, so the buff coverage reads in tiles.
+## Attack range is also a SQUARE (2026-12-03, Ch.81): the old 2:1
+## ellipse did not read on screen.
 func _update_range_aura() -> void:
 	_build_range_aura()
 	if _range_aura == null:
@@ -6420,8 +6604,8 @@ func _update_range_aura() -> void:
 		var cell: Vector2i = world_to_cell(ghost.global_position)
 		var r: float = _range_cells_for_def(placing_def, cell) * TILE
 		_range_aura.global_position = Vector3(ghost.global_position.x, ghost.global_position.y + 0.05, ghost.global_position.z)
-		_range_aura.scale = Vector3(r, 1.0, r * 0.5)
-		_range_aura_mat.albedo_texture = _range_aura_texture()
+		_range_aura.scale = Vector3(r, 1.0, r)
+		_range_aura_mat.albedo_texture = _range_aura_square_texture()
 		_range_aura_mat.albedo_color = Color(1.0, 0.85, 0.4, 0.75)
 		_range_aura.visible = true
 		return
@@ -6431,23 +6615,23 @@ func _update_range_aura() -> void:
 			return
 		var r2: float = _range_aura_radius(selected_tower)
 		_range_aura.global_position = selected_tower.global_position + Vector3(0, 0.05, 0)
-		_range_aura.scale = Vector3(r2, 1.0, r2 * 0.5)
-		_range_aura_mat.albedo_texture = _range_aura_texture()
+		_range_aura.scale = Vector3(r2, 1.0, r2)
+		_range_aura_mat.albedo_texture = _range_aura_square_texture()
 		_range_aura_mat.albedo_color = Color(1.0, 0.85, 0.4, 0.75)
 		_range_aura.visible = true
 		return
 	_range_aura.visible = false
 
 
-## Square buff-area display (2026-12-03, Ch.73): a square on the
-## ground, side = 2 x auraRadius tiles (9x9 at radius 4), so the buff
-## coverage reads in tiles. Green (support) to tell it apart from
-## the gold attack-range disc.
+## Square buff-area display (2026-12-03, Ch.77; radius 3x3 since
+## Ch.81): a square on the ground, side = 2 x auraRadius tiles (3x3
+## at radius 1), so the buff coverage reads in tiles. Green
+## (support) to tell it apart from the gold attack-range square.
 func _show_square_aura(pos: Vector3, tdef: Dictionary) -> void:
-	# half-width in world units: the 9x9 tile block (Chebyshev radius 4)
-	# spans 4.5 tiles from the center — the edge CELLS extend half a
-	# tile past their centers, so the square must be 9 tiles wide
-	# (18 world units), not 8 (the center-to-center span).
+	# half-width in world units: the 3x3 tile block (Chebyshev radius 1)
+	# spans 1.5 tiles from the center — the edge CELLS extend half a
+	# tile past their centers, so the square must be 3 tiles wide
+	# (6 world units), not 2 (the center-to-center span).
 	var half: float = (float(tdef.get("auraRadius", tdef.get("range", 2.0))) + 0.5) * TILE
 	_range_aura.global_position = Vector3(pos.x, pos.y + 0.05, pos.z)
 	_range_aura.scale = Vector3(half, 1.0, half)
@@ -6597,7 +6781,9 @@ func _best_coverage_slot(range_tiles: float) -> Vector2i:
 		var tw: Vector3 = cell_to_world(cell)
 		var tr: float = float(t.def.get("range", 3.0)) * TILE
 		for i in range(path_world.size()):
-			if tw.distance_to(path_world[i] as Vector3) <= tr:
+			# Chebyshev (square) coverage, like targeting (Ch.81).
+			var dw: Vector3 = tw - (path_world[i] as Vector3)
+			if maxf(absf(dw.x), absf(dw.z)) <= tr:
 				covered[i] = true
 	var best: Vector2i = Vector2i(-1, -1)
 	var best_new: int = -1

@@ -31,9 +31,10 @@ const SettingsPanel = preload("res://scripts/settings_panel.gd")
 const LOBBY_SCENE_PATH := "res://scenes/lobby.tscn"
 const BG_PATH := "res://assets/art/keyart-lobby.webp"
 const LOGO_PATH := "res://assets/art/lobby-ui/game-logo.png"
-## Logo display size: the source is 702x229 (3.07:1) — shown
-## larger than the lobby's 255x83 since it IS the title here.
-const LOGO_SIZE := Vector2(420, 137)
+## Logo display size: the source is the user-made logo 1464x488
+## (3.0:1, transparent margins trimmed) — shown larger than the
+## lobby's 249x83 since it IS the title here.
+const LOGO_SIZE := Vector2(411, 137)
 const BUTTON_SIZE := Vector2(340, 64)
 const BUTTON_FONT_SIZE := 22
 const POPUP_WIDTH := 560.0

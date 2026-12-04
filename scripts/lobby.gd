@@ -1595,7 +1595,7 @@ func _build_ui() -> void:
 	# brass gear (UI_ART["skill_gear"], bg-removed) in the same
 	# 56px icon column as the gallery/settings buttons.
 	var left_buttons := HBoxContainer.new()
-	left_buttons.add_theme_constant_override("separation", 16)
+	left_buttons.add_theme_constant_override("separation", 19)
 	top.add_child(left_buttons)
 	var upgrade_button := _make_icon_button(str(UI_ART["skill_gear"]), "업그레이드", _open_skill_tree)
 	left_buttons.add_child(upgrade_button)
@@ -1626,7 +1626,7 @@ func _build_ui() -> void:
 	logo.texture = _load_texture(str(UI_ART["logo"]))
 	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	logo.custom_minimum_size = Vector2(255, 83)
+	logo.custom_minimum_size = Vector2(249, 83)
 	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_logo = logo
 	title_center.add_child(logo)
@@ -1670,7 +1670,7 @@ func _build_ui() -> void:
 	# against a 605px main area (art 201 + chip 100 + lower 297),
 	# so it still spanned the full height. The art is the panel's
 	# flexible EXPAND_FILL element, so its minimum dropped 200 ->
-	# 130: content minimum ~528px, ~38px equal margins top/bottom
+	# 170: content minimum ~568px, ~18px equal margins top/bottom
 	# at 720p. The border frame follows the panel rect via
 	# _layout_preview_frame, so it moves with it. (Also measured:
 	# a HIDDEN child does not count toward the vbox minimum in
@@ -1693,14 +1693,17 @@ func _build_ui() -> void:
 	var preview_vbox := VBoxContainer.new()
 	preview_vbox.add_theme_constant_override("separation", 0)
 	preview_panel.add_child(preview_vbox)
-	# Art wrap: full panel width, min 130 tall, expand-fills the
+	# Art wrap: full panel width, min 170 tall, expand-fills the
 	# panel height. The TextureRect is COVERED (center crop) so the
 	# 1920x1280 art fills the area with no letterboxing.
 	# (Min 200 -> 130, 2026-12-03: the 200px art minimum made the
 	# panel's content minimum ~598px, as tall as the main area, so
 	# the panel could not center vertically — see the SHRINK_CENTER
 	# note above. 130px keeps a panoramic art strip while leaving
-	# ~38px equal margins top/bottom at 720p.)
+	# ~38px equal margins top/bottom at 720p. Min 130 -> 170,
+	# 2026-12-03: user said the preview card is too small — the
+	# taller art makes the card ~568px tall with ~18px margins,
+	# still vertically centered.)
 	var art_margin := MarginContainer.new()
 	art_margin.add_theme_constant_override("margin_left", 1)
 	art_margin.add_theme_constant_override("margin_right", 1)
@@ -1714,7 +1717,7 @@ func _build_ui() -> void:
 	art_margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	preview_vbox.add_child(art_margin)
 	var art_wrap := Control.new()
-	art_wrap.custom_minimum_size = Vector2(0, 130)
+	art_wrap.custom_minimum_size = Vector2(0, 170)
 	art_wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	art_wrap.clip_contents = true
 	art_margin.add_child(art_wrap)

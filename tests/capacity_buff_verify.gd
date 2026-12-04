@@ -1,5 +1,10 @@
 extends Node
-## 1-A capacity 4 + buff aura 9x9 square verification (2026-12-03, Ch.73).
+## 1-A capacity 4 + buff aura 3x3 square + attack range square verification
+## (2026-12-03, Ch.73 + Ch.81).
+## Ch.81 update (2026-12-03, user): buff 9x9 was too wide — the user meant
+## 3x3 (self + 8 neighbours). 1-C/2-G/2-K/3-E auraRadius 4.0 -> 1.0.
+## Attack range display also changed from the 2:1 ellipse to a gold
+## square, and targeting follows the same Chebyshev (square) range.
 ## Run headless:
 ##   ~/godot/godot --headless --path <project> res://tests/capacity_buff_verify.tscn
 ## User: "녹슨태엽은 개체수 4까지올릴수있도록 조정해. 대신 금액만 좀 비싸게.
@@ -10,13 +15,15 @@ extends Node
 ##   capacity_purchase_max_level_for("1-A") == 4; other towers unchanged
 ##   (T1 3, T2+ 1); upgrade_cost(1, 4, capacity, "1-A") == 2000;
 ##   node completion still at capacity 3/3 (2-A unlock not gated on 2000g).
-## Task 2 — buff aura 9x9 square (top tier T5+ excluded):
-##   1-C/2-G/2-K/3-E auraRadius == 4.0; 5-D/6-D keep 5.0; 4-B/4-D/6-A
-##   (dealers with auraRadius) untouched; buff values unchanged.
-##   Buff application is square (Chebyshev) for tier < 5 buff towers,
-##   circular for top-tier; floor display is a green square for tier < 5
-##   buff towers (selection + placing ghost + pulse ring), ellipse kept
-##   for attack towers and top-tier buff towers.
+## Task 2 — buff aura 3x3 square (top tier T5+ excluded):
+##   1-C/2-G/2-K/3-E auraRadius == 1.0 (Ch.81: was 4.0/9x9 in Ch.73,
+##   user corrected to 3x3 = self + 8 neighbours); 5-D/6-D keep 5.0;
+##   4-B/4-D/6-A (dealers with auraRadius) untouched; buff values
+##   unchanged. Buff application is square (Chebyshev) for tier < 5
+##   buff towers, circular for top-tier; floor display is a green
+##   square for tier < 5 buff towers (selection + placing ghost +
+##   pulse ring). Attack range display is a gold SQUARE (Ch.81, was
+##   the 2:1 ellipse), with Chebyshev targeting to match.
 ## NOTE: upgrades are bought BEFORE the battle loads (the real flow —
 ## lobby first, battle second), because _build_list is built at load.
 ## Prints CAPACITY_BUFF_OK / FAIL. The GameState save is snapshotted
@@ -82,7 +89,7 @@ func _ready() -> void:
 		by_id[str(tw.get("id", ""))] = tw
 	for tid in ["1-C", "2-G", "2-K", "3-E"]:
 		var tw: Dictionary = by_id.get(tid, {})
-		_check(is_equal_approx(float(tw.get("auraRadius", -1.0)), 4.0), "%s auraRadius is 4.0 (got %s)" % [tid, str(tw.get("auraRadius", "?"))])
+		_check(is_equal_approx(float(tw.get("auraRadius", -1.0)), 1.0), "%s auraRadius is 1.0 (3x3, got %s)" % [tid, str(tw.get("auraRadius", "?"))])
 	for tid in ["5-D", "6-D"]:
 		var tw: Dictionary = by_id.get(tid, {})
 		_check(is_equal_approx(float(tw.get("auraRadius", -1.0)), 5.0), "%s auraRadius stays 5.0 (got %s)" % [tid, str(tw.get("auraRadius", "?"))])
@@ -191,14 +198,14 @@ func _run_battle_checks(by_id: Dictionary) -> void:
 		var ghost_cell: Vector2i = _first_free_slot(b)
 		b.ghost.global_position = b.cell_to_world(ghost_cell)
 		b._update_range_aura()
-		_check(is_equal_approx(b._range_aura.scale.x, 9.0) and is_equal_approx(b._range_aura.scale.z, 9.0),
-		"1-C ghost aura is a square 9x9 tiles (scale 9, got %s)" % str(b._range_aura.scale))
+		_check(is_equal_approx(b._range_aura.scale.x, 3.0) and is_equal_approx(b._range_aura.scale.z, 3.0),
+		"1-C ghost aura is a square 3x3 tiles (scale 3, got %s)" % str(b._range_aura.scale))
 		_check(b._range_aura_mat.albedo_texture == b._range_aura_square_texture(), "1-C ghost aura uses the square texture")
 	b._cancel_placing()
 	# Place 1-C at the first free slot, then pick test slots by their
-	# offset from it: A = Chebyshev 4 & Euclidean <= 4 (axis),
-	# B = Chebyshev 4 & Euclidean > 4 (off-axis, square-only zone),
-	# C = Chebyshev 5 (outside).
+	# offset from it: A = Chebyshev 1 & Euclidean <= 1 (axis),
+	# B = Chebyshev 1 & Euclidean > 1 (off-axis, square-only zone),
+	# C = Chebyshev 2 (outside).
 	var base: Vector2i = _first_free_slot(b)
 	_check(base != Vector2i(-1, -1), "a free slot exists for 1-C")
 	if base == Vector2i(-1, -1):
@@ -227,16 +234,16 @@ func _run_battle_checks(by_id: Dictionary) -> void:
 			var dz: int = absi(c.y - base.y)
 			var cheb: int = maxi(dx, dz)
 			var euclid: float = sqrt(float(dx * dx + dz * dz))
-			if cheb == 4 and euclid <= 4.0 and slot_a == Vector2i(-1, -1):
+			if cheb == 1 and euclid <= 1.0 and slot_a == Vector2i(-1, -1):
 				slot_a = c
-			elif cheb == 4 and euclid > 4.0 and euclid > best_b_euclid:
+			elif cheb == 1 and euclid > 1.0 and euclid > best_b_euclid:
 				slot_b = c
 				best_b_euclid = euclid
-			elif cheb == 5 and slot_c == Vector2i(-1, -1):
+			elif cheb == 2 and slot_c == Vector2i(-1, -1):
 				slot_c = c
-	_check(slot_a != Vector2i(-1, -1), "a slot at Chebyshev 4, Euclidean <= 4 exists (got %s)" % str(slot_a))
-	_check(slot_b != Vector2i(-1, -1), "a slot at Chebyshev 4, Euclidean > 4 exists (got %s, euclid %.2f)" % [str(slot_b), best_b_euclid])
-	_check(slot_c != Vector2i(-1, -1), "a slot at Chebyshev 5 exists (got %s)" % str(slot_c))
+	_check(slot_a != Vector2i(-1, -1), "a slot at Chebyshev 1, Euclidean <= 1 exists (got %s)" % str(slot_a))
+	_check(slot_b != Vector2i(-1, -1), "a slot at Chebyshev 1, Euclidean > 1 exists (got %s, euclid %.2f)" % [str(slot_b), best_b_euclid])
+	_check(slot_c != Vector2i(-1, -1), "a slot at Chebyshev 2 exists (got %s)" % str(slot_c))
 	if slot_a == Vector2i(-1, -1) or slot_b == Vector2i(-1, -1) or slot_c == Vector2i(-1, -1):
 		return
 	var test_ids: Array = ["1-A", "1-B", "1-D"]
@@ -257,25 +264,25 @@ func _run_battle_checks(by_id: Dictionary) -> void:
 		return
 	# 1-C buffAttackSpeed 0.15 -> aspd 1.15 when inside, 1.0 when outside.
 	var m0: Vector2 = b._support_multipliers(test_towers[0] as Tower)
-	_check(is_equal_approx(m0.x, 1.15), "tower at Chebyshev 4 / Euclid<=4 is buffed (aspd 1.15, got %.3f)" % m0.x)
+	_check(is_equal_approx(m0.x, 1.15), "tower at Chebyshev 1 / Euclid<=1 is buffed (aspd 1.15, got %.3f)" % m0.x)
 	var m1: Vector2 = b._support_multipliers(test_towers[1] as Tower)
-	_check(is_equal_approx(m1.x, 1.15), "tower at Chebyshev 4 / Euclid>4 is buffed — square-only zone (aspd 1.15, got %.3f)" % m1.x)
+	_check(is_equal_approx(m1.x, 1.15), "tower at Chebyshev 1 / Euclid>1 is buffed — square-only zone (aspd 1.15, got %.3f)" % m1.x)
 	var m2: Vector2 = b._support_multipliers(test_towers[2] as Tower)
-	_check(is_equal_approx(m2.x, 1.0), "tower at Chebyshev 5 is NOT buffed (aspd 1.0, got %.3f)" % m2.x)
-	# --- Display: selected 1-C shows a green square; selected 1-A an ellipse ---
+	_check(is_equal_approx(m2.x, 1.0), "tower at Chebyshev 2 is NOT buffed (aspd 1.0, got %.3f)" % m2.x)
+	# --- Display: selected 1-C shows a green square; selected 1-A a gold square ---
 	b._select_tower(sup)
 	b._update_range_aura()
 	_check(b._range_aura.visible, "range aura visible for selected 1-C")
-	_check(is_equal_approx(b._range_aura.scale.x, 9.0) and is_equal_approx(b._range_aura.scale.z, 9.0),
-		"1-C aura is a square 9x9 tiles (scale 9, got %s)" % str(b._range_aura.scale))
+	_check(is_equal_approx(b._range_aura.scale.x, 3.0) and is_equal_approx(b._range_aura.scale.z, 3.0),
+		"1-C aura is a square 3x3 tiles (scale 3, got %s)" % str(b._range_aura.scale))
 	_check(b._range_aura_mat.albedo_texture == b._range_aura_square_texture(), "1-C aura uses the square texture")
 	var atk: Tower = test_towers[0] as Tower
 	b._select_tower(atk)
 	b._update_range_aura()
 	_check(b._range_aura.visible, "range aura visible for selected 1-A")
-	_check(is_equal_approx(b._range_aura.scale.x, 8.0) and is_equal_approx(b._range_aura.scale.z, 4.0),
-		"1-A aura is an ellipse 8x4 world units (got %s)" % str(b._range_aura.scale))
-	_check(b._range_aura_mat.albedo_texture == b._range_aura_texture(), "1-A aura uses the disc texture")
+	_check(is_equal_approx(b._range_aura.scale.x, 8.0) and is_equal_approx(b._range_aura.scale.z, 8.0),
+		"1-A aura is a square 8x8 world units (got %s)" % str(b._range_aura.scale))
+	_check(b._range_aura_mat.albedo_texture == b._range_aura_square_texture(), "1-A aura uses the square texture")
 	# --- Top-tier pulse stays a torus (direct Tower, no unlock chain needed) ---
 	var t5: Tower = Tower.new()
 	t5.setup(by_id.get("5-D", {}), Vector2i(0, 0))
